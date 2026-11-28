@@ -43,12 +43,12 @@ jobs:
       - name: Rust stable
         run: rustup update stable --no-self-update && rustup target add ${{ matrix.target }}
       - name: Compiler
-        run: cargo build --release --locked --target ${{ matrix.target }} -p amana
+        run: cargo build --release --locked --target ${{ matrix.target }} -p amana -p amana-rendezvous-server
       - name: Empaqueter
         run: |
           name="amana-${GITHUB_REF_NAME}-${{ matrix.target }}"
           mkdir "$name"
-          cp "target/${{ matrix.target }}/release/amana" "target/${{ matrix.target }}/release/amanad" "$name/"
+          cp "target/${{ matrix.target }}/release/amana" "target/${{ matrix.target }}/release/amanad" "target/${{ matrix.target }}/release/rendezvous" "$name/"
           cp README.md LICENSE "$name/"
           tar czf "$name.tar.gz" "$name"
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"

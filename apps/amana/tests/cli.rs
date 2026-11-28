@@ -1087,3 +1087,114 @@ fn pack_command_reports_the_storage_layout() {
         stdout(&out)
     );
 }
+
+/// Un service de rendez-vous en processus (le vrai serveur, sur la boucle locale).
+struct Directory {
+    url: String,
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Directory {
+    fn start() -> Self {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (addr_tx, addr_rx) = std::sync::mpsc::channel();
+        let thread = thread::spawn(move || {
+            let rt = tokio::runtime::Runtime::new().unwrap();
+            rt.block_on(async move {
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                addr_tx.send(listener.local_addr().unwrap()).unwrap();
+                let service = std::sync::Arc::new(amana_rendezvous::Service::new(
+                    Box::new(amana_rendezvous::SqliteStore::in_memory().unwrap()),
+                    std::sync::Arc::new(amana_shared_kernel::SystemClock),
+                    amana_rendezvous::Config::default(),
+                ));
+                amana_rendezvous::serve(listener, service, false, async {
+                    let _ = rx.await;
+                })
+                .await
+                .unwrap();
+            });
+        });
+        Self {
+            url: format!("http://{}", addr_rx.recv().unwrap()),
+            stop: Some(tx),
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        if let Some(tx) = self.stop.take() {
+            let _ = tx.send(());
+        }
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+#[test]
+fn two_daemons_find_each_other_through_the_rendezvous_service_without_a_ticket() {
+    let directory = Directory::start();
+    let (alice, bob) = (Env::new(), Env::new());
+    alice.init();
+    bob.init();
+    let args = |_: &Env| {
+        vec![
+            "--listen",
+            "127.0.0.1:0",
+            "--sync-interval",
+            "0",
+            "--no-portmap",
+            "--rendezvous",
+            directory.url.as_str(),
+        ]
+    };
+    let _alice_daemon = alice.start_daemon_with(&alice.file("pass"), &args(&alice));
+    let _bob_daemon = bob.start_daemon_with(&bob.file("pass"), &args(&bob));
+    join_family(&alice, &bob);
+
+    // Le service apparaît dans `net info`, d'abord « pas encore publiée » ou déjà publiée.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let info = alice.json(&["net", "info"]);
+        if info["rendezvous"]["last_published"].is_u64() {
+            assert_eq!(info["rendezvous"]["url"], directory.url.as_str());
+            break;
+        }
+        assert!(Instant::now() < deadline, "pas de publication: {info}");
+        thread::sleep(Duration::from_millis(100));
+    }
+    let text = stdout(&alice.amana(&["net", "info"]));
+    assert!(
+        text.contains("Rendez-vous:") && text.contains("route publiée"),
+        "{text}"
+    );
+
+    // Bob retrouve Alice par son identité, sans billet.
+    let alice_id = alice.json(&["whoami"])["member_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let peer = bob.json(&["net", "add", "--member", &alice_id]);
+    assert_eq!(peer["connected"], true, "{peer}");
+    assert_eq!(peer["member"], alice_id.as_str());
+    let text = stdout(&bob.amana(&["net", "info"]));
+    assert!(text.contains("connecté"), "{text}");
+
+    // Erreurs de saisie: un billet ET --member, ni l'un ni l'autre, un membre inconnu.
+    assert!(!bob
+        .amana(&["net", "add", "amana-peer:x", "--member", &alice_id])
+        .status
+        .success());
+    assert!(!bob.amana(&["net", "add"]).status.success());
+    let out = bob.amana(&["net", "add", "--member", &"ab".repeat(32)]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("aucune route récente"),
+        "{}",
+        stderr(&out)
+    );
+}

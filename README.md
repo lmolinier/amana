@@ -339,6 +339,62 @@ amana pack                # regroupe maintenant (le daemon le fait seul après c
   au redémarrage, on retombe sur la date du pack), donc l'éviction LRU du cache est moins précise
   pour les petits chunks. Les écritures et lectures du regroupement passent par le budget disque.
 
+## Service de rendez-vous
+
+Sans lui, deux nœuds ne se joignent qu'avec un **billet** échangé à la main, qui se périme dès
+qu'une adresse change. Le service de rendez-vous est un **annuaire de routes**: chaque nœud y
+publie « voici mon certificat d'appareil, mon relais et mes adresses », et un autre membre le
+retrouve par son **identité** (sa clé publique).
+
+```sh
+# Le service (derrière un proxy inverse qui termine le TLS: Caddy, nginx…)
+rendezvous --listen 127.0.0.1:8080 --db /var/lib/amana/rendezvous.sqlite --trust-proxy
+
+# Chaque nœud
+amanad run --rendezvous https://rendezvous.exemple.org
+amana net add --member <clé publique du membre, ou jeton amana-member:…>
+```
+
+**Ce qu'il garde:** des routes (certificat d'appareil signé par le membre, URL de relais, adresses
+`ip:port`), qui **expirent en 15 minutes** (le nœud republie toutes les 5), et la liste des
+membres qui se sont fait connaître (oubliés après 30 jours de silence). **Rien d'autre**: ni
+fichier, ni clé de déchiffrement, ni liste de communautés, ni adresse IP des clients (la
+limitation de débit est en mémoire).
+
+**Ce qu'il n'est pas:** une racine de confiance. Il ne dit pas *qui est digne de confiance*, il
+dit *où joindre* quelqu'un. La connexion (QUIC, clé de l'appareil) authentifie le pair et les
+certificats de communauté décident s'il est admis, exactement comme avec un billet: un membre
+trouvé dans l'annuaire mais étranger à votre communauté est refusé. Un serveur malveillant ou
+piraté peut donc refuser de répondre ou donner de mauvaises adresses; il ne peut pas faire passer
+un appareil pour un autre (le client revalide chaque certificat) ni lire quoi que ce soit.
+
+**Authentification.** Chaque requête est signée par la clé du membre (Ed25519), liée à l'opération,
+à un horodatage (±2 min) et à un nonce neuf (un rejeu est refusé; les nonces ne sont retenus
+qu'après vérification de la signature, donc un inconnu ne peut pas saturer la mémoire). Pas de
+compte à créer: l'identité *est* la clé.
+
+**Abus.** Limitation par adresse IP (avant même de lire le corps, donc aussi pour les requêtes mal
+formées) et par membre; corps limité à 48 Kio; au plus 8 appareils par membre et 10 000 membres
+(`--max-members`); chercher dans l'annuaire exige de s'y être fait connaître (pas d'aspiration
+anonyme); `--allow-file` en fait un **serveur privé** réservé à une liste de membres (par exemple
+une famille). `--trust-proxy` n'est à activer que si le serveur n'est joignable que par le proxy
+(sinon n'importe qui peut usurper une adresse et contourner la limite).
+
+**Relais.** Le service ne remplace pas le relais (`iroh-relay`, voir « Franchir les box ») mais
+l'annonce: l'URL du relais de chaque nœud est publiée avec sa route.
+
+**Confidentialité, honnêtement.** Le service voit les adresses IP des nœuds (publiées par eux, et
+celles des clients qui l'interrogent, en mémoire seulement), quels membres s'interrogent, et à
+quelle fréquence. N'importe quel membre connu peut demander les adresses d'un autre membre dont il
+connaît la clé: l'annuaire n'est pas secret pour ses membres. Un serveur privé (`--allow-file`),
+voire auto-hébergé par la communauté, réduit cette exposition.
+
+**Pas encore fait** (le service est volontairement minimal): connexion sociale (OIDC) liée à la clé
+du membre, coffre de clés chiffré (OPAQUE), liens de partage par URL (il faut d'abord les espaces
+de partage et la page de lecture servie par le nœud), passerelle de notifications chiffrées, et la
+republication automatique d'un billet périmé: un pair déjà connu dont l'adresse a changé n'est pas
+re-cherché tout seul, relancez `amana net add --member`.
+
 ## Résilience réseau
 
 Le réseau est conçu pour des liens qui perdent des paquets, sont lents, instables ou se coupent.
@@ -404,6 +460,9 @@ compare_congestion -- --ignored --nocapture`.
 | `amana-netsim` | Simulateur de mauvais réseau (proxy UDP: perte, latence, gigue, débit, coupures), pour les tests de résilience |
 | `amana-net` | Transport (iroh, QUIC), poignée de main par certificats, droits d'accès, protocole d'échange de chunks, versions, annuaire et hébergement |
 | `amana-node` | Couche application: coffre à phrase secrète (Argon2id), état chiffré au repos, heads sur disque, façade `Node`, réseau (lecture à la demande, réplication, synchronisation), audit, vérification et nettoyage, limites, rétention, protocole de contrôle |
+| `amana-rendezvous-proto` | Protocole du service de rendez-vous: requêtes signées (clé du membre), routes, vérifications. Sans entrée-sortie |
+| `amana-rendezvous` | Service de rendez-vous: politique (authentification, rejeu, quotas, admission), stockage SQLite, HTTP (axum) |
+| `amana-rendezvous-client` | Client synchrone du service; revalide tout ce que le serveur renvoie |
 | `amana` (apps) | Binaires `amana` (CLI: arguments → requêtes de contrôle, sans logique métier) et `amanad` (daemon); `render` met les réponses en forme |
 
 ```text
@@ -441,7 +500,7 @@ Aucun nom de fichier, d'espace ou de communauté n'apparaît en clair sur le dis
 ## Tests
 
 ```sh
-cargo test --workspace                       # ~4 min (les tests de résilience simulent des pannes)
+cargo test --workspace                       # ~5 min (les tests de résilience simulent des pannes)
 cargo test --release -p amana-node --test perf -- --ignored --nocapture   # mesures de performance
 ```
 
@@ -452,6 +511,10 @@ requête du protocole de contrôle, en processus, et sa forme JSON figée),
 `crates/store-fs/tests/packs.rs` (packs: pannes, concurrence) et `apps/amana/tests/cli.rs` (les
 vrais binaires `amana` et `amanad`). Les aides communes des tests du nœud sont dans
 `crates/node/tests/support/`.
+
+**Espace disque:** les compilations de test sont volumineuses (plusieurs dizaines de Go avec la
+couverture); `CARGO_INCREMENTAL=0` évite l'accumulation des caches incrémentaux, `cargo clean` les
+vide.
 
 **Couverture** (lignes, mesurée avec `cargo llvm-cov --workspace`): voir « Revue de qualité » ci-dessous.
 

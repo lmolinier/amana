@@ -31,6 +31,7 @@ pub mod vault;
 pub use amana_net::RelaySettings;
 pub use amana_net::{Congestion, Timeouts};
 pub use audit::{AuditReport, HostAudit, SpaceCopies, DEFAULT_AUDIT_SAMPLE};
+pub use dto::RendezvousStatus;
 pub use dto::{
     CommunitySummary, EntryDto, FileSummary, HostReport, HostedOwner, HostingInfo, IdentityInfo,
     ImportReport, JoinInfo, JoinStarted, MemberDto, NetInfo, PeerInfo, PullReport, ReaderDto,

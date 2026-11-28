@@ -136,6 +136,10 @@ pub enum Request {
         #[serde(default)]
         via: Vec<std::net::SocketAddr>,
     },
+    /// Cherche un membre dans le service de rendez-vous et s'y connecte.
+    PeerAddMember {
+        member: String,
+    },
     PeerRemove {
         peer: String,
     },
@@ -373,6 +377,7 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
         Request::SpacePull { space } => Reply::Pulled(node.pull_space(&space)?),
         Request::NetInfo => Reply::Net(node.net_info()?),
         Request::PeerAdd { ticket, via } => Reply::Peer(node.peer_add_via(&ticket, &via)?),
+        Request::PeerAddMember { member } => Reply::Peer(node.peer_add_member(&member)?),
         Request::PeerRemove { peer } => {
             node.peer_remove(&peer)?;
             Reply::Done

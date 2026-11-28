@@ -221,7 +221,19 @@ pub struct NetInfo {
     /// Adresses joignables depuis Internet (redirection automatique ou manuelle).
     #[serde(default)]
     pub public_addresses: Vec<String>,
+    /// Service de rendez-vous configuré, et l'état de la dernière publication.
+    #[serde(default)]
+    pub rendezvous: Option<RendezvousStatus>,
     pub peers: Vec<PeerInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RendezvousStatus {
+    pub url: String,
+    /// Dernière publication réussie (secondes Unix).
+    pub last_published: Option<u64>,
+    /// Dernière erreur, si la dernière tentative a échoué.
+    pub last_error: Option<String>,
 }
 
 /// Résultat de la réplication d'un espace chez un hébergeur.

@@ -1,5 +1,14 @@
 # Journal des versions
 
+## À venir
+
+- **Service de rendez-vous** (`rendezvous`, crates `amana-rendezvous*`): annuaire de routes
+  authentifié par la clé du membre (signature, horodatage, nonce anti-rejeu), quotas, limitation
+  de débit, liste d'admission optionnelle, stockage SQLite. Le nœud y publie sa route
+  (`amanad --rendezvous URL`) et `amana net add --member <identité>` retrouve un membre sans
+  billet. Le service ne garde aucune donnée ni secret; il n'est pas une racine de confiance.
+- `Signature::from_bytes`, `amana_net::EndpointId`.
+
 ## 0.1.0
 
 Première version publiée. **Non auditée: ne pas y mettre de données réelles.**

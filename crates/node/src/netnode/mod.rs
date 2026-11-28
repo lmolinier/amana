@@ -83,6 +83,10 @@ pub struct NetOptions {
     pub audit_interval: Duration,
     /// Chunks défiés par hébergeur et par espace à chaque audit.
     pub audit_sample: usize,
+    /// URL du service de rendez-vous (`https://rendezvous.exemple.org`): ce nœud y publie ses
+    /// routes, et peut y chercher celles d'un autre membre. Sans lui, tout fonctionne avec des
+    /// billets échangés à la main.
+    pub rendezvous: Option<String>,
 }
 
 impl Default for NetOptions {
@@ -98,6 +102,7 @@ impl Default for NetOptions {
             portmap: true,
             audit_interval: Duration::from_secs(6 * 3600),
             audit_sample: crate::audit::DEFAULT_AUDIT_SAMPLE,
+            rendezvous: None,
         }
     }
 }
@@ -112,6 +117,9 @@ pub(crate) struct NetState {
     kick: Option<mpsc::Sender<()>>,
     /// Garde en vie l'horloge des plages horaires; détruit à l'arrêt du réseau.
     _limits_tick: mpsc::Sender<()>,
+    /// Service de rendez-vous configuré, et sa dernière publication.
+    pub(crate) rendezvous: Option<rendezvous::RendezvousState>,
+    _rendezvous_tick: Option<mpsc::Sender<()>>,
 }
 
 impl NetState {
@@ -203,6 +211,7 @@ fn net_err(e: NetError) -> NodeError {
 mod backend;
 mod fetch;
 mod peers;
+mod rendezvous;
 mod sync;
 
 use backend::NodeBackend;
@@ -237,6 +246,13 @@ impl Node {
 
         let (kick, wake) = mpsc::channel::<()>();
         let (limits_tick, limits_wake) = mpsc::channel::<()>();
+        let (rendezvous_tick, rendezvous_wake) = match &options.rendezvous {
+            Some(_) => {
+                let (tx, rx) = mpsc::channel::<()>();
+                (Some(tx), Some(rx))
+            }
+            None => (None, None),
+        };
         let auto_sync = options.auto_sync;
         let state = Arc::new(NetState {
             handle,
@@ -245,10 +261,18 @@ impl Node {
             failures: Mutex::new(HashMap::new()),
             kick: auto_sync.then_some(kick),
             _limits_tick: limits_tick,
+            rendezvous: options
+                .rendezvous
+                .as_deref()
+                .map(rendezvous::RendezvousState::new),
+            _rendezvous_tick: rendezvous_tick,
         });
         *self.net.write().expect("verrou réseau") = Some(state);
         self.apply_limits();
         Node::spawn_limits_clock(Arc::downgrade(self), limits_wake).map_err(NodeError::Io)?;
+        if let Some(wake) = rendezvous_wake {
+            Node::spawn_rendezvous_publisher(Arc::downgrade(self), wake).map_err(NodeError::Io)?;
+        }
 
         // Les chunks absents se récupèrent chez les pairs.
         let weak = Arc::downgrade(self);

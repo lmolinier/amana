@@ -195,9 +195,16 @@ enum LimitsCommand {
 enum NetCommand {
     /// Identité réseau de ce nœud et billet à donner pour qu'on s'y connecte.
     Info,
-    /// Ajoute un pair à partir de son billet (`amana-peer:…`, ou `-` pour l'entrée standard).
+    /// Ajoute un pair à partir de son billet (`amana-peer:…`, ou `-` pour l'entrée standard), ou
+    /// en le cherchant par son identité dans le service de rendez-vous (`--member`).
     Add {
-        ticket: String,
+        #[arg(required_unless_present = "member", conflicts_with = "member")]
+        ticket: Option<String>,
+        /// Identité du membre (clé publique hexadécimale ou jeton `amana-member:…`): son nœud est
+        /// cherché dans le service de rendez-vous (le daemon doit avoir été lancé avec
+        /// `--rendezvous`). Pas de billet à échanger.
+        #[arg(long)]
+        member: Option<String>,
         /// Se connecter à cette adresse (ip:port) plutôt qu'à celles du billet, répétable. Utile
         /// derrière une redirection de port.
         #[arg(long = "via")]
@@ -706,10 +713,21 @@ fn to_request(command: &Command) -> Request {
             sample: Some(*sample),
         },
         Command::Net(NetCommand::Info) => Request::NetInfo,
-        Command::Net(NetCommand::Add { ticket, via }) => Request::PeerAdd {
+        Command::Net(NetCommand::Add {
+            member: Some(member),
+            ..
+        }) => Request::PeerAddMember {
+            member: token_arg(member),
+        },
+        Command::Net(NetCommand::Add {
+            ticket: Some(ticket),
+            via,
+            ..
+        }) => Request::PeerAdd {
             ticket: token_arg(ticket),
             via: via.clone(),
         },
+        Command::Net(NetCommand::Add { .. }) => unreachable!("clap exige un billet ou --member"),
         Command::Net(NetCommand::Remove { peer }) => Request::PeerRemove { peer: peer.clone() },
         Command::Net(NetCommand::Sync) => Request::NetSync,
         Command::Space(SpaceCommand::Pull { space }) => Request::SpacePull {

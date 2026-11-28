@@ -84,6 +84,11 @@ struct RunArgs {
     /// vérification se règle avec `amana limits set --disk`.
     #[arg(long, default_value_t = 7)]
     scrub_interval_days: u64,
+    /// Service de rendez-vous (`https://rendezvous.exemple.org`): ce nœud y publie ses routes
+    /// (certificat d'appareil, adresses, relais), et `amana net add --member <identité>` y
+    /// retrouve celles d'un autre membre sans billet. Le service ne voit aucune donnée.
+    #[arg(long)]
+    rendezvous: Option<String>,
     /// URL du relais de traversée de NAT (`https://relay.exemple.org`). Il aide au perçage et sert
     /// de repli chiffré de bout en bout quand aucune liaison directe n'est possible.
     #[arg(long)]
@@ -160,6 +165,7 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
             CongestionArg::Bbr => amana_node::Congestion::Bbr,
         };
         options.portmap = !args.no_portmap;
+        options.rendezvous = args.rendezvous.clone();
         options.audit_interval = Duration::from_secs(args.audit_interval_hours * 3600);
         if let Some(url) = &args.relay {
             let mut relay = amana_node::RelaySettings::new(url.clone());

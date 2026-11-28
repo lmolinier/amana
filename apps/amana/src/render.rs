@@ -209,6 +209,20 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                 Some(r) => o!(out, "Relais:    {r}"),
                 None => o!(out, "Relais:    aucun (liaisons directes seulement)"),
             }
+            match &n.rendezvous {
+                Some(r) => {
+                    let state = match (&r.last_error, r.last_published) {
+                        (Some(e), _) => format!("ÉCHEC de la dernière publication ({e})"),
+                        (None, Some(t)) => format!("route publiée le {}", format_utc(t)),
+                        (None, None) => "pas encore publiée".to_string(),
+                    };
+                    o!(out, "Rendez-vous: {} — {state}", r.url);
+                }
+                None => o!(
+                    out,
+                    "Rendez-vous: aucun (billets à échanger à la main, ou --rendezvous)"
+                ),
+            }
             if n.peers.is_empty() {
                 o!(
                     out,

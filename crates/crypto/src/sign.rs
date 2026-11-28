@@ -98,6 +98,11 @@ impl fmt::Display for VerifyingKey {
 pub struct Signature([u8; 64]);
 
 impl Signature {
+    /// Depuis les 64 octets d'une signature (lue sur le réseau, par exemple). Rien n'est vérifié ici.
+    pub const fn from_bytes(bytes: [u8; 64]) -> Self {
+        Self(bytes)
+    }
+
     pub const fn as_bytes(&self) -> &[u8; 64] {
         &self.0
     }

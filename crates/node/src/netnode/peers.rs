@@ -19,6 +19,7 @@ impl Node {
                 .iter()
                 .map(|a| a.to_string())
                 .collect(),
+            rendezvous: self.rendezvous_status(),
             peers: self.peer_infos(&net),
         })
     }
@@ -52,13 +53,19 @@ impl Node {
     /// billet: pour une redirection de port, ou pour passer par un intermédiaire. Sans `via`, le
     /// billet est utilisé tel quel.
     pub fn peer_add_via(&self, ticket: &str, via: &[SocketAddr]) -> Result<PeerInfo, NodeError> {
-        let net = self.net_required()?;
+        self.net_required()?; // d'abord: pas de réseau, pas de pair
         let mut addr: EndpointAddr = tokens::decode(Kind::Peer, ticket)?;
         if !via.is_empty() {
             addr = via.iter().fold(EndpointAddr::new(addr.id), |a, socket| {
                 a.with_ip_addr(*socket)
             });
         }
+        self.peer_add_addr(addr)
+    }
+
+    /// Se connecte à ce pair, vérifie qu'il est de confiance, et l'enregistre.
+    pub(crate) fn peer_add_addr(&self, addr: EndpointAddr) -> Result<PeerInfo, NodeError> {
+        let net = self.net_required()?;
         let device = device_of(&addr);
         if device == net.network.id() {
             return Err(NodeError::Invalid(

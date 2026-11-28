@@ -27,7 +27,7 @@ pub mod wire;
 pub use access::{AuthError, Hello, PeerAccess};
 pub use backend::{Backend, BackendError};
 pub use error::NetError;
-pub use iroh::EndpointAddr;
+pub use iroh::{EndpointAddr, EndpointId};
 pub use limiter::{Bandwidth, Limits, Paused, Rate, Throttle};
 pub use link::{
     Congestion, Network, NetworkConfig, PartialChunk, PathKind, Peer, RelaySettings, Timeouts,

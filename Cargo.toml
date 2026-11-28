@@ -9,9 +9,13 @@ members = [
     "crates/store-fs",
     "crates/library",
     "crates/net",
+    "crates/rendezvous-proto",
+    "crates/rendezvous",
+    "crates/rendezvous-client",
     "crates/netsim",
     "crates/node",
     "apps/amana",
+    "apps/rendezvous",
 ]
 
 [workspace.package]
