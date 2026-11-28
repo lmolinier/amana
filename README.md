@@ -1,5 +1,7 @@
 # Amana
 
+[![CI](https://github.com/lmolinier/amana/actions/workflows/ci.yml/badge.svg)](https://github.com/lmolinier/amana/actions/workflows/ci.yml) · licence [AGPL-3.0-or-later](LICENSE) · [journal des versions](CHANGELOG.md) · [sécurité](SECURITY.md)
+
 Stockage de fichiers chiffré, auto-hébergé, partagé au sein d'une communauté
 (famille, amis). Chaque membre héberge les sauvegardes chiffrées des autres.
 
@@ -565,5 +567,13 @@ Homebrew, pointer `LLVM_COV` et `LLVM_PROFDATA` vers la même version de LLVM qu
 
 ## Licence
 
-AGPL-3.0-or-later pour le daemon et l'interface (voir la section « Open source » de la
-conception). Le texte de la licence reste à ajouter.
+[GNU AGPL-3.0 ou ultérieure](LICENSE). Si vous faites tourner une version modifiée comme service
+accessible par le réseau, vous devez en proposer le code source à ses utilisateurs.
+
+## Publier une version
+
+1. Mettre à jour `version` dans `Cargo.toml` (workspace et crates) et `CHANGELOG.md`.
+2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. Le workflow `Release` vérifie que l'étiquette égale la version du code, compile `amana` et
+   `amanad` (Linux x86_64 et arm64, macOS arm64), et publie une release avec les archives et
+   `SHA256SUMS`. Les notes sont celles de `CHANGELOG.md`.
