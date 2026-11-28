@@ -7,6 +7,11 @@
   de débit, liste d'admission optionnelle, stockage SQLite. Le nœud y publie sa route
   (`amanad --rendezvous URL`) et `amana net add --member <identité>` retrouve un membre sans
   billet. Le service ne garde aucune donnée ni secret; il n'est pas une racine de confiance.
+- **Recette de déploiement** (`deploy/`): service de rendez-vous + Caddy (TLS Let's Encrypt) +
+  relais `iroh-relay` (jeton partagé) en `docker compose`, avec un essai de bout en bout local
+  (`deploy/test/e2e.sh`).
+- **Premiers pas** (`docs/premiers-pas.md`).
+- `amanad --relay-ca`: faire confiance à une autorité privée pour le relais.
 - `Signature::from_bytes`, `amana_net::EndpointId`.
 
 ## 0.1.0

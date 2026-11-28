@@ -129,6 +129,9 @@ pub struct RelaySettings {
     pub auth_token: Option<String>,
     /// Attente maximale de la connexion au relais au démarrage.
     pub online_wait: Duration,
+    /// Certificat(s) d'une autorité à faire confiance **en plus** des autorités habituelles (PEM):
+    /// pour un relais à certificat auto-signé ou d'une autorité privée.
+    pub extra_ca_pem: Option<Vec<u8>>,
 }
 
 impl RelaySettings {
@@ -138,6 +141,7 @@ impl RelaySettings {
             quic_port: None,
             auth_token: None,
             online_wait: Duration::from_secs(8),
+            extra_ca_pem: None,
         }
     }
 }
@@ -226,7 +230,23 @@ impl Network {
                 RelayMode::Custom(RelayMap::from(rc))
             }
         };
-        let mut builder = Endpoint::builder(presets::Minimal)
+        let mut builder = Endpoint::builder(presets::Minimal);
+        if let Some(pem) = config.relay.as_ref().and_then(|r| r.extra_ca_pem.as_ref()) {
+            use rustls_pki_types::{pem::PemObject, CertificateDer};
+            let roots = CertificateDer::pem_slice_iter(pem)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|e| {
+                    NetError::Connect(format!("certificat de confiance illisible: {e}"))
+                })?;
+            if roots.is_empty() {
+                return Err(NetError::Connect(
+                    "le fichier de certificat de confiance ne contient aucun certificat".into(),
+                ));
+            }
+            builder = builder
+                .ca_tls_config(iroh_relay::tls::CaTlsConfig::default().with_extra_roots(roots));
+        }
+        let mut builder = builder
             .relay_mode(relay_mode)
             .portmapper_config(if config.portmap {
                 PortmapperConfig::default()

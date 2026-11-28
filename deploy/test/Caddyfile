@@ -1,0 +1,14 @@
+# Essai local: Caddy émet des certificats d'une autorité interne (aucun accès Internet requis).
+{
+	local_certs
+	auto_https disable_redirects
+}
+
+rdv.localhost {
+	encode zstd gzip
+	reverse_proxy rendezvous:8080
+}
+
+relay.localhost {
+	respond "relais" 200
+}

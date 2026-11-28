@@ -1,13 +1,13 @@
 # Amana
 
-[![CI](https://github.com/lmolinier/amana/actions/workflows/ci.yml/badge.svg)](https://github.com/lmolinier/amana/actions/workflows/ci.yml) · licence [AGPL-3.0-or-later](LICENSE) · [journal des versions](CHANGELOG.md) · [sécurité](SECURITY.md)
+[![CI](https://github.com/lmolinier/amana/actions/workflows/ci.yml/badge.svg)](https://github.com/lmolinier/amana/actions/workflows/ci.yml) · licence [AGPL-3.0-or-later](LICENSE) · [journal des versions](CHANGELOG.md) · [sécurité](SECURITY.md) · **[premiers pas](docs/premiers-pas.md)**
 
 Stockage de fichiers chiffré, auto-hébergé, partagé au sein d'une communauté
 (famille, amis). Chaque membre héberge les sauvegardes chiffrées des autres.
 
 > **État: partage en réseau fonctionnel entre nœuds, non audité: ne pas y mettre de données réelles.**
 > Les nœuds se joignent par adresse directe ou, derrière une box, par un **relais** qui aide au
-> perçage de NAT et sert de repli (voir « Franchir les box »). Comptes et liens de partage viendront
+> perçage de NAT et sert de repli (voir « Franchir les box » et [deploy/README.md](deploy/README.md)). Comptes et liens de partage viendront
 > avec le service de rendez-vous.
 
 ## Essayer
@@ -128,6 +128,7 @@ Deux nœuds derrière des box différentes ne peuvent pas se joindre directement
 ```sh
 amanad run --relay https://relay.exemple.org
 # options: --relay-quic-port <port UDP de découverte d'adresse>  --relay-token-file <fichier>
+#          --relay-ca <certificat PEM d'une autorité privée>
 ```
 
 Le relais est le serveur officiel `iroh-relay` (open source, aucune donnée ni secret: il peut être
@@ -347,7 +348,8 @@ publie « voici mon certificat d'appareil, mon relais et mes adresses », et un 
 retrouve par son **identité** (sa clé publique).
 
 ```sh
-# Le service (derrière un proxy inverse qui termine le TLS: Caddy, nginx…)
+# Le service (derrière un proxy inverse qui termine le TLS: Caddy, nginx…).
+# Recette complète prête à l'emploi (service + Caddy + relais): deploy/README.md
 rendezvous --listen 127.0.0.1:8080 --db /var/lib/amana/rendezvous.sqlite --trust-proxy
 
 # Chaque nœud

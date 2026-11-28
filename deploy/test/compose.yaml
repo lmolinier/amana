@@ -1,0 +1,15 @@
+# Essai local de la recette (voir deploy/README.md, « Tester la recette »): mêmes images, ports
+# décalés, certificats internes de Caddy.
+services:
+  caddy:
+    ports: !override
+      - "9080:80"
+      - "9443:443"
+    volumes:
+      - ./test/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+  relay:
+    ports: !override
+      - "18443:8443"
+      - "17842:7842/udp"

@@ -141,6 +141,7 @@ dependencies = [
  "iroh",
  "iroh-relay",
  "noq-proto",
+ "rustls-pki-types",
  "serde",
  "tempfile",
  "thiserror 2.0.21",

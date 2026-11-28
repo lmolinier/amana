@@ -93,6 +93,10 @@ struct RunArgs {
     /// de repli chiffré de bout en bout quand aucune liaison directe n'est possible.
     #[arg(long)]
     relay: Option<String>,
+    /// Certificat (PEM) d'une autorité à faire confiance pour le relais, en plus des autorités
+    /// habituelles: pour un relais à certificat auto-signé ou d'une autorité privée.
+    #[arg(long, requires = "relay")]
+    relay_ca: Option<PathBuf>,
     /// Port UDP de découverte d'adresse du relais (QUIC), s'il en propose.
     #[arg(long, requires = "relay")]
     relay_quic_port: Option<u16>,
@@ -174,6 +178,12 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
                 let token = std::fs::read_to_string(file)
                     .map_err(|e| format!("lecture du jeton du relais: {e}"))?;
                 relay.auth_token = Some(token.trim().to_string());
+            }
+            if let Some(file) = &args.relay_ca {
+                relay.extra_ca_pem = Some(
+                    std::fs::read(file)
+                        .map_err(|e| format!("lecture du certificat du relais: {e}"))?,
+                );
             }
             options.relay = Some(relay);
         }
