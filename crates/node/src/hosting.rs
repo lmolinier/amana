@@ -1,12 +1,12 @@
-//! Hébergement: stocker, pour les autres membres, des chunks et des versions qu'on ne peut pas lire.
+//! Hosting: storing, for other members, chunks and versions that we cannot read.
 //!
 //! ```text
-//! hosted/<membre en hex>/chunks/…   chunks chiffrés confiés par ce membre
-//! hosted/<membre en hex>/heads/…    versions signées de ses espaces
+//! hosted/<member in hex>/chunks/…   encrypted chunks entrusted by this member
+//! hosted/<member in hex>/heads/…    signed versions of their spaces
 //! ```
 //!
-//! Chaque membre a son propre répertoire et son propre quota: personne ne peut remplir le disque
-//! à la place des autres, et un membre retiré se supprime d'un coup.
+//! Each member has their own directory and their own quota: nobody can fill the disk
+//! at the expense of others, and a removed member is deleted in one go.
 
 use std::{
     collections::HashMap,
@@ -27,20 +27,20 @@ use amana_store_fs::private::create_private_dir;
 
 use crate::fs_heads::FsHeadStore;
 
-/// Quota d'hébergement par membre, par défaut: 50 Gio.
+/// Default hosting quota per member: 50 GiB.
 pub const DEFAULT_HOSTING_QUOTA: u64 = 50 * 1024 * 1024 * 1024;
 
-/// Dépôts de chunks en cours, au plus, par membre.
+/// In-progress chunk uploads, at most, per member.
 const MAX_PARTIALS: usize = 32;
-/// Un dépôt abandonné depuis plus longtemps que cela est supprimé.
+/// An upload abandoned for longer than this is deleted.
 const PARTIAL_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
 pub(crate) struct Hosted {
     pub chunks: FsChunkStore,
     pub heads: FsHeadStore,
-    /// Dépôts en cours: `<id>.<taille totale>.part`, l'octet suivant étant la taille du fichier.
+    /// In-progress uploads: `<id>.<total size>.part`, the next byte being the file size.
     partial_dir: PathBuf,
-    /// Octets utilisés. Tenu pendant tout dépôt: vérification du quota et écriture sont atomiques.
+    /// Bytes used. Held during any upload: quota check and write are atomic.
     used: Mutex<u64>,
 }
 
@@ -66,7 +66,7 @@ impl Hosted {
         self.partial_dir.join(format!("{id}.{total}.part"))
     }
 
-    /// Dépôts en cours: (chemin, identifiant en hexadécimal, taille totale annoncée).
+    /// In-progress uploads: (path, identifier in hexadecimal, announced total size).
     fn partials(&self) -> Vec<(PathBuf, String, u64)> {
         let Ok(entries) = fs::read_dir(&self.partial_dir) else {
             return Vec::new();
@@ -82,24 +82,24 @@ impl Hosted {
             .collect()
     }
 
-    /// Recalcule le quota depuis le disque (après des suppressions).
+    /// Recomputes the quota from disk (after deletions).
     fn recount(&self) -> Result<(), BackendError> {
         let total = self
             .chunks
             .total_bytes()
             .map_err(|e| BackendError::Internal(e.to_string()))?;
-        *self.used.lock().expect("verrou du quota") = total;
+        *self.used.lock().expect("quota lock") = total;
         Ok(())
     }
 
-    /// Supprime un chunk altéré (le propriétaire le renverra à son prochain audit).
+    /// Deletes a tampered chunk (the owner will send it again at their next audit).
     pub(crate) fn drop_corrupt(&self, id: &ChunkId) -> Result<(), BackendError> {
         let _ = self.chunks.delete(id);
         self.chunks.flush();
         self.recount()
     }
 
-    /// Page triée des chunks hébergés, après `after` exclu.
+    /// Sorted page of hosted chunks, after `after` (exclusive).
     pub(crate) fn list(
         &self,
         after: Option<&ChunkId>,
@@ -110,7 +110,7 @@ impl Hosted {
             .map_err(|e| BackendError::Internal(e.to_string()))
     }
 
-    /// Supprime ces chunks. Renvoie combien existaient.
+    /// Deletes these chunks. Returns how many existed.
     pub(crate) fn drop_chunks(&self, ids: &[ChunkId]) -> Result<usize, BackendError> {
         let mut dropped = 0;
         for id in ids {
@@ -123,10 +123,10 @@ impl Hosted {
         Ok(dropped)
     }
 
-    /// Preuve de présence d'un chunk hébergé (voir `amana_net::challenge_proof`).
+    /// Presence proof of a hosted chunk (see `amana_net::challenge_proof`).
     ///
-    /// Le chunk est relu en entier et son hash vérifié: un chunk altéré sur le disque est
-    /// supprimé (le quota est recalculé) et déclaré absent, pour que le propriétaire le renvoie.
+    /// The chunk is re-read in full and its hash checked: a chunk tampered with on disk is
+    /// deleted (the quota is recomputed) and declared absent, so that the owner sends it again.
     pub(crate) fn prove(
         &self,
         id: &ChunkId,
@@ -147,7 +147,7 @@ impl Hosted {
         let end = offset
             .checked_add(len as u64)
             .filter(|end| *end <= bytes.len() as u64)
-            .ok_or_else(|| BackendError::Invalid("fenêtre hors du chunk".into()))?;
+            .ok_or_else(|| BackendError::Invalid("window outside the chunk".into()))?;
         Ok(Some(amana_net::challenge_proof(
             nonce,
             id,
@@ -157,7 +157,7 @@ impl Hosted {
     }
 
     pub(crate) fn used(&self) -> u64 {
-        *self.used.lock().expect("verrou du quota")
+        *self.used.lock().expect("quota lock")
     }
 }
 
@@ -167,7 +167,7 @@ pub(crate) struct HostingRegistry {
     owners: Mutex<HashMap<String, Arc<Hosted>>>,
 }
 
-/// Supprime les dépôts abandonnés depuis longtemps (le pair n'est jamais revenu).
+/// Deletes uploads abandoned for a long time (the peer never came back).
 fn remove_stale_partials(dir: &std::path::Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -207,14 +207,12 @@ impl HostingRegistry {
         self.quota.store(quota, Ordering::SeqCst);
     }
 
-    /// Hébergement d'un membre (créé à la demande). `owner` est l'identifiant hexadécimal.
+    /// Hosting of a member (created on demand). `owner` is the hexadecimal identifier.
     pub(crate) fn hosted(&self, owner: &str) -> Result<Arc<Hosted>, BackendError> {
         if !is_member_dir_name(owner) {
-            return Err(BackendError::Invalid(
-                "identifiant de membre invalide".into(),
-            ));
+            return Err(BackendError::Invalid("invalid member identifier".into()));
         }
-        let mut owners = self.owners.lock().expect("verrou de l'hébergement");
+        let mut owners = self.owners.lock().expect("hosting lock");
         if let Some(h) = owners.get(owner) {
             return Ok(h.clone());
         }
@@ -223,7 +221,7 @@ impl HostingRegistry {
         Ok(hosted)
     }
 
-    /// Tous les membres hébergés (y compris ceux d'une session précédente).
+    /// All hosted members (including those from a previous session).
     pub(crate) fn all(&self) -> Vec<(String, Arc<Hosted>)> {
         let names: Vec<String> = fs::read_dir(&self.root)
             .map(|entries| {
@@ -240,12 +238,12 @@ impl HostingRegistry {
             .collect()
     }
 
-    /// Reçoit un morceau d'un chunk à héberger, avec reprise.
+    /// Receives a piece of a chunk to host, with resumption.
     ///
-    /// Les morceaux s'ajoutent dans l'ordre à un fichier de dépôt. Si l'expéditeur propose un
-    /// autre `offset` (il reprend après une coupure), on lui dit où l'on en est. Le quota est
-    /// réservé dès le premier morceau (les dépôts en cours comptent), et le hash n'est vérifié
-    /// qu'une fois le chunk complet: un chunk incomplet ou faux n'est jamais hébergé.
+    /// Pieces are appended in order to an upload file. If the sender proposes a
+    /// different `offset` (it resumes after an interruption), we tell it where we are. The quota is
+    /// reserved from the first piece (in-progress uploads count), and the hash is only checked
+    /// once the chunk is complete: an incomplete or wrong chunk is never hosted.
     pub(crate) fn put_chunk_part(
         &self,
         owner: &str,
@@ -257,7 +255,7 @@ impl HostingRegistry {
         use std::io::Write;
         let internal = |e: &dyn std::fmt::Display| BackendError::Internal(e.to_string());
         let hosted = self.hosted(owner)?;
-        let mut used = hosted.used.lock().expect("verrou du quota");
+        let mut used = hosted.used.lock().expect("quota lock");
 
         if hosted.chunks.has(&id).map_err(|e| internal(&e))? {
             return Ok(PutProgress {
@@ -267,7 +265,7 @@ impl HostingRegistry {
             });
         }
         if total == 0 {
-            return Err(BackendError::Invalid("chunk vide".into()));
+            return Err(BackendError::Invalid("empty chunk".into()));
         }
         let path = hosted.partial_path(&id, total);
         let id_hex = id.to_string();
@@ -275,14 +273,14 @@ impl HostingRegistry {
         let have = match fs::metadata(&path) {
             Ok(meta) => meta.len(),
             Err(_) => {
-                // Nouveau dépôt: un autre dépôt du même chunk avec une autre taille est périmé.
+                // New upload: another upload of the same chunk with a different size is stale.
                 let partials = hosted.partials();
                 for (stale, _, _) in partials.iter().filter(|(_, i, _)| *i == id_hex) {
                     let _ = fs::remove_file(stale);
                 }
                 let others: Vec<_> = partials.iter().filter(|(_, i, _)| *i != id_hex).collect();
                 if others.len() >= MAX_PARTIALS {
-                    return Err(BackendError::Invalid("trop de dépôts en cours".into()));
+                    return Err(BackendError::Invalid("too many in-progress uploads".into()));
                 }
                 let reserved: u64 = others.iter().map(|(_, _, t)| *t).sum();
                 let quota = self.quota();
@@ -301,7 +299,7 @@ impl HostingRegistry {
         }
         if have + bytes.len() as u64 > total {
             let _ = fs::remove_file(&path);
-            return Err(BackendError::Invalid("dépôt plus grand que annoncé".into()));
+            return Err(BackendError::Invalid("upload larger than announced".into()));
         }
         if !bytes.is_empty() {
             let mut options = fs::OpenOptions::new();
@@ -316,7 +314,7 @@ impl HostingRegistry {
                 .and_then(|mut f| f.write_all(bytes))
                 .map_err(|e| internal(&e))?;
         } else if !path.exists() {
-            // Sonde d'un nouveau dépôt: on réserve la place (fichier vide).
+            // Probe of a new upload: we reserve the space (empty file).
             fs::File::create(&path).map_err(|e| internal(&e))?;
         }
         let now = have + bytes.len() as u64;
@@ -328,14 +326,14 @@ impl HostingRegistry {
             });
         }
 
-        // Complet: vérification du hash, puis hébergement.
+        // Complete: hash verification, then hosting.
         let content = fs::read(&path).map_err(|e| internal(&e))?;
         let _ = fs::remove_file(&path);
         match hosted.chunks.put(id, &content) {
             Ok(_) => {}
             Err(StorageError::HashMismatch(_)) => {
                 return Err(BackendError::Invalid(
-                    "les octets ne correspondent pas à l'identifiant".into(),
+                    "bytes do not match the identifier".into(),
                 ))
             }
             Err(e) => return Err(internal(&e)),
@@ -353,7 +351,7 @@ impl HostingRegistry {
         (used, self.quota())
     }
 
-    /// Un morceau d'un chunk hébergé, quel qu'en soit le propriétaire.
+    /// A piece of a hosted chunk, whichever its owner.
     pub(crate) fn read_range(
         &self,
         id: &ChunkId,
@@ -371,7 +369,7 @@ impl HostingRegistry {
             .find_map(|(_, hosted)| hosted.chunks.get(id).ok())
     }
 
-    /// L'hébergement qui détient les versions de cet espace, s'il y en a un.
+    /// The hosting that holds the versions of this space, if there is one.
     pub(crate) fn heads_for(&self, space: &SpaceId) -> Option<Arc<Hosted>> {
         self.all()
             .into_iter()
@@ -379,7 +377,7 @@ impl HostingRegistry {
             .find(|hosted| matches!(hosted.heads.latest(space), Ok(Some(_))))
     }
 
-    /// Héberge des versions déjà connues sans effet; une fourche est un conflit.
+    /// Hosting versions already known has no effect; a fork is a conflict.
     pub(crate) fn put_heads(&self, owner: &str, heads: &[Head]) -> Result<(), BackendError> {
         let hosted = self.hosted(owner)?;
         for head in heads {
@@ -408,7 +406,7 @@ mod tests {
     const OWNER: &str = "ab00000000000000000000000000000000000000000000000000000000000001";
     const OTHER: &str = "cd00000000000000000000000000000000000000000000000000000000000002";
 
-    /// Dépose un chunk entier en un seul morceau. Renvoie `true` s'il était nouveau.
+    /// Uploads a whole chunk in a single piece. Returns `true` if it was new.
     fn put(hosting: &HostingRegistry, owner: &str, bytes: &[u8]) -> Result<bool, BackendError> {
         let progress =
             hosting.put_chunk_part(owner, ChunkId::of(bytes), bytes.len() as u64, 0, bytes)?;
@@ -428,7 +426,7 @@ mod tests {
         let a = vec![1u8; 600];
         let b = vec![2u8; 600];
         assert!(put(&hosting, OWNER, &a).unwrap());
-        assert!(!put(&hosting, OWNER, &a).unwrap(), "doublon gratuit");
+        assert!(!put(&hosting, OWNER, &a).unwrap(), "duplicate is free");
         assert_eq!(hosting.status(OWNER), (600, 1000));
         assert!(matches!(
             put(&hosting, OWNER, &b),
@@ -437,7 +435,7 @@ mod tests {
                 quota: 1000
             })
         ));
-        // Un autre membre a son propre quota.
+        // Another member has their own quota.
         assert!(put(&hosting, OTHER, &b).unwrap());
         assert_eq!(hosting.status(OTHER), (600, 1000));
     }
@@ -463,7 +461,7 @@ mod tests {
     fn mismatched_bytes_are_refused_without_counting() {
         let (_dir, hosting) = registry(1000);
         assert!(matches!(
-            hosting.put_chunk_part(OWNER, ChunkId::of(b"annonce"), 5, 0, b"autre"),
+            hosting.put_chunk_part(OWNER, ChunkId::of(b"announced"), 5, 0, b"other"),
             Err(BackendError::Invalid(_))
         ));
         assert_eq!(hosting.status(OWNER).0, 0);
@@ -472,10 +470,10 @@ mod tests {
     #[test]
     fn member_names_cannot_escape_the_hosting_directory() {
         let (dir, hosting) = registry(1000);
-        for bad in ["../evasion", "", "abc", "ab/../..", &"g".repeat(64)] {
+        for bad in ["../escape", "", "abc", "ab/../..", &"g".repeat(64)] {
             assert!(hosting.hosted(bad).is_err(), "{bad:?}");
         }
-        assert!(!dir.path().join("evasion").exists());
+        assert!(!dir.path().join("escape").exists());
     }
 
     #[test]
@@ -506,11 +504,11 @@ mod tests {
                 .map(|h| h.join().unwrap() as usize)
                 .sum()
         });
-        assert_eq!(accepted, 6, "10 000 / 1 500 = 6 dépôts au plus");
+        assert_eq!(accepted, 6, "10,000 / 1,500 = at most 6 uploads");
         assert!(hosting.status(OWNER).0 <= 10_000);
     }
 
-    // ----- Dépôts par morceaux, avec reprise --------------------------------------------------
+    // ----- Chunked uploads, with resumption --------------------------------------------------
 
     #[test]
     fn a_chunk_is_received_in_parts_and_verified_at_the_end() {
@@ -526,7 +524,7 @@ mod tests {
             offset += part.len() as u64;
             assert_eq!(progress.next_offset, offset);
             assert_eq!(progress.complete, offset == total);
-            // Tant que ce n'est pas fini, rien n'est hébergé ni compté.
+            // As long as it is not finished, nothing is hosted or counted.
             if !progress.complete {
                 assert_eq!(hosting.status(OWNER).0, 0);
             }
@@ -547,15 +545,15 @@ mod tests {
         hosting
             .put_chunk_part(OWNER, id, 20_000, 0, &data[..8_000])
             .unwrap();
-        // Après une coupure, l'expéditeur sonde au début: on lui répond où reprendre.
+        // After an interruption, the sender probes at the start: we answer where to resume.
         let probe = hosting.put_chunk_part(OWNER, id, 20_000, 0, &[]).unwrap();
         assert_eq!((probe.next_offset, probe.complete), (8_000, false));
-        // Un morceau mal placé ne corrompt rien: même réponse.
+        // A misplaced piece corrupts nothing: same answer.
         let wrong = hosting
             .put_chunk_part(OWNER, id, 20_000, 3_000, &data[3_000..4_000])
             .unwrap();
         assert_eq!(wrong.next_offset, 8_000);
-        // La reprise à l'endroit indiqué mène au bout.
+        // Resuming at the indicated spot leads to the end.
         let done = hosting
             .put_chunk_part(OWNER, id, 20_000, 8_000, &data[8_000..])
             .unwrap();
@@ -566,7 +564,7 @@ mod tests {
     #[test]
     fn a_wrong_chunk_is_discarded_at_the_end_and_never_hosted() {
         let (_dir, hosting) = registry(1_000_000);
-        let id = ChunkId::of(b"le vrai contenu");
+        let id = ChunkId::of(b"the real content");
         hosting.put_chunk_part(OWNER, id, 10, 0, b"01234").unwrap();
         let err = hosting
             .put_chunk_part(OWNER, id, 10, 5, b"56789")
@@ -574,7 +572,7 @@ mod tests {
         assert!(matches!(err, BackendError::Invalid(_)), "{err:?}");
         assert!(hosting.get_chunk(&id).is_none());
         assert_eq!(hosting.status(OWNER).0, 0);
-        // Le dépôt fautif est supprimé: on repart de zéro.
+        // The faulty upload is deleted: we start again from zero.
         let again = hosting.put_chunk_part(OWNER, id, 10, 0, &[]).unwrap();
         assert_eq!(again.next_offset, 0);
     }
@@ -584,21 +582,21 @@ mod tests {
         let (_dir, hosting) = registry(10_000);
         let a = vec![1u8; 6_000];
         let b = vec![2u8; 6_000];
-        // A est à moitié reçu: sa place est réservée.
+        // A is half received: its space is reserved.
         hosting
             .put_chunk_part(OWNER, ChunkId::of(&a), 6_000, 0, &a[..1_000])
             .unwrap();
-        // B ne tient plus avec A en cours (6 000 + 6 000 > 10 000), même si A n'est pas fini.
+        // B no longer fits with A in progress (6,000 + 6,000 > 10,000), even if A is not finished.
         let err = hosting
             .put_chunk_part(OWNER, ChunkId::of(&b), 6_000, 0, &b[..1_000])
             .unwrap_err();
         assert!(matches!(err, BackendError::QuotaExceeded { .. }), "{err:?}");
-        // Un énorme chunk est refusé d'emblée, avant d'envoyer quoi que ce soit.
+        // A huge chunk is refused outright, before sending anything.
         let err = hosting
-            .put_chunk_part(OWNER, ChunkId::of(b"gros"), 50_000, 0, &[])
+            .put_chunk_part(OWNER, ChunkId::of(b"huge"), 50_000, 0, &[])
             .unwrap_err();
         assert!(matches!(err, BackendError::QuotaExceeded { .. }), "{err:?}");
-        // Une fois A terminé, B passe si la place restante suffit (ici non: 6 000 utilisés).
+        // Once A is finished, B goes through if the remaining space suffices (here no: 6,000 used).
         hosting
             .put_chunk_part(OWNER, ChunkId::of(&a), 6_000, 1_000, &a[1_000..])
             .unwrap();
@@ -613,10 +611,10 @@ mod tests {
             hosting.put_chunk_part(OWNER, id, 100, 0, &[]).unwrap();
         }
         let err = hosting
-            .put_chunk_part(OWNER, ChunkId::of(b"un de trop"), 100, 0, &[])
+            .put_chunk_part(OWNER, ChunkId::of(b"one too many"), 100, 0, &[])
             .unwrap_err();
         assert!(matches!(err, BackendError::Invalid(_)), "{err:?}");
-        // Un dépôt déjà en cours peut, lui, continuer.
+        // An upload already in progress can, however, continue.
         let id = ChunkId::of(b"chunk 0");
         assert!(hosting.put_chunk_part(OWNER, id, 100, 0, &[]).is_ok());
     }
@@ -626,9 +624,9 @@ mod tests {
         let (_dir, hosting) = registry(1_000_000);
         let id = ChunkId::of(b"x");
         assert!(hosting.put_chunk_part(OWNER, id, 0, 0, &[]).is_err());
-        // Plus d'octets que la taille annoncée.
+        // More bytes than the announced size.
         let err = hosting
-            .put_chunk_part(OWNER, id, 3, 0, b"trop long")
+            .put_chunk_part(OWNER, id, 3, 0, b"too long")
             .unwrap_err();
         assert!(matches!(err, BackendError::Invalid(_)));
     }
@@ -649,10 +647,10 @@ mod tests {
         let probe = hosting.put_chunk_part(OWNER, id, 9_000, 0, &[]).unwrap();
         assert_eq!(
             probe.next_offset, 4_000,
-            "le dépôt en cours survit au redémarrage"
+            "the in-progress upload survives a restart"
         );
 
-        // Un dépôt abandonné depuis plus de 24 h est supprimé à l'ouverture.
+        // An upload abandoned for more than 24 h is deleted on open.
         let stale = root
             .join(OWNER)
             .join("partial")
@@ -667,6 +665,6 @@ mod tests {
         drop(hosting);
         let hosting = HostingRegistry::open(root, 1_000_000).unwrap();
         let probe = hosting.put_chunk_part(OWNER, id, 9_000, 0, &[]).unwrap();
-        assert_eq!(probe.next_offset, 0, "le dépôt périmé a été nettoyé");
+        assert_eq!(probe.next_offset, 0, "the stale upload was cleaned up");
     }
 }

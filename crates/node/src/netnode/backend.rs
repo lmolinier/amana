@@ -1,12 +1,12 @@
-//! Le nœud vu du réseau: implémentation du port `Backend`.
+//! The node as seen from the network: implementation of the `Backend` port.
 
 use super::*;
 
-// ----- Le nœud vu du réseau ---------------------------------------------------------------
+// ----- The node as seen from the network --------------------------------------------
 
-/// Implémentation du port `Backend`: ce que le réseau peut demander au nœud.
+/// Implementation of the `Backend` port: what the network can ask of the node.
 ///
-/// Elle ne tient qu'une référence faible: le réseau n'empêche pas le nœud de s'arrêter.
+/// It only holds a weak reference: the network does not prevent the node from stopping.
 pub(crate) struct NodeBackend {
     pub(crate) node: Weak<Node>,
     pub(crate) device_cert: amana_identity::DeviceCert,
@@ -16,7 +16,7 @@ impl NodeBackend {
     fn node(&self) -> Result<Arc<Node>, BackendError> {
         self.node
             .upgrade()
-            .ok_or_else(|| BackendError::Internal("le nœud est arrêté".into()))
+            .ok_or_else(|| BackendError::Internal("the node is stopped".into()))
     }
 }
 
@@ -137,7 +137,7 @@ impl Backend for NodeBackend {
             .map_err(internal)?
         {
             if offset == 0 {
-                node.local_chunks.touch(id); // un servi à un pair compte comme utilisé
+                node.local_chunks.touch(id); // one served to a peer counts as used
             }
             return Ok(Some(found));
         }

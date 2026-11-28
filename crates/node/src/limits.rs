@@ -1,4 +1,4 @@
-//! Limites de débit et plages horaires d'un nœud: persistance, application à chaud.
+//! Rate limits and time windows of a node: persistence, live application.
 
 use std::{
     sync::{mpsc, Arc, Weak},
@@ -14,10 +14,10 @@ use crate::{
 };
 
 pub(crate) const LIMITS_FILE: &str = "limits.json";
-/// Intervalle de réévaluation des plages horaires.
+/// Re-evaluation interval of the time windows.
 const RECHECK: Duration = Duration::from_secs(15);
 
-/// Source du jour et de l'heure locaux: (jour, 0 = lundi; minute depuis minuit).
+/// Source of the local day and time: (day, 0 = Monday; minute since midnight).
 pub type TimeSource = Arc<dyn Fn() -> (u8, u16) + Send + Sync>;
 
 pub(crate) fn system_local_time() -> TimeSource {
@@ -31,18 +31,18 @@ pub(crate) fn system_local_time() -> TimeSource {
     })
 }
 
-/// État des limites, pour l'affichage.
+/// State of the limits, for display.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LimitsInfo {
     pub policy: BandwidthPolicy,
-    /// Limites en vigueur maintenant.
+    /// Limits in force right now.
     pub effective: LimitSpec,
-    /// Plage qui les impose (aucune: limites par défaut).
+    /// Window that imposes them (none: default limits).
     pub active_rule: Option<String>,
-    /// Octets de données envoyés / reçus depuis le démarrage du réseau.
+    /// Bytes of data sent / received since the network started.
     pub sent_bytes: u64,
     pub received_bytes: u64,
-    /// Débit disque des tâches de fond (vérification, nettoyage).
+    /// Disk rate of background tasks (integrity check, garbage collection).
     pub disk: crate::schedule::RateSpec,
 }
 
@@ -54,24 +54,24 @@ impl Node {
     }
 
     #[doc(hidden)]
-    /// Relit la politique enregistrée sur disque (pour vérifier ce qui est réellement persisté).
+    /// Re-reads the policy saved on disk (to check what is actually persisted).
     pub fn open_peek_policy(dir: &std::path::Path) -> BandwidthPolicy {
         Self::load_policy(dir).unwrap_or_default()
     }
 
-    /// Remplace la source d'heure (les tests y mettent une horloge simulée).
+    /// Replaces the time source (tests plug in a simulated clock).
     pub fn set_time_source(&self, source: TimeSource) {
-        *self.time_source.lock().expect("verrou de l'heure") = source;
+        *self.time_source.lock().expect("time lock") = source;
         self.apply_limits();
     }
 
     fn now_local(&self) -> (u8, u16) {
-        let source = self.time_source.lock().expect("verrou de l'heure").clone();
+        let source = self.time_source.lock().expect("time lock").clone();
         source()
     }
 
     pub fn limits_info(&self) -> LimitsInfo {
-        let policy = self.policy.lock().expect("verrou de la politique").clone();
+        let policy = self.policy.lock().expect("policy lock").clone();
         let (weekday, minute) = self.now_local();
         let (effective, rule) = policy.effective_at(weekday, minute);
         let (sent_bytes, received_bytes) = self
@@ -91,7 +91,7 @@ impl Node {
         }
     }
 
-    /// Remplace la politique (validée, enregistrée, appliquée tout de suite).
+    /// Replaces the policy (validated, saved, applied immediately).
     pub fn limits_set(&self, policy: BandwidthPolicy) -> Result<LimitsInfo, NodeError> {
         self.update_policy(|current| {
             *current = policy;
@@ -99,14 +99,14 @@ impl Node {
         })
     }
 
-    /// Modifie la politique **sous le verrou**: lecture, changement, validation, enregistrement et
-    /// application forment un seul pas, sans qu'une autre modification puisse s'intercaler.
+    /// Modifies the policy **under the lock**: reading, changing, validating, saving and
+    /// applying form a single step, so no other change can slip in between.
     fn update_policy(
         &self,
         change: impl FnOnce(&mut BandwidthPolicy) -> Result<(), NodeError>,
     ) -> Result<LimitsInfo, NodeError> {
         {
-            let mut guard = self.policy.lock().expect("verrou de la politique");
+            let mut guard = self.policy.lock().expect("policy lock");
             let mut next = guard.clone();
             change(&mut next)?;
             next.validate()?;
@@ -117,8 +117,8 @@ impl Node {
         Ok(self.limits_info())
     }
 
-    /// Change les limites par défaut; ce qui n'est pas indiqué reste tel quel. Un sens remis à
-    /// « illimité » n'est plus limité; si tout est illimité, il n'y a plus de limite par défaut.
+    /// Changes the default limits; anything not specified stays as is. A direction reset to
+    /// "unlimited" is no longer limited; if everything is unlimited, there is no default limit anymore.
     pub fn limits_set_defaults(
         &self,
         up: Option<RateSpec>,
@@ -127,7 +127,7 @@ impl Node {
     ) -> Result<LimitsInfo, NodeError> {
         if up.is_none() && down.is_none() && disk.is_none() {
             return Err(NodeError::Invalid(
-                "indiquez au moins un débit (envoi, réception ou disque)".into(),
+                "specify at least one rate (upload, download or disk)".into(),
             ));
         }
         self.update_policy(|policy| {
@@ -146,7 +146,7 @@ impl Node {
         })
     }
 
-    /// Ajoute une plage horaire en dernier (la première qui correspond gagne).
+    /// Adds a time window last (the first one that matches wins).
     pub fn limits_add_rule(&self, rule: Rule) -> Result<LimitsInfo, NodeError> {
         self.update_policy(|policy| {
             policy.rules.push(rule);
@@ -154,21 +154,19 @@ impl Node {
         })
     }
 
-    /// Supprime une plage par son nom (sans tenir compte de la casse).
+    /// Removes a window by name (case-insensitive).
     pub fn limits_remove_rule(&self, name: &str) -> Result<LimitsInfo, NodeError> {
         self.update_policy(|policy| {
             let before = policy.rules.len();
             policy.rules.retain(|r| !r.name.eq_ignore_ascii_case(name));
             if policy.rules.len() == before {
-                return Err(NodeError::Invalid(format!(
-                    "aucune plage nommée « {name} »"
-                )));
+                return Err(NodeError::Invalid(format!("no window named \"{name}\"")));
             }
             Ok(())
         })
     }
 
-    /// Supprime toutes les limites et plages.
+    /// Removes all limits and windows.
     pub fn limits_clear(&self) -> Result<LimitsInfo, NodeError> {
         self.update_policy(|policy| {
             *policy = BandwidthPolicy::default();
@@ -176,22 +174,17 @@ impl Node {
         })
     }
 
-    /// Applique maintenant les limites enregistrées (au démarrage du daemon).
+    /// Applies the saved limits now (at daemon startup).
     pub fn apply_limits_now(&self) {
         self.apply_limits();
     }
 
-    /// Calcule les limites en vigueur à l'heure locale et les applique au réseau.
+    /// Computes the limits in force at the local time and applies them to the network.
     pub(crate) fn apply_limits(&self) {
-        let disk = Node::disk_rate_from(&self.policy.lock().expect("verrou de la politique"));
+        let disk = Node::disk_rate_from(&self.policy.lock().expect("policy lock"));
         self.budget.set(disk);
-        // Réveille l'entretien: une pause levée reprend tout de suite, pas à la prochaine échéance.
-        if let Some(tx) = self
-            .maint_tx
-            .lock()
-            .expect("verrou de l'entretien")
-            .as_ref()
-        {
+        // Wakes up maintenance: a lifted pause resumes right away, not at the next deadline.
+        if let Some(tx) = self.maint_tx.lock().expect("maintenance lock").as_ref() {
             let _ = tx.send(());
         }
         let Some(net) = self.net() else { return };
@@ -199,13 +192,13 @@ impl Node {
         let effective = self
             .policy
             .lock()
-            .expect("verrou de la politique")
+            .expect("policy lock")
             .effective_at(weekday, minute)
             .0;
         net.network.bandwidth().set(effective.into());
     }
 
-    /// Les deux sens sont suspendus: inutile de tenter une synchronisation.
+    /// Both directions are suspended: no point attempting a synchronization.
     pub(crate) fn transfers_closed(&self) -> bool {
         self.net().is_some_and(|n| {
             let b = n.network.bandwidth();
@@ -213,7 +206,7 @@ impl Node {
         })
     }
 
-    /// Réévalue les plages périodiquement, jusqu'à l'arrêt du réseau (émetteur détruit).
+    /// Re-evaluates the windows periodically, until the network stops (sender dropped).
     pub(crate) fn spawn_limits_clock(
         weak: Weak<Node>,
         wake: mpsc::Receiver<()>,

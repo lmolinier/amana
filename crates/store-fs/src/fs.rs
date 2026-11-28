@@ -19,39 +19,38 @@ use crate::{
     private::{create_new_private, create_private_dir},
 };
 
-/// Précision par défaut de la date de dernière utilisation.
+/// Default granularity of the last-use timestamp.
 const DEFAULT_TOUCH_AFTER: Duration = Duration::from_secs(300);
 
-/// Un chunk présent sur le disque, vu sans lire son contenu.
+/// A chunk present on disk, seen without reading its content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChunkInfo {
     pub id: ChunkId,
     pub size: u64,
-    /// Dernière modification du fichier (date d'arrivée du chunk, ou de sa dernière utilisation).
-    /// Pour un chunk rangé en pack: celle du pack, ou de sa dernière utilisation depuis le
-    /// démarrage.
+    /// Last modification of the file (arrival date of the chunk, or of its last use).
+    /// For a chunk stored in a pack: that of the pack, or of its last use since startup.
     pub modified: Option<std::time::SystemTime>,
 }
 
-/// Résultat de la relecture d'un chunk.
+/// Result of re-reading a chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Integrity {
     Intact,
     Missing,
-    /// Le fichier existe mais son hash ne correspond plus à son nom.
+    /// The file exists but its hash no longer matches its name.
     Corrupted,
 }
 
-/// Réglages du regroupement en packs.
+/// Settings for grouping into packs.
 #[derive(Debug, Clone)]
 pub struct PackOptions {
-    /// Seuls les chunks d'au plus cette taille sont regroupés.
+    /// Only chunks of at most this size are grouped.
     pub max_chunk_bytes: u64,
-    /// Un chunk plus récent que cela reste isolé (il est peut-être encore en cours d'usage).
+    /// A chunk newer than this stays loose (it may still be in active use).
     pub min_age: Duration,
-    /// Taille visée d'un pack.
+    /// Target size of a pack.
     pub target_pack_bytes: u64,
-    /// Un pack dont moins de cette part est vivante est réécrit (0.0–1.0).
+    /// A pack with less than this live fraction is rewritten (0.0-1.0).
     pub compact_below: f64,
 }
 
@@ -66,21 +65,21 @@ impl Default for PackOptions {
     }
 }
 
-/// Ce qu'une passe de regroupement a fait.
+/// What a packing pass did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PackReport {
     pub chunks_packed: usize,
     pub packs_written: usize,
-    /// Octets de chunks passés d'un fichier chacun à un pack.
+    /// Bytes of chunks moved from one file each into a pack.
     pub bytes_packed: u64,
-    /// Chunks altérés laissés isolés (la vérification s'en occupera).
+    /// Corrupted chunks left loose (the integrity check will deal with them).
     pub skipped_corrupt: usize,
     pub packs_compacted: usize,
-    /// Octets rendus au disque par le compactage.
+    /// Bytes returned to the disk by compaction.
     pub reclaimed_bytes: u64,
 }
 
-/// Occupation du stockage.
+/// Storage usage.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StoreStats {
     pub loose_chunks: usize,
@@ -88,32 +87,32 @@ pub struct StoreStats {
     pub packed_chunks: usize,
     pub packed_bytes: u64,
     pub pack_files: usize,
-    /// Octets morts dans les packs (chunks supprimés, pas encore compactés).
+    /// Dead bytes in packs (deleted chunks, not yet compacted).
     pub dead_bytes: u64,
 }
 
-/// Stockage sur disque: un fichier par chunk, rangé par préfixe du hash, plus des **packs** pour
-/// les petits chunks (voir `pack`).
+/// On-disk storage: one file per chunk, filed by hash prefix, plus **packs** for small
+/// chunks (see `pack`).
 ///
 /// ```text
-/// racine/
-/// ├─ tmp/                 écritures en cours
-/// ├─ packs/               petits chunks regroupés
-/// └─ ab/cd/abcd…(64 hex)  chunk isolé
+/// root/
+/// ├─ tmp/                 writes in progress
+/// ├─ packs/               small chunks grouped together
+/// └─ ab/cd/abcd...(64 hex)  loose chunk
 /// ```
 ///
-/// Écriture atomique: fichier temporaire, `fsync`, puis renommage. Un chunk n'est donc
-/// jamais visible à moitié écrit, même après une coupure de courant.
+/// Atomic write: temporary file, `fsync`, then rename. A chunk is therefore never visible
+/// half-written, even after a power cut.
 #[derive(Debug, Clone)]
 pub struct FsChunkStore {
     root: PathBuf,
-    /// Un chunk dont la date est plus ancienne que cela est « rafraîchi » quand on le relit.
+    /// A chunk whose date is older than this is "refreshed" when it is read again.
     touch_after_ms: Arc<AtomicU64>,
     packs: Arc<RwLock<Packs>>,
 }
 
 impl FsChunkStore {
-    /// Ouvre (et crée si besoin) un stockage dans `root`.
+    /// Opens (and creates if needed) a store in `root`.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, StorageError> {
         let root = root.into();
         create_private_dir(&root.join("tmp"))?;
@@ -126,23 +125,23 @@ impl FsChunkStore {
     }
 
     fn packs(&self) -> std::sync::RwLockReadGuard<'_, Packs> {
-        self.packs.read().expect("verrou des packs")
+        self.packs.read().expect("packs lock")
     }
 
     fn packs_mut(&self) -> std::sync::RwLockWriteGuard<'_, Packs> {
-        self.packs.write().expect("verrou des packs")
+        self.packs.write().expect("packs lock")
     }
 
-    /// Enregistre sur disque l'index des packs dont des chunks ont été supprimés. À appeler après
-    /// une série de suppressions; sans effet sur la justesse (un index périmé ne fait que
-    /// ressusciter des chunks supprimés, que le nettoyage supprimera de nouveau).
+    /// Saves to disk the index of packs from which chunks were deleted. To be called after a
+    /// series of deletions; it does not affect correctness (a stale index only resurrects
+    /// deleted chunks, which garbage collection will delete again).
     pub fn flush(&self) {
         self.packs_mut().flush();
     }
 
-    /// Lit un chunk rangé en pack (hash non vérifié ici).
+    /// Reads a chunk stored in a pack (hash not verified here).
     fn read_packed(&self, id: &ChunkId) -> io::Result<Option<Vec<u8>>> {
-        // Un compactage peut remplacer le pack entre la recherche et la lecture: on réessaie.
+        // A compaction can replace the pack between the lookup and the read: retry.
         for _ in 0..3 {
             let (path, loc) = {
                 let packs = self.packs();
@@ -167,19 +166,19 @@ impl FsChunkStore {
         self.packs().entries.contains_key(id)
     }
 
-    /// Précision de la date de dernière utilisation (voir [`FsChunkStore::touch`]).
+    /// Granularity of the last-use timestamp (see [`FsChunkStore::touch`]).
     pub fn set_touch_granularity(&self, granularity: Duration) {
         self.touch_after_ms
             .store(granularity.as_millis() as u64, Ordering::SeqCst);
     }
 
-    /// Note que ce chunk vient d'être utilisé: sa date de modification devient « maintenant », sauf
-    /// si elle est déjà plus récente que la précision réglée (5 minutes par défaut), pour ne pas
-    /// écrire à chaque lecture. Cette date sert à évincer le moins récemment utilisé.
-    /// Sans effet si le chunk n'existe pas; les erreurs sont ignorées (c'est une indication).
+    /// Notes that this chunk was just used: its modification date becomes "now", unless it is
+    /// already more recent than the configured granularity (5 minutes by default), to avoid
+    /// writing on every read. This date is used to evict the least recently used.
+    /// No effect if the chunk does not exist; errors are ignored (it is only a hint).
     ///
-    /// Un chunk rangé en pack n'a pas de fichier à lui: sa dernière utilisation est tenue en
-    /// mémoire (perdue au redémarrage, où l'on retombe sur la date du pack).
+    /// A chunk stored in a pack has no file of its own: its last use is kept in memory (lost
+    /// on restart, where we fall back to the pack's date).
     pub fn touch(&self, id: &ChunkId) {
         let path = self.path_of(id);
         let granularity = Duration::from_millis(self.touch_after_ms.load(Ordering::SeqCst));
@@ -203,11 +202,11 @@ impl FsChunkStore {
         }
     }
 
-    /// Un morceau d'un chunk: `(taille totale, octets [offset, offset + len))`, sans lire le reste
-    /// du fichier. `None` si le chunk n'existe pas.
+    /// A piece of a chunk: `(total size, bytes [offset, offset + len))`, without reading the
+    /// rest of the file. `None` if the chunk does not exist.
     ///
-    /// L'intégrité n'est pas revérifiée ici (cela obligerait à tout lire à chaque morceau): c'est
-    /// le destinataire qui vérifie le hash du chunk complet.
+    /// Integrity is not re-checked here (that would require reading everything for each
+    /// piece): the recipient verifies the hash of the complete chunk.
     pub fn read_range(
         &self,
         id: &ChunkId,
@@ -217,7 +216,7 @@ impl FsChunkStore {
         let mut file = match File::open(self.path_of(id)) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                // Rangé en pack: la lecture porte sur un petit chunk, on le lit en entier.
+                // Stored in a pack: this is a small chunk, so read it whole.
                 return Ok(self.read_packed(id)?.map(|bytes| {
                     let total = bytes.len() as u64;
                     let start = offset.min(total) as usize;
@@ -236,14 +235,14 @@ impl FsChunkStore {
         Ok(Some((total, bytes)))
     }
 
-    /// Taille cumulée des chunks stockés (octets), pour les quotas d'hébergement. Compte les
-    /// octets des chunks, pas ceux des packs (les morts d'un pack n'y comptent pas).
+    /// Cumulative size of the stored chunks (bytes), for hosting quotas. Counts the chunks'
+    /// bytes, not the packs' (a pack's dead records are not counted).
     pub fn total_bytes(&self) -> Result<u64, StorageError> {
         let stats = self.stats()?;
         Ok(stats.loose_bytes + stats.packed_bytes)
     }
 
-    /// Occupation du stockage.
+    /// Storage usage.
     pub fn stats(&self) -> Result<StoreStats, StorageError> {
         let mut stats = StoreStats::default();
         for info in self.scan_loose()? {
@@ -262,8 +261,8 @@ impl FsChunkStore {
         Ok(stats)
     }
 
-    /// Liste les chunks avec leur taille et leur date, triés par identifiant, **sans lire leur
-    /// contenu** (seulement les métadonnées).
+    /// Lists the chunks with their size and date, sorted by identifier, **without reading
+    /// their content** (metadata only).
     pub fn scan(&self) -> Result<Vec<ChunkInfo>, StorageError> {
         let mut out = self.scan_loose()?;
         let loose: HashSet<ChunkId> = out.iter().map(|c| c.id).collect();
@@ -321,9 +320,9 @@ impl FsChunkStore {
         Ok(out)
     }
 
-    /// Une page d'identifiants triés, strictement après `after` (au plus `limit`), et `true` s'il
-    /// en reste. Ne lit que les répertoires nécessaires (les chunks isolés sont rangés par
-    /// préfixe du hash): demander les pages l'une après l'autre ne parcourt pas tout à chaque fois.
+    /// A page of sorted identifiers, strictly after `after` (at most `limit`), and `true` if
+    /// more remain. Only reads the necessary directories (loose chunks are filed by hash
+    /// prefix): requesting pages one after another does not scan everything each time.
     pub fn ids_after(
         &self,
         after: Option<&ChunkId>,
@@ -342,8 +341,8 @@ impl FsChunkStore {
                 .take(want)
                 .collect()
         };
-        // Fusion de deux listes triées, sans doublon (un chunk peut être isolé ET en pack après
-        // une coupure).
+        // Merge of two sorted lists, without duplicates (a chunk can be both loose AND in a pack
+        // after a crash).
         let mut out = Vec::with_capacity(want);
         let (mut a, mut b) = (loose.into_iter().peekable(), packed.into_iter().peekable());
         while out.len() < want {
@@ -365,7 +364,7 @@ impl FsChunkStore {
         Ok((out, more))
     }
 
-    /// Chunks isolés après `after`, par ordre croissant, en ne lisant que les répertoires utiles.
+    /// Loose chunks after `after`, in ascending order, reading only the useful directories.
     fn loose_ids_after(
         &self,
         after: Option<&ChunkId>,
@@ -411,7 +410,7 @@ impl FsChunkStore {
         Ok(out)
     }
 
-    /// Relit le chunk (isolé ou en pack) et recalcule son hash.
+    /// Re-reads the chunk (loose or in a pack) and recomputes its hash.
     pub fn verify(&self, id: &ChunkId) -> Result<Integrity, StorageError> {
         match fs::read(self.path_of(id)) {
             Ok(bytes) if id.matches(&bytes) => return Ok(Integrity::Intact),
@@ -423,16 +422,16 @@ impl FsChunkStore {
             Ok(Some(bytes)) if id.matches(&bytes) => Ok(Integrity::Intact),
             Ok(Some(_)) => Ok(Integrity::Corrupted),
             Ok(None) => Ok(Integrity::Missing),
-            // Un pack tronqué ou illisible: ce chunk-là est perdu.
+            // A truncated or unreadable pack: that chunk is lost.
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(Integrity::Corrupted),
             Err(e) => Err(e.into()),
         }
     }
 
-    /// Regroupe les petits chunks isolés en packs, puis compacte les packs trop morts.
+    /// Groups small loose chunks into packs, then compacts packs that are too dead.
     ///
-    /// `budget(octets)` est appelé avant chaque lecture de chunk: renvoyer `false` arrête la
-    /// passe proprement (ce qui est déjà regroupé le reste).
+    /// `budget(bytes)` is called before each chunk read: returning `false` stops the pass
+    /// cleanly (what is already grouped stays grouped).
     pub fn pack(
         &self,
         options: &PackOptions,
@@ -472,10 +471,10 @@ impl FsChunkStore {
                         batch.push((c.id, bytes));
                     }
                     Ok(_) => report.skipped_corrupt += 1,
-                    Err(_) => {} // supprimé entre-temps
+                    Err(_) => {} // deleted in the meantime
                 }
             }
-            // Un pack minuscule ne vaut pas la peine (sauf s'il termine un lot plein).
+            // A tiny pack is not worth it (unless it ends a full batch).
             let worthwhile = batch.len() >= 16 || batch_bytes >= 1024 * 1024;
             if worthwhile {
                 let committed = self.commit_batch(std::mem::take(&mut batch), &mut report)?;
@@ -496,7 +495,7 @@ impl FsChunkStore {
         Ok(report)
     }
 
-    /// Écrit un pack, puis range ses chunks dans l'index et supprime les fichiers isolés.
+    /// Writes a pack, then files its chunks in the index and deletes the loose files.
     fn commit_batch(
         &self,
         batch: Vec<(ChunkId, Vec<u8>)>,
@@ -504,7 +503,7 @@ impl FsChunkStore {
     ) -> Result<usize, StorageError> {
         let pack_dir = self.root.join("packs");
         let (name, file_len, placed) = pack::write_pack(&pack_dir, &self.root.join("tmp"), &batch)?;
-        // Sous le verrou: un chunk supprimé pendant l'écriture ne doit pas ressusciter.
+        // Under the lock: a chunk deleted during the write must not come back.
         let mut packs = self.packs_mut();
         let keep: Vec<(ChunkId, u64, u32)> = placed
             .into_iter()
@@ -525,7 +524,7 @@ impl FsChunkStore {
         Ok(keep.len())
     }
 
-    /// Réécrit les packs dont la part vivante est trop faible.
+    /// Rewrites the packs whose live fraction is too low.
     fn compact(
         &self,
         options: &PackOptions,
@@ -568,8 +567,8 @@ impl FsChunkStore {
                 }
                 match pack::read_at(&old_path, loc.offset, loc.len as usize) {
                     Ok(bytes) if id.matches(&bytes) => records.push((*id, bytes)),
-                    // Altéré dans le pack: on ne le recopie pas (la vérification le déclarera
-                    // absent et le réparera).
+                    // Damaged in the pack: do not copy it over (the integrity check will declare it
+                    // missing and repair it).
                     _ => report.skipped_corrupt += 1,
                 }
             }
@@ -583,7 +582,7 @@ impl FsChunkStore {
             let (name, file_len, placed) =
                 pack::write_pack(&pack_dir, &self.root.join("tmp"), &records)?;
             let mut packs = self.packs_mut();
-            // Seuls les chunks encore en place dans l'ancien pack passent dans le nouveau.
+            // Only chunks still in place in the old pack move into the new one.
             let keep: Vec<(ChunkId, u64, u32)> = placed
                 .into_iter()
                 .filter(|(id, _, _)| packs.entries.get(id).is_some_and(|l| l.pack == pack_id))
@@ -626,7 +625,7 @@ impl ChunkStore for FsChunkStore {
             let mut file = create_new_private(&tmp)?;
             file.write_all(bytes)?;
             file.sync_all()?;
-            create_private_dir(target.parent().expect("le chemin d'un chunk a un parent"))?;
+            create_private_dir(target.parent().expect("a chunk path has a parent"))?;
             fs::rename(&tmp, &target)
         };
         if let Err(e) = write() {
@@ -660,7 +659,7 @@ impl ChunkStore for FsChunkStore {
     }
 
     fn delete(&self, id: &ChunkId) -> Result<bool, StorageError> {
-        // Sous le verrou des packs: ne se croise pas avec un regroupement en cours.
+        // Under the packs lock: does not race with a packing pass in progress.
         let mut packs = self.packs_mut();
         let loose = match fs::remove_file(self.path_of(id)) {
             Ok(()) => true,
@@ -706,12 +705,12 @@ mod tests {
         let c = store.put_bytes(b"gamma").unwrap();
         let scan = store.scan().unwrap();
         assert_eq!(scan.len(), 3);
-        assert!(scan.windows(2).all(|w| w[0].id < w[1].id), "trié");
+        assert!(scan.windows(2).all(|w| w[0].id < w[1].id), "sorted");
         assert_eq!(scan.iter().find(|i| i.id == a).unwrap().size, 17);
         assert!(scan.iter().all(|i| i.modified.is_some()));
         assert_eq!(store.verify(&a).unwrap(), Integrity::Intact);
 
-        // Un octet retourné sur le disque, un fichier supprimé.
+        // One byte flipped on disk, one file deleted.
         let hex = b.to_string();
         let path = dir.path().join(&hex[0..2]).join(&hex[2..4]).join(&hex);
         let mut bytes = fs::read(&path).unwrap();
@@ -720,16 +719,20 @@ mod tests {
         store.delete(&c).unwrap();
         assert_eq!(store.verify(&b).unwrap(), Integrity::Corrupted);
         assert_eq!(store.verify(&c).unwrap(), Integrity::Missing);
-        assert_eq!(store.scan().unwrap().len(), 2, "le chunk abîmé reste listé");
+        assert_eq!(
+            store.scan().unwrap().len(),
+            2,
+            "the damaged chunk stays listed"
+        );
     }
 
     #[test]
     fn touch_refreshes_the_date_only_when_it_is_stale() {
         let dir = tempfile::tempdir().unwrap();
         let store = FsChunkStore::open(dir.path()).unwrap();
-        let id = store.put_bytes(b"un chunk").unwrap();
+        let id = store.put_bytes(b"a chunk").unwrap();
         let modified = |s: &FsChunkStore| s.scan().unwrap()[0].modified.unwrap();
-        // Vieillit le fichier de 2 heures.
+        // Age the file by 2 hours.
         let past = SystemTime::now() - Duration::from_secs(7200);
         let hex = id.to_string();
         let path = dir.path().join(&hex[0..2]).join(&hex[2..4]).join(&hex);
@@ -741,16 +744,16 @@ mod tests {
             .unwrap();
 
         store.set_touch_granularity(Duration::from_secs(3600 * 24));
-        store.touch(&id); // moins de 24 h d'écart: on n'écrit pas
+        store.touch(&id); // less than 24 h apart: no write
         assert!(modified(&store) <= past + Duration::from_secs(1));
 
         store.set_touch_granularity(Duration::from_secs(300));
-        store.touch(&id); // 2 h d'écart: rafraîchi
+        store.touch(&id); // 2 h apart: refreshed
         let fresh = modified(&store);
         assert!(SystemTime::now().duration_since(fresh).unwrap() < Duration::from_secs(60));
 
-        store.touch(&ChunkId::of(b"absent")); // sans effet, sans erreur
-        assert_eq!(store.get(&id).unwrap(), b"un chunk");
+        store.touch(&ChunkId::of(b"absent")); // no effect, no error
+        assert_eq!(store.get(&id).unwrap(), b"a chunk");
     }
 
     #[test]
@@ -767,7 +770,7 @@ mod tests {
             store.read_range(&id, 9_900, 500).unwrap().unwrap().1,
             data[9_900..].to_vec()
         );
-        // Au-delà de la fin: morceau vide, pas d'erreur.
+        // Past the end: empty piece, no error.
         assert_eq!(
             store.read_range(&id, 20_000, 10).unwrap().unwrap(),
             (10_000, vec![])
@@ -785,7 +788,7 @@ mod tests {
         assert_eq!(store.total_bytes().unwrap(), 0);
         store.put_bytes(&[1u8; 100]).unwrap();
         store.put_bytes(&[2u8; 250]).unwrap();
-        store.put_bytes(&[2u8; 250]).unwrap(); // doublon
+        store.put_bytes(&[2u8; 250]).unwrap(); // duplicate
         assert_eq!(store.total_bytes().unwrap(), 350);
     }
 
@@ -794,10 +797,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let id = FsChunkStore::open(dir.path())
             .unwrap()
-            .put_bytes(b"persistant")
+            .put_bytes(b"persistent")
             .unwrap();
         let reopened = FsChunkStore::open(dir.path()).unwrap();
-        assert_eq!(reopened.get(&id).unwrap(), b"persistant");
+        assert_eq!(reopened.get(&id).unwrap(), b"persistent");
     }
 
     #[test]
@@ -805,7 +808,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = FsChunkStore::open(dir.path()).unwrap();
         let id = store.put_bytes(b"intact").unwrap();
-        fs::write(store.path_of(&id), b"altere").unwrap();
+        fs::write(store.path_of(&id), b"altered").unwrap();
         assert!(matches!(store.get(&id), Err(StorageError::Corrupted(_))));
     }
 
@@ -834,7 +837,7 @@ mod tests {
         assert!(dirs.len() >= 4);
         for d in dirs {
             let mode = fs::metadata(&d).unwrap().permissions().mode();
-            assert_eq!(mode & 0o077, 0, "{} est ouvert aux autres", d.display());
+            assert_eq!(mode & 0o077, 0, "{} is open to others", d.display());
         }
     }
 
@@ -844,7 +847,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let store = FsChunkStore::open(dir.path()).unwrap();
-        let id = store.put_bytes(b"prive").unwrap();
+        let id = store.put_bytes(b"private").unwrap();
         let mode = fs::metadata(store.path_of(&id))
             .unwrap()
             .permissions()

@@ -18,5 +18,5 @@ workspace = true
 tempfile = "3.27.0"
 
 [features]
-# Expose des aides de test (corruption volontaire) aux autres crates du workspace.
+# Exposes test helpers (deliberate corruption) to the other workspace crates.
 test-util = []

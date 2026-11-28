@@ -1,12 +1,12 @@
-//! Essai contre un relais **réellement déployé** (par exemple la pile de `deploy/`): ignoré par
-//! défaut. Il prouve, avec de vrais clients, que le relais accepte le bon jeton, refuse les autres,
-//! et que son certificat (obtenu par Caddy) est valide.
+//! Test against a **really deployed** relay (for example the `deploy/` stack): ignored by
+//! default. It proves, with real clients, that the relay accepts the right token, refuses the
+//! others, and that its certificate (obtained by Caddy) is valid.
 //!
 //! ```sh
 //! AMANA_E2E_RELAY_URL=https://relay.localhost:18443 \
 //! AMANA_E2E_RELAY_QUIC_PORT=17842 \
-//! AMANA_E2E_RELAY_CA=/chemin/root.crt \
-//! AMANA_E2E_RELAY_TOKEN=jeton-de-test-0123456789abcdef \
+//! AMANA_E2E_RELAY_CA=/path/to/root.crt \
+//! AMANA_E2E_RELAY_TOKEN=test-token-0123456789abcdef \
 //!   cargo test -p amana-net --test relay_deployed -- --ignored --nocapture
 //! ```
 
@@ -19,7 +19,7 @@ use amana_storage::ChunkStore;
 use common::{blob, FakeNode};
 
 fn env(name: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| panic!("variable {name} requise"))
+    std::env::var(name).unwrap_or_else(|_| panic!("variable {name} required"))
 }
 
 fn settings(token: Option<&str>) -> RelaySettings {
@@ -41,11 +41,11 @@ fn quick() -> Timeouts {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "demande un relais déployé (voir l'en-tête du fichier)"]
+#[ignore = "requires a deployed relay (see the file header)"]
 async fn the_deployed_relay_accepts_the_token_and_refuses_everything_else() {
     let good = env("AMANA_E2E_RELAY_TOKEN");
 
-    // 1. Bon jeton des deux côtés: connexion par le relais, transfert.
+    // 1. Right token on both sides: connection through the relay, transfer.
     let alice = FakeNode::with_quota(64 << 20);
     let bob = FakeNode::new();
     alice.found_family(&[&bob]);
@@ -59,13 +59,13 @@ async fn the_deployed_relay_accepts_the_token_and_refuses_everything_else() {
     let relay = ticket
         .relay_urls()
         .next()
-        .expect("le billet contient le relais")
+        .expect("the ticket contains the relay")
         .clone();
-    println!("relais du billet: {relay}");
+    println!("ticket relay: {relay}");
     let peer = net_b
         .connect(EndpointAddr::new(ticket.id).with_relay_url(relay))
         .await
-        .expect("connexion par le relais déployé (certificat, jeton)");
+        .expect("connection through the deployed relay (certificate, token)");
     assert_eq!(peer.path_kind(), PathKind::Relay);
     let data = blob(2 << 20, 3);
     let id = alice.chunks.put_bytes(&data).unwrap();
@@ -73,22 +73,22 @@ async fn the_deployed_relay_accepts_the_token_and_refuses_everything_else() {
     net_a.shutdown().await;
     net_b.shutdown().await;
 
-    // 2. Mauvais jeton, puis aucun jeton: le relais refuse, la connexion n'aboutit pas.
-    for token in [Some("mauvais-jeton"), None] {
+    // 2. Wrong token, then no token: the relay refuses, the connection does not succeed.
+    for token in [Some("wrong-token"), None] {
         let alice = FakeNode::with_quota(64 << 20);
         let bob = FakeNode::new();
         alice.found_family(&[&bob]);
         let net_a = alice.start_relayed(false, quick(), settings(token)).await;
         let net_b = bob.start_relayed(true, quick(), settings(token)).await;
         let ticket = net_a.addr();
-        // Sans accès au relais, le billet d'Alice n'en contient pas: on le force, c'est Bob qui doit
-        // être refusé.
+        // Without relay access, Alice's ticket does not contain one: we force it, it is Bob who
+        // must be refused.
         let relay = amana_net::EndpointAddr::new(ticket.id)
             .with_relay_url(env("AMANA_E2E_RELAY_URL").parse().unwrap());
         let result = net_b.connect(relay).await;
         assert!(
             result.is_err(),
-            "jeton {token:?}: le relais n'aurait pas dû relayer"
+            "token {token:?}: the relay should not have relayed"
         );
         net_a.shutdown().await;
         net_b.shutdown().await;

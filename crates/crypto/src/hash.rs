@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::CryptoError;
 
-/// Empreinte BLAKE3 de 256 bits.
+/// 256-bit BLAKE3 hash.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Hash([u8; 32]);
 
@@ -13,8 +13,8 @@ impl Hash {
         Self(*blake3::hash(data).as_bytes())
     }
 
-    /// Hash de plusieurs morceaux, sans ambiguïté de découpage (chaque morceau est
-    /// préfixé par sa longueur).
+    /// Hash of several parts, with no splitting ambiguity (each part is
+    /// prefixed by its length).
     pub fn of_parts(parts: &[&[u8]]) -> Self {
         let mut h = Hasher::new();
         for p in parts {
@@ -24,10 +24,10 @@ impl Hash {
         h.finalize()
     }
 
-    /// Hash avec clé (MAC BLAKE3) de plusieurs morceaux, préfixés par leur longueur.
+    /// Keyed hash (BLAKE3 MAC) of several parts, each prefixed by its length.
     ///
-    /// Sert à prouver la connaissance d'un secret sans le révéler (par exemple le jeton
-    /// d'une invitation).
+    /// Used to prove knowledge of a secret without revealing it (for example an
+    /// invitation's token).
     pub fn keyed(key: &[u8; 32], parts: &[&[u8]]) -> Self {
         let mut h = blake3::Hasher::new_keyed(key);
         for p in parts {
@@ -37,7 +37,7 @@ impl Hash {
         Self(*h.finalize().as_bytes())
     }
 
-    /// Comparaison en temps constant, à utiliser pour les MAC et les preuves.
+    /// Constant-time comparison, to be used for MACs and proofs.
     pub fn ct_eq(&self, other: &Hash) -> bool {
         use subtle::ConstantTimeEq;
         self.0.ct_eq(&other.0).into()
@@ -51,7 +51,7 @@ impl Hash {
         &self.0
     }
 
-    /// Début de l'empreinte en hexadécimal, pour les logs et l'affichage.
+    /// Start of the hash in hexadecimal, for logs and display.
     pub fn short(&self) -> String {
         hex::encode(&self.0[..4])
     }
@@ -73,15 +73,15 @@ impl FromStr for Hash {
     type Err = CryptoError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let bytes = hex::decode(s).map_err(|_| CryptoError::InvalidFormat("hash hexadécimal"))?;
+        let bytes = hex::decode(s).map_err(|_| CryptoError::InvalidFormat("hexadecimal hash"))?;
         let arr: [u8; 32] = bytes
             .try_into()
-            .map_err(|_| CryptoError::InvalidFormat("hash de 32 octets"))?;
+            .map_err(|_| CryptoError::InvalidFormat("32-byte hash"))?;
         Ok(Self(arr))
     }
 }
 
-/// Calcul de hash incrémental, pour les flux de grande taille.
+/// Incremental hashing, for large streams.
 pub struct Hasher(blake3::Hasher);
 
 impl Hasher {

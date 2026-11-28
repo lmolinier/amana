@@ -1,5 +1,5 @@
-//! Transport HTTP du service (axum). Aucune politique ici: on décode, on appelle le service, on
-//! traduit l'erreur en code HTTP.
+//! HTTP transport of the service (axum). No policy here: we decode, call the service, and
+//! translate the error into an HTTP status code.
 
 use std::{net::SocketAddr, sync::Arc};
 
@@ -18,9 +18,9 @@ use crate::service::Service;
 #[derive(Clone)]
 pub struct AppState {
     pub service: Arc<Service>,
-    /// Derrière un proxy inverse: l'adresse du client est dans `X-Forwarded-For`. À n'activer que
-    /// si le serveur n'est joignable que par ce proxy (sinon n'importe qui peut usurper une
-    /// adresse et contourner la limitation de débit).
+    /// Behind a reverse proxy: the client's address is in `X-Forwarded-For`. Enable only if the
+    /// server is reachable solely through that proxy (otherwise anyone can spoof an address and
+    /// bypass rate limiting).
     pub trust_proxy: bool,
 }
 
@@ -29,9 +29,9 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/routes/publish", post(publish))
         .route("/v1/routes/lookup", post(lookup))
-        // Trois fois la taille utile: l'enveloppe est du JSON avec du base64.
+        // Three times the useful size: the envelope is JSON with base64.
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES * 3))
-        // Limite par adresse: avant la lecture du corps, donc aussi pour les requêtes mal formées.
+        // Per-address limit: before the body is read, so also for malformed requests.
         .layer(middleware::from_fn_with_state(state.clone(), limit_by_ip))
         .with_state(state)
 }
@@ -41,7 +41,7 @@ fn client_ip(state: &AppState, peer: SocketAddr, headers: &HeaderMap) -> std::ne
         if let Some(ip) = headers
             .get("x-forwarded-for")
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.split(',').next_back()) // dernier saut: celui que NOTRE proxy a vu
+            .and_then(|v| v.split(',').next_back()) // last hop: the one OUR proxy saw
             .and_then(|v| v.trim().parse().ok())
         {
             return ip;
@@ -83,7 +83,7 @@ async fn publish(
     State(state): State<AppState>,
     Json(envelope): Json<Envelope>,
 ) -> Result<Response, Failure> {
-    // L'adresse a déjà été comptée par `limit_by_ip`.
+    // The address has already been counted by `limit_by_ip`.
     let service = state.service.clone();
     let result = tokio::task::spawn_blocking(move || service.publish(&envelope, None))
         .await
@@ -95,7 +95,7 @@ async fn lookup(
     State(state): State<AppState>,
     Json(envelope): Json<Envelope>,
 ) -> Result<Response, Failure> {
-    // L'adresse a déjà été comptée par `limit_by_ip`.
+    // The address has already been counted by `limit_by_ip`.
     let service = state.service.clone();
     let result = tokio::task::spawn_blocking(move || service.lookup(&envelope, None))
         .await
@@ -106,6 +106,6 @@ async fn lookup(
 fn internal() -> Failure {
     Failure(ApiError {
         code: ErrorCode::Internal,
-        message: "erreur interne".into(),
+        message: "internal error".into(),
     })
 }

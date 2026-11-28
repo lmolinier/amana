@@ -1,11 +1,11 @@
-//! Jetons textuels pour échanger invitations et partages par copier-coller.
+//! Text tokens for exchanging invitations and grants by copy-paste.
 //!
-//! Forme: `amana-<type>:<base64url de la sérialisation canonique>`. Le type est vérifié
-//! au décodage: coller une invitation là où l'on attend une demande d'adhésion donne une
-//! erreur claire.
+//! Form: `amana-<type>:<base64url of the canonical serialization>`. The type is checked
+//! on decoding: pasting an invitation where a join request is expected gives a
+//! clear error.
 //!
-//! Un jeton n'est **jamais un secret d'identité**, mais certains contiennent un secret à
-//! usage limité (une invitation, des clés d'espace enveloppées pour un seul destinataire).
+//! A token is **never an identity secret**, but some contain a limited-use secret
+//! (an invitation, space keys wrapped for a single recipient).
 
 use amana_shared_kernel::canonical;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -17,19 +17,19 @@ const MAX_TOKEN_CHARS: usize = 256 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// Invitation à rejoindre une communauté (contient un jeton secret à usage unique).
+    /// Invitation to join a community (contains a single-use secret token).
     Invitation,
-    /// Demande d'adhésion, renvoyée par l'invité à l'administrateur.
+    /// Join request, sent back by the invitee to the administrator.
     Join,
-    /// Certificat de membre, renvoyé par l'administrateur à l'invité.
+    /// Member certificate, sent back by the administrator to the invitee.
     Welcome,
-    /// Mises à jour de l'annuaire d'une communauté.
+    /// Updates to a community's roster.
     Roster,
-    /// Identité publique d'un membre (pour lui partager un espace).
+    /// A member's public identity (to share a space with them).
     Member,
-    /// Partage d'un espace: clés enveloppées pour un destinataire.
+    /// Space grant: keys wrapped for one recipient.
     Grant,
-    /// Adresse réseau d'un nœud (billet), pour s'y connecter.
+    /// Network address of a node (ticket), used to connect to it.
     Peer,
 }
 
@@ -58,20 +58,20 @@ impl Kind {
 
     fn label(self) -> &'static str {
         match self {
-            Kind::Invitation => "une invitation",
-            Kind::Join => "une demande d'adhésion",
-            Kind::Welcome => "un certificat de membre",
-            Kind::Roster => "une mise à jour d'annuaire",
-            Kind::Member => "une identité de membre",
-            Kind::Grant => "un partage d'espace",
-            Kind::Peer => "une adresse de pair",
+            Kind::Invitation => "an invitation",
+            Kind::Join => "a join request",
+            Kind::Welcome => "a member certificate",
+            Kind::Roster => "a roster update",
+            Kind::Member => "a member identity",
+            Kind::Grant => "a space grant",
+            Kind::Peer => "a peer address",
         }
     }
 }
 
 pub(crate) fn encode<T: Serialize>(kind: Kind, value: &T) -> Result<String, NodeError> {
-    let bytes = canonical::encode(value)
-        .map_err(|_| NodeError::Corrupted("sérialisation du jeton".into()))?;
+    let bytes =
+        canonical::encode(value).map_err(|_| NodeError::Corrupted("token serialization".into()))?;
     Ok(format!(
         "{}:{}",
         kind.prefix(),
@@ -82,11 +82,11 @@ pub(crate) fn encode<T: Serialize>(kind: Kind, value: &T) -> Result<String, Node
 pub(crate) fn decode<T: DeserializeOwned>(kind: Kind, token: &str) -> Result<T, NodeError> {
     let token: String = token.split_whitespace().collect();
     if token.len() > MAX_TOKEN_CHARS {
-        return Err(NodeError::Invalid("jeton trop long".into()));
+        return Err(NodeError::Invalid("token too long".into()));
     }
     let Some((prefix, body)) = token.split_once(':') else {
         return Err(NodeError::Invalid(format!(
-            "jeton invalide: {} attendue(e) (préfixe `{}:`)",
+            "invalid token: expected {} (prefix `{}:`)",
             kind.label(),
             kind.prefix()
         )));
@@ -95,18 +95,18 @@ pub(crate) fn decode<T: DeserializeOwned>(kind: Kind, token: &str) -> Result<T, 
         let found = Kind::ALL.iter().find(|k| k.prefix() == prefix);
         return Err(NodeError::Invalid(match found {
             Some(other) => format!(
-                "ce jeton est {}, mais {} est attendue(e)",
+                "this token is {}, but {} is expected",
                 other.label(),
                 kind.label()
             ),
-            None => format!("jeton inconnu: {} attendue(e)", kind.label()),
+            None => format!("unknown token: expected {}", kind.label()),
         }));
     }
     let bytes = URL_SAFE_NO_PAD
         .decode(body)
-        .map_err(|_| NodeError::Invalid("jeton illisible (copie incomplète ?)".into()))?;
+        .map_err(|_| NodeError::Invalid("unreadable token (incomplete copy?)".into()))?;
     canonical::decode(&bytes)
-        .map_err(|_| NodeError::Invalid("jeton illisible (copie incomplète ?)".into()))
+        .map_err(|_| NodeError::Invalid("unreadable token (incomplete copy?)".into()))
 }
 
 #[cfg(test)]
@@ -119,7 +119,7 @@ mod tests {
         assert!(token.starts_with("amana-roster:"));
         let back: Vec<u32> = decode(Kind::Roster, &token).unwrap();
         assert_eq!(back, vec![1, 2, 3]);
-        // Les retours à la ligne d'un copier-coller sont ignorés.
+        // Line breaks from a copy-paste are ignored.
         let wrapped = format!("  {}\n{}\n", &token[..10], &token[10..]);
         assert_eq!(
             decode::<Vec<u32>>(Kind::Roster, &wrapped).unwrap(),
@@ -131,24 +131,24 @@ mod tests {
     fn the_kind_is_checked_with_a_helpful_message() {
         let token = encode(Kind::Invitation, &1u32).unwrap();
         let err = decode::<u32>(Kind::Join, &token).unwrap_err().to_string();
-        assert!(err.contains("une invitation"), "{err}");
-        assert!(err.contains("une demande d'adhésion"), "{err}");
+        assert!(err.contains("an invitation"), "{err}");
+        assert!(err.contains("a join request"), "{err}");
     }
 
     #[test]
     fn garbage_is_rejected_without_panicking() {
         for bad in [
             "",
-            "n'importe quoi",
+            "anything",
             "amana-join:",
             "amana-join:!!!",
-            "amana-inconnu:abcd",
+            "amana-unknown:abcd",
             ":",
         ] {
             assert!(decode::<u32>(Kind::Join, bad).is_err(), "{bad:?}");
         }
         let truncated = {
-            let t = encode(Kind::Join, &"une chaîne assez longue".to_string()).unwrap();
+            let t = encode(Kind::Join, &"a sufficiently long string".to_string()).unwrap();
             t[..t.len() - 6].to_string()
         };
         assert!(decode::<String>(Kind::Join, &truncated).is_err());

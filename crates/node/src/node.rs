@@ -50,29 +50,29 @@ const MAX_INVITATION_SECS: u64 = 30 * 24 * 3600;
 const MAX_ROSTER_UPDATES: usize = 10_000;
 const MIN_MEMBER_PREFIX: usize = 8;
 
-/// État local du nœud, chiffré au repos avec une clé dérivée de la graine.
+/// Local state of the node, encrypted at rest with a key derived from the seed.
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct State {
     pub(crate) spaces: BTreeMap<String, Space>,
     pub(crate) communities: Vec<Community>,
-    /// Invitations acceptées en attente du certificat de l'administrateur.
-    /// **Contiennent le jeton secret de l'invitation.**
+    /// Accepted invitations awaiting the administrator's certificate.
+    /// **Contain the invitation's secret token.**
     pub(crate) pending_joins: Vec<Invitation>,
-    /// Graine de la clé de **cet appareil**: son identité réseau. **Secrète.**
+    /// Seed of **this device's** key: its network identity. **Secret.**
     pub(crate) device_seed: Option<[u8; 32]>,
     pub(crate) device_cert: Option<DeviceCert>,
-    /// Pairs auxquels se connecter.
+    /// Peers to connect to.
     pub(crate) peers: Vec<PeerRecord>,
 }
 
-/// Un pair enregistré: son adresse réseau et un nom d'affichage.
+/// A registered peer: its network address and a display name.
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct PeerRecord {
     pub(crate) addr: EndpointAddr,
     pub(crate) label: String,
 }
 
-/// Format précédent de l'état (sans identité d'appareil ni pairs), relu et migré.
+/// Previous format of the state (without device identity or peers), re-read and migrated.
 #[derive(Deserialize)]
 struct StateV1 {
     spaces: BTreeMap<String, Space>,
@@ -91,65 +91,65 @@ impl From<StateV1> for State {
     }
 }
 
-/// Un nœud Amana: l'identité du membre, ses espaces, ses communautés, et leurs données.
+/// An Amana node: the member's identity, their spaces, their communities, and their data.
 ///
 /// ```text
-/// <répertoire>/
-/// ├─ identity.vault   graine chiffrée par la phrase secrète (Argon2id)
-/// ├─ state/state.bin  espaces et communautés, chiffrés (clé dérivée de la graine)
-/// ├─ chunks/          chunks chiffrés
-/// ├─ heads/           versions signées de chaque espace
-/// └─ lock             verrou: un seul processus à la fois
+/// <directory>/
+/// ├─ identity.vault   seed encrypted by the passphrase (Argon2id)
+/// ├─ state/state.bin  spaces and communities, encrypted (key derived from the seed)
+/// ├─ chunks/          encrypted chunks
+/// ├─ heads/           signed versions of each space
+/// └─ lock             lock: one process at a time
 /// ```
 ///
-/// Un `Node` détient le verrou du répertoire tant qu'il existe.
+/// A `Node` holds the directory lock for as long as it exists.
 pub struct Node {
     dir: PathBuf,
     pub(crate) identity: MemberIdentity,
     state_key: SymmetricKey,
     pub(crate) state: Mutex<State>,
-    /// Sérialise les écritures: un seul écrivain par espace, donc pas de conflit interne.
+    /// Serializes writes: one writer per space, hence no internal conflict.
     write_lock: Mutex<()>,
     pub(crate) heads: Arc<FsHeadStore>,
     pub(crate) library: Library,
     pub(crate) clock: Arc<dyn Clock>,
-    /// Identité réseau de cet appareil et son certificat (signé par le membre).
+    /// Network identity of this device and its certificate (signed by the member).
     pub(crate) device: DeviceIdentity,
     pub(crate) device_cert: DeviceCert,
-    /// Stockage local, sans réseau: ce que l'on sert aux pairs.
+    /// Local storage, without network: what we serve to peers.
     pub(crate) local_chunks: Arc<FsChunkStore>,
-    /// Stockage vu par la bibliothèque: local d'abord, pairs ensuite.
+    /// Storage as seen by the library: local first, then peers.
     pub(crate) net_store: Arc<NetChunkStore>,
-    /// Ce que l'on héberge pour les autres membres.
+    /// What we host for other members.
     pub(crate) hosting: HostingRegistry,
     pub(crate) replication_factor: AtomicUsize,
     pub(crate) net: RwLock<Option<Arc<NetState>>>,
-    /// Budget d'entrées/sorties disque des tâches de fond, et leur état persistant.
+    /// Disk I/O budget of background tasks, and their persistent state.
     pub(crate) retention: Mutex<crate::retention::RetentionPolicy>,
     pub(crate) budget: Arc<crate::budget::DiskBudget>,
     pub(crate) maint: Mutex<crate::maintenance::MaintenanceFile>,
     pub(crate) maint_tx: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     pub(crate) maint_stop: Arc<std::sync::atomic::AtomicBool>,
-    /// Audits de suite où un hébergeur a été pris en défaut (par membre).
+    /// Consecutive audits in which a host was caught failing (per member).
     pub(crate) host_strikes: Mutex<HashMap<MemberId, u32>>,
-    /// Limites de débit et plages horaires.
+    /// Rate limits and time windows.
     pub(crate) policy: Mutex<crate::schedule::BandwidthPolicy>,
     pub(crate) time_source: Mutex<crate::limits::TimeSource>,
-    /// Dernière version entièrement répliquée chez chaque hébergeur (évite de tout reparcourir).
+    /// Latest version fully replicated to each host (avoids re-scanning everything).
     pub(crate) replicated: Mutex<HashMap<(DeviceId, SpaceId), amana_crypto::Hash>>,
     _lock: File,
 }
 
 impl Node {
-    // ----- Cycle de vie ---------------------------------------------------------------
+    // ----- Lifecycle ------------------------------------------------------------------
 
-    /// Un nœud existe-t-il dans ce répertoire ?
+    /// Does a node exist in this directory?
     pub fn is_initialized(dir: &Path) -> bool {
         dir.join(VAULT_FILE).is_file()
     }
 
-    /// Crée un nouveau nœud. Renvoie le nœud et la **phrase de récupération de 24 mots**,
-    /// à afficher une seule fois à l'utilisateur.
+    /// Creates a new node. Returns the node and the **24-word recovery phrase**,
+    /// to be shown to the user only once.
     pub fn init(dir: &Path, passphrase: &str, kdf: KdfParams) -> Result<(Node, String), NodeError> {
         vault::validate_passphrase(passphrase)?;
         create_private_dir(dir)?;
@@ -167,11 +167,11 @@ impl Node {
         Ok((node, mnemonic))
     }
 
-    /// Recrée un nœud depuis la phrase de récupération (nouvel appareil, appareil perdu).
+    /// Recreates a node from the recovery phrase (new device, lost device).
     ///
-    /// Les espaces dont les versions sont déjà présentes dans ce répertoire sont
-    /// retrouvés automatiquement (leurs clés se dérivent de l'identité). Leurs noms, qui ne
-    /// vivent que dans l'état local, sont remplacés par `recovered-<id>`.
+    /// Spaces whose versions are already present in this directory are
+    /// found again automatically (their keys derive from the identity). Their names, which only
+    /// live in the local state, are replaced by `recovered-<id>`.
     pub fn recover(
         dir: &Path,
         mnemonic: &str,
@@ -194,7 +194,7 @@ impl Node {
         Ok(node)
     }
 
-    /// Ouvre un nœud existant.
+    /// Opens an existing node.
     pub fn open(dir: &Path, passphrase: &str) -> Result<Node, NodeError> {
         let vault_path = dir.join(VAULT_FILE);
         let bytes = match fs::read(&vault_path) {
@@ -213,7 +213,7 @@ impl Node {
         create_private_dir(&dir.join(STATE_DIR))?;
         let local_chunks = Arc::new(
             FsChunkStore::open(dir.join(CHUNKS_DIR))
-                .map_err(|e| NodeError::Corrupted(format!("stockage de chunks: {e}")))?,
+                .map_err(|e| NodeError::Corrupted(format!("chunk storage: {e}")))?,
         );
         let net_store = Arc::new(NetChunkStore::new(local_chunks.clone()));
         let heads = Arc::new(FsHeadStore::open(dir.join(HEADS_DIR))?);
@@ -228,7 +228,7 @@ impl Node {
         let state_path = dir.join(STATE_DIR).join(STATE_FILE);
         let mut state = Self::load_state(&state_path, &state_key)?;
 
-        // Identité de l'appareil: créée une fois, puis conservée chiffrée.
+        // Device identity: created once, then kept encrypted.
         let mut changed = false;
         let device = match state.device_seed {
             Some(seed) => DeviceIdentity::from_seed(seed),
@@ -246,7 +246,7 @@ impl Node {
         {
             Some(cert) => cert,
             None => {
-                let cert = identity.certify_device(device.id(), "nœud", clock.now(), None)?;
+                let cert = identity.certify_device(device.id(), "node", clock.now(), None)?;
                 state.device_cert = Some(cert.clone());
                 changed = true;
                 cert
@@ -293,7 +293,7 @@ impl Node {
         &self.dir
     }
 
-    // ----- Identité -------------------------------------------------------------------
+    // ----- Identity -------------------------------------------------------------------
 
     pub fn member_public(&self) -> MemberPublic {
         self.identity.public()
@@ -310,7 +310,7 @@ impl Node {
         }
     }
 
-    // ----- Espaces et fichiers --------------------------------------------------------
+    // ----- Spaces and files -----------------------------------------------------------
 
     pub fn create_space(&self, name: &str) -> Result<SpaceSummary, NodeError> {
         let name = validate_name(name)?;
@@ -359,7 +359,7 @@ impl Node {
     ) -> Result<FileSummary, NodeError> {
         let space = self.space(space)?;
         if !space.is_owned_by(&self.identity.id()) {
-            // Espace partagé: version à jour et chunks en parallèle, avant de lire.
+            // Shared space: up-to-date version and chunks in parallel, before reading.
             self.refresh_space(&space);
             self.prefetch_file(&space, path);
         }
@@ -402,7 +402,7 @@ impl Node {
             .collect())
     }
 
-    // ----- Communautés ----------------------------------------------------------------
+    // ----- Communities ----------------------------------------------------------------
 
     pub fn found_community(&self, name: &str) -> Result<CommunitySummary, NodeError> {
         let name = validate_name(name)?;
@@ -428,9 +428,9 @@ impl Node {
             .collect()
     }
 
-    // ----- Identité publique ----------------------------------------------------------
+    // ----- Public identity ------------------------------------------------------------
 
-    /// Identité publique de ce nœud, avec le jeton à donner pour recevoir un partage.
+    /// Public identity of this node, with the token to give in order to receive a grant.
     pub fn identity_info(&self) -> Result<IdentityInfo, NodeError> {
         let public = self.identity.public();
         Ok(IdentityInfo {
@@ -440,15 +440,15 @@ impl Node {
         })
     }
 
-    // ----- Communautés: invitation, adhésion, gouvernance -----------------------------
+    // ----- Communities: invitation, joining, governance -------------------------------
 
-    /// Crée une invitation à usage unique. Réservé aux administrateurs.
+    /// Creates a single-use invitation. Reserved for administrators.
     ///
-    /// Le jeton rendu **contient un secret**: à transmettre par un canal sûr.
+    /// The returned token **contains a secret**: to be passed on through a safe channel.
     pub fn community_invite(&self, community: &str, ttl_secs: u64) -> Result<TokenInfo, NodeError> {
         if !(MIN_INVITATION_SECS..=MAX_INVITATION_SECS).contains(&ttl_secs) {
             return Err(NodeError::Invalid(
-                "la durée de l'invitation doit être comprise entre 1 minute et 30 jours".into(),
+                "the invitation duration must be between 1 minute and 30 days".into(),
             ));
         }
         let now = self.clock.now();
@@ -458,23 +458,23 @@ impl Node {
         self.persist(&state)?;
         Ok(TokenInfo {
             token: tokens::encode(Kind::Invitation, &invitation)?,
-            note: "À transmettre par un canal sûr. Valable une seule fois; la personne invitée \
-                   renverra une demande d'adhésion."
+            note: "To be passed on through a safe channel. Valid only once; the invited person \
+                          will send back a join request."
                 .into(),
         })
     }
 
-    /// Côté invité: enregistre l'invitation et fabrique la demande d'adhésion à renvoyer.
+    /// Invitee side: records the invitation and builds the join request to send back.
     pub fn community_join(&self, invitation_token: &str) -> Result<JoinStarted, NodeError> {
         let invitation: Invitation = tokens::decode(Kind::Invitation, invitation_token)?;
         if self.clock.now() >= invitation.expires_at {
-            return Err(NodeError::Invalid("cette invitation a expiré".into()));
+            return Err(NodeError::Invalid("this invitation has expired".into()));
         }
         let mut state = self.state();
         let id = invitation.community_id();
         if state.communities.iter().any(|c| c.id() == id) {
             return Err(NodeError::Invalid(
-                "vous appartenez déjà à cette communauté".into(),
+                "you already belong to this community".into(),
             ));
         }
         let request = JoinRequest::new(&invitation, &self.identity)?;
@@ -489,7 +489,7 @@ impl Node {
         })
     }
 
-    /// Côté administrateur: ce qu'il faut vérifier avant d'admettre un demandeur.
+    /// Administrator side: what to verify before admitting an applicant.
     pub fn community_inspect_join(&self, request_token: &str) -> Result<JoinInfo, NodeError> {
         let request: JoinRequest = tokens::decode(Kind::Join, request_token)?;
         let state = self.state();
@@ -503,11 +503,11 @@ impl Node {
         })
     }
 
-    /// Côté administrateur: admet le demandeur, **après confirmation de son empreinte**.
+    /// Administrator side: admits the applicant, **after confirmation of their fingerprint**.
     ///
-    /// `confirmed_fingerprint` est l'empreinte que le demandeur a annoncée par un autre canal
-    /// (voix, message, QR). Si elle diffère de celle de la demande, personne n'est admis:
-    /// c'est ce qui empêche un intermédiaire de substituer sa clé.
+    /// `confirmed_fingerprint` is the fingerprint the applicant announced through another channel
+    /// (voice, message, QR). If it differs from the one in the request, nobody is admitted:
+    /// this is what prevents an intermediary from substituting their key.
     pub fn community_admit(
         &self,
         community: &str,
@@ -519,7 +519,7 @@ impl Node {
             != normalize_fingerprint(&request.applicant_fingerprint())
         {
             return Err(NodeError::Invalid(
-                "l'empreinte confirmée ne correspond pas à celle du demandeur: admission refusée"
+                "the confirmed fingerprint does not match the applicant's: admission refused"
                     .into(),
             ));
         }
@@ -530,12 +530,12 @@ impl Node {
         self.persist(&state)?;
         Ok(TokenInfo {
             token: tokens::encode(Kind::Welcome, &cert)?,
-            note: "À renvoyer à la personne admise, qui l'acceptera avec `community accept`."
+            note: "To be sent back to the admitted person, who will accept it with `community accept`."
                 .into(),
         })
     }
 
-    /// Côté invité: finalise l'adhésion avec le certificat reçu de l'administrateur.
+    /// Invitee side: finalizes joining with the certificate received from the administrator.
     pub fn community_accept(&self, welcome_token: &str) -> Result<CommunitySummary, NodeError> {
         let cert: MembershipCert = tokens::decode(Kind::Welcome, welcome_token)?;
         let now = self.clock.now();
@@ -546,8 +546,7 @@ impl Node {
             .position(|i| i.community_id() == cert.body.community)
             .ok_or_else(|| {
                 NodeError::Invalid(
-                    "aucune adhésion en attente pour cette communauté (faites d'abord `community join`)"
-                        .into(),
+                    "no pending membership for this community (run `community join` first)".into(),
                 )
             })?;
         let community = Community::join(&state.pending_joins[index], cert, &self.identity, now)?;
@@ -585,8 +584,8 @@ impl Node {
             .collect())
     }
 
-    /// Retire un membre (identifié par le début de son identifiant, 8 caractères au moins).
-    /// Renvoie la mise à jour à faire importer aux autres membres.
+    /// Removes a member (identified by the start of their identifier, at least 8 characters).
+    /// Returns the update to have the other members import.
     pub fn community_remove(&self, community: &str, member: &str) -> Result<TokenInfo, NodeError> {
         let now = self.clock.now();
         let mut state = self.state();
@@ -597,23 +596,22 @@ impl Node {
         self.persist(&state)?;
         Ok(TokenInfo {
             token,
-            note: "À faire importer aux autres membres avec `community import`.".into(),
+            note: "To be imported by the other members with `community import`.".into(),
         })
     }
 
-    /// Exporte l'annuaire (certificats et révocations) pour synchroniser un autre membre.
+    /// Exports the roster (certificates and revocations) to synchronize another member.
     pub fn community_export(&self, community: &str) -> Result<TokenInfo, NodeError> {
         let mut state = self.state();
         let updates = Self::community_mut(&mut state, community)?.export_updates();
         Ok(TokenInfo {
             token: tokens::encode(Kind::Roster, &updates)?,
-            note: "À faire importer avec `community import`. Chaque mise à jour est vérifiée."
-                .into(),
+            note: "To be imported with `community import`. Each update is verified.".into(),
         })
     }
 
-    /// Importe des mises à jour d'annuaire reçues d'un autre membre. Les mises à jour
-    /// invalides sont refusées et comptées, sans effet sur le reste.
+    /// Imports roster updates received from another member. Invalid updates
+    /// are rejected and counted, with no effect on the rest.
     pub fn community_import(
         &self,
         community: &str,
@@ -621,7 +619,7 @@ impl Node {
     ) -> Result<ImportReport, NodeError> {
         let updates: Vec<CommunityUpdate> = tokens::decode(Kind::Roster, roster_token)?;
         if updates.len() > MAX_ROSTER_UPDATES {
-            return Err(NodeError::Invalid("trop de mises à jour".into()));
+            return Err(NodeError::Invalid("too many updates".into()));
         }
         let now = self.clock.now();
         let mut state = self.state();
@@ -635,11 +633,11 @@ impl Node {
         })
     }
 
-    // ----- Espaces: partage ----------------------------------------------------------
+    // ----- Spaces: sharing -----------------------------------------------------------
 
-    /// Partage un espace en lecture avec le membre désigné par son jeton d'identité.
+    /// Shares a space read-only with the member designated by their identity token.
     ///
-    /// `full_history` remet aussi les clés des époques précédentes.
+    /// `full_history` also hands over the keys of previous epochs.
     pub fn share_space(
         &self,
         space: &str,
@@ -649,7 +647,7 @@ impl Node {
         let recipient: MemberPublic = tokens::decode(Kind::Member, member_token)?;
         if recipient.id == self.identity.id() {
             return Err(NodeError::Invalid(
-                "inutile de partager un espace avec soi-même".into(),
+                "no point in sharing a space with yourself".into(),
             ));
         }
         let now = self.clock.now();
@@ -673,8 +671,8 @@ impl Node {
         })
     }
 
-    /// Accepte un partage reçu. Si l'espace est déjà connu (nouveau partage après une rotation
-    /// de clé), met ses clés à jour; sinon l'ajoute sous `name`.
+    /// Accepts a received grant. If the space is already known (new grant after a key rotation),
+    /// updates its keys; otherwise adds it under `name`.
     pub fn accept_grant(
         &self,
         grant_token: &str,
@@ -722,9 +720,9 @@ impl Node {
             .collect())
     }
 
-    /// Retire un lecteur: nouvelle clé d'espace, ré-chiffrement des dossiers, et nouveaux
-    /// partages à remettre aux lecteurs restants. Ce que le lecteur retiré a déjà lu lui reste
-    /// acquis; il ne lit plus rien de ce qui est publié ensuite.
+    /// Removes a reader: new space key, re-encryption of folders, and new
+    /// grants to hand to the remaining readers. What the removed reader has already read stays
+    /// theirs; they can no longer read anything published afterwards.
     pub fn revoke_reader(&self, space: &str, member: &str) -> Result<Vec<RegrantDto>, NodeError> {
         let _guard = self.write_guard();
         let now = self.clock.now();
@@ -735,7 +733,7 @@ impl Node {
             let target = resolve_member(space.readers().map(|r| r.id), member)?;
             let rotation = space.revoke_reader(&self.identity, target)?;
             let rotated = space.clone();
-            self.persist(&state)?; // la rotation est durable avant tout ré-chiffrement
+            self.persist(&state)?; // the rotation is durable before any re-encryption
             (rotated, rotation.remaining_readers)
         };
         self.library.reseal_tree(&rotated, &self.identity)?;
@@ -757,10 +755,10 @@ impl Node {
         Ok(out)
     }
 
-    // ----- Détails --------------------------------------------------------------------
+    // ----- Details --------------------------------------------------------------------
 
-    /// Retrouve les espaces dont on est propriétaire à partir des versions présentes sur
-    /// disque. Renvoie le nombre d'espaces ajoutés.
+    /// Finds the spaces we own from the versions present on
+    /// disk. Returns the number of spaces added.
     fn rediscover_spaces(&self) -> Result<usize, NodeError> {
         let mut state = self.state();
         let mut added = 0;
@@ -776,7 +774,7 @@ impl Node {
                 continue;
             };
             if head.body.author != self.identity.id() {
-                continue; // espace d'un autre membre: il faut son partage pour le lire
+                continue; // space of another member: its grant is needed to read it
             }
             let name = format!("recovered-{}", &id.to_string()[..8]);
             state
@@ -814,13 +812,11 @@ impl Node {
     }
 
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().expect("verrou de l'état empoisonné")
+        self.state.lock().expect("state lock poisoned")
     }
 
     pub(crate) fn write_guard(&self) -> MutexGuard<'_, ()> {
-        self.write_lock
-            .lock()
-            .expect("verrou d'écriture empoisonné")
+        self.write_lock.lock().expect("write lock poisoned")
     }
 
     pub(crate) fn persist(&self, state: &State) -> Result<(), NodeError> {
@@ -838,16 +834,16 @@ impl Node {
             Err(e) => return Err(e.into()),
         };
         let plain = aead::open(key, &sealed, STATE_AAD)
-            .map_err(|_| NodeError::Corrupted("état local illisible ou altéré".into()))?;
-        // Format courant d'abord; à défaut, le format précédent, migré.
+            .map_err(|_| NodeError::Corrupted("local state unreadable or tampered with".into()))?;
+        // Current format first; failing that, the previous format, migrated.
         canonical::decode::<State>(&plain)
             .or_else(|_| canonical::decode::<StateV1>(&plain).map(State::from))
-            .map_err(|_| NodeError::Corrupted("état local invalide".into()))
+            .map_err(|_| NodeError::Corrupted("invalid local state".into()))
     }
 }
 
 fn write_state(path: &Path, key: &SymmetricKey, state: &State) -> Result<(), NodeError> {
-    let plain = canonical::encode(state).map_err(|_| NodeError::Corrupted("état".into()))?;
+    let plain = canonical::encode(state).map_err(|_| NodeError::Corrupted("state".into()))?;
     write_atomic_private(path, &aead::seal(key, &plain, STATE_AAD))?;
     Ok(())
 }
@@ -875,13 +871,13 @@ fn validate_name(raw: &str) -> Result<String, NodeError> {
         || name.chars().any(char::is_control)
     {
         return Err(NodeError::Invalid(format!(
-            "nom invalide (1 à {MAX_NAME_CHARS} caractères, sans caractère de contrôle)"
+            "invalid name (1 to {MAX_NAME_CHARS} characters, no control characters)"
         )));
     }
     Ok(name.to_string())
 }
 
-/// Compare deux empreintes sans tenir compte des espaces ni de la casse.
+/// Compares two fingerprints ignoring spaces and case.
 fn normalize_fingerprint(raw: &str) -> String {
     raw.chars()
         .filter(|c| !c.is_whitespace())
@@ -889,7 +885,7 @@ fn normalize_fingerprint(raw: &str) -> String {
         .collect()
 }
 
-/// Retrouve un membre par le début de son identifiant hexadécimal.
+/// Finds a member by the start of their hexadecimal identifier.
 fn resolve_member(
     candidates: impl Iterator<Item = MemberId>,
     prefix: &str,
@@ -897,17 +893,15 @@ fn resolve_member(
     let prefix = prefix.trim().to_lowercase();
     if prefix.len() < MIN_MEMBER_PREFIX || !prefix.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(NodeError::Invalid(format!(
-            "identifiant de membre invalide: donnez au moins {MIN_MEMBER_PREFIX} caractères hexadécimaux"
+            "invalid member identifier: give at least {MIN_MEMBER_PREFIX} hexadecimal characters"
         )));
     }
     let mut matches = candidates.filter(|id| id.to_string().starts_with(&prefix));
     match (matches.next(), matches.next()) {
         (Some(id), None) => Ok(id),
-        (None, _) => Err(NodeError::Invalid(format!(
-            "aucun membre ne correspond à {prefix}"
-        ))),
+        (None, _) => Err(NodeError::Invalid(format!("no member matches {prefix}"))),
         (Some(_), Some(_)) => Err(NodeError::Invalid(format!(
-            "plusieurs membres correspondent à {prefix}: précisez davantage"
+            "several members match {prefix}: be more specific"
         ))),
     }
 }

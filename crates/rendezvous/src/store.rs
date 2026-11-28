@@ -1,4 +1,4 @@
-//! Port de stockage de l'annuaire, et son adaptateur SQLite.
+//! Storage port of the directory, and its SQLite adapter.
 
 use std::{path::Path, sync::Mutex};
 
@@ -9,11 +9,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
-    #[error("le serveur a atteint son nombre maximal de membres")]
+    #[error("the server has reached its maximum number of members")]
     Full,
-    #[error("ce membre publie déjà trop d'appareils")]
+    #[error("this member already publishes too many devices")]
     TooManyDevices,
-    #[error("stockage: {0}")]
+    #[error("storage: {0}")]
     Backend(String),
 }
 
@@ -23,12 +23,12 @@ impl From<rusqlite::Error> for StoreError {
     }
 }
 
-/// Ce que l'annuaire retient.
+/// What the directory retains.
 pub trait Store: Send + Sync {
-    /// Ajoute ou met à jour les routes de ces appareils (et déclare le membre connu); les autres
-    /// appareils du membre ne sont pas touchés (un NAS et un ordinateur du même membre publient
-    /// chacun les leurs). `Full` si le membre est nouveau et que le serveur n'a plus de place,
-    /// `TooManyDevices` si le membre dépasserait `max_devices` appareils annoncés.
+    /// Adds or updates the routes of these devices (and marks the member as known); the member's
+    /// other devices are left untouched (a NAS and a computer of the same member each publish
+    /// their own). `Full` if the member is new and the server has no room left,
+    /// `TooManyDevices` if the member would exceed `max_devices` announced devices.
     fn upsert_routes(
         &self,
         member: &MemberId,
@@ -39,16 +39,16 @@ pub trait Store: Send + Sync {
         max_devices: usize,
     ) -> Result<(), StoreError>;
 
-    /// Routes encore valides de ce membre.
+    /// This member's routes that are still valid.
     fn routes_of(&self, member: &MemberId, now: u64) -> Result<Vec<Route>, StoreError>;
 
-    /// Le membre s'est-il déjà fait connaître ?
+    /// Has the member already made itself known?
     fn is_known(&self, member: &MemberId) -> Result<bool, StoreError>;
 
-    /// Supprime les routes expirées et les membres silencieux depuis avant `forget_before`.
+    /// Deletes expired routes and members silent since before `forget_before`.
     fn purge(&self, now: u64, forget_before: u64) -> Result<usize, StoreError>;
 
-    /// (membres connus, routes valides)
+    /// (known members, valid routes)
     fn counts(&self, now: u64) -> Result<(usize, usize), StoreError>;
 }
 
@@ -56,7 +56,7 @@ fn key(member: &MemberId) -> Vec<u8> {
     member.verifying_key().as_bytes().to_vec()
 }
 
-/// SQLite: un seul fichier, aucune administration. (`:memory:` pour les tests.)
+/// SQLite: a single file, no administration. (`:memory:` for tests.)
 pub struct SqliteStore {
     conn: Mutex<Connection>,
 }
@@ -97,7 +97,7 @@ impl Store for SqliteStore {
         max_members: usize,
         max_devices: usize,
     ) -> Result<(), StoreError> {
-        let mut conn = self.conn.lock().expect("verrou SQLite");
+        let mut conn = self.conn.lock().expect("SQLite lock");
         let tx = conn.transaction()?;
         let id = key(member);
         let known: bool = tx
@@ -159,14 +159,14 @@ impl Store for SqliteStore {
     }
 
     fn routes_of(&self, member: &MemberId, now: u64) -> Result<Vec<Route>, StoreError> {
-        let conn = self.conn.lock().expect("verrou SQLite");
+        let conn = self.conn.lock().expect("SQLite lock");
         let mut stmt = conn.prepare(
             "SELECT route FROM routes WHERE member = ?1 AND expires_at > ?2 ORDER BY device",
         )?;
         let rows = stmt.query_map(params![key(member), now as i64], |r| r.get::<_, Vec<u8>>(0))?;
         let mut out = Vec::new();
         for bytes in rows {
-            // Une ligne illisible est ignorée plutôt que de casser toute la réponse.
+            // An unreadable row is skipped rather than breaking the whole response.
             if let Ok(route) = canonical::decode::<Route>(&bytes?) {
                 out.push(route);
             }
@@ -175,7 +175,7 @@ impl Store for SqliteStore {
     }
 
     fn is_known(&self, member: &MemberId) -> Result<bool, StoreError> {
-        let conn = self.conn.lock().expect("verrou SQLite");
+        let conn = self.conn.lock().expect("SQLite lock");
         Ok(conn
             .query_row(
                 "SELECT 1 FROM members WHERE member = ?1",
@@ -187,7 +187,7 @@ impl Store for SqliteStore {
     }
 
     fn purge(&self, now: u64, forget_before: u64) -> Result<usize, StoreError> {
-        let mut conn = self.conn.lock().expect("verrou SQLite");
+        let mut conn = self.conn.lock().expect("SQLite lock");
         let tx = conn.transaction()?;
         let routes = tx.execute("DELETE FROM routes WHERE expires_at <= ?1", [now as i64])?;
         let members = tx.execute(
@@ -199,7 +199,7 @@ impl Store for SqliteStore {
     }
 
     fn counts(&self, now: u64) -> Result<(usize, usize), StoreError> {
-        let conn = self.conn.lock().expect("verrou SQLite");
+        let conn = self.conn.lock().expect("SQLite lock");
         let members: i64 = conn.query_row("SELECT COUNT(*) FROM members", [], |r| r.get(0))?;
         let routes: i64 = conn.query_row(
             "SELECT COUNT(*) FROM routes WHERE expires_at > ?1",

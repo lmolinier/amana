@@ -12,7 +12,7 @@ use crate::{random_bytes, CryptoError};
 
 const NONCE_LEN: usize = 24;
 
-/// Clé symétrique de 256 bits. Effacée de la mémoire à la destruction.
+/// 256-bit symmetric key. Wiped from memory on drop.
 #[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 pub struct SymmetricKey([u8; 32]);
 
@@ -40,14 +40,14 @@ impl Eq for SymmetricKey {}
 
 impl fmt::Debug for SymmetricKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("SymmetricKey(<masquée>)")
+        f.write_str("SymmetricKey(<redacted>)")
     }
 }
 
-/// Chiffre `plaintext`. Sortie: `nonce (24 octets) || texte chiffré || tag`.
+/// Encrypts `plaintext`. Output: `nonce (24 bytes) || ciphertext || tag`.
 ///
-/// `aad` est authentifié mais non chiffré: il lie le message à son contexte
-/// (type d'objet, espace, époque…). Le même `aad` est exigé au déchiffrement.
+/// `aad` is authenticated but not encrypted: it binds the message to its context
+/// (object type, space, epoch...). The same `aad` is required for decryption.
 pub fn seal(key: &SymmetricKey, plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
     let cipher = XChaCha20Poly1305::new(Key::from_slice(key.as_bytes()));
     let nonce_bytes: [u8; NONCE_LEN] = random_bytes();
@@ -59,14 +59,14 @@ pub fn seal(key: &SymmetricKey, plaintext: &[u8], aad: &[u8]) -> Vec<u8> {
                 aad,
             },
         )
-        .expect("le chiffrement XChaCha20-Poly1305 ne échoue pas pour des entrées en mémoire");
+        .expect("XChaCha20-Poly1305 encryption does not fail for in-memory inputs");
     let mut out = Vec::with_capacity(NONCE_LEN + ciphertext.len());
     out.extend_from_slice(&nonce_bytes);
     out.extend_from_slice(&ciphertext);
     out
 }
 
-/// Déchiffre la sortie de [`seal`].
+/// Decrypts the output of [`seal`].
 pub fn open(key: &SymmetricKey, sealed: &[u8], aad: &[u8]) -> Result<Vec<u8>, CryptoError> {
     if sealed.len() < NONCE_LEN {
         return Err(CryptoError::Decrypt);

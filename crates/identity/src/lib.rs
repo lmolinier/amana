@@ -1,10 +1,10 @@
-//! Contexte **Identity**: qui est qui, et avec quelles clés.
+//! Contexte **Identity**: who is who, and with which keys.
 //!
-//! - [`MemberSeed`]: secret racine d'un membre, sauvegardable en 24 mots (BIP39).
-//! - [`MemberIdentity`]: clés dérivées de la graine (signature + échange).
-//! - [`MemberPublic`] / [`MemberId`]: ce que les autres voient.
-//! - [`DeviceIdentity`] / [`DeviceCert`]: un appareil reçoit un certificat signé par le
-//!   membre; sa perte se traite en révoquant l'appareil, sans changer d'identité.
+//! - [`MemberSeed`]: a member's root secret, backed up as 24 words (BIP39).
+//! - [`MemberIdentity`]: keys derived from the seed (signing + exchange).
+//! - [`MemberPublic`] / [`MemberId`]: what others see.
+//! - [`DeviceIdentity`] / [`DeviceCert`]: a device receives a certificate signed by the
+//!   member; losing it is handled by revoking the device, without changing identity.
 
 mod device;
 mod error;

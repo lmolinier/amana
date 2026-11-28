@@ -1,6 +1,6 @@
-//! Objets de transfert: ce que le nœud montre à ses clients (CLI, interface web).
+//! Transfer objects: what the node shows to its clients (CLI, web interface).
 //!
-//! Ils ne contiennent jamais de clé ni de secret.
+//! They never contain a key or a secret.
 
 use amana_community::{Community, Role};
 use amana_identity::MemberId;
@@ -20,7 +20,7 @@ pub struct StatusInfo {
 pub struct SpaceSummary {
     pub name: String,
     pub id: String,
-    /// `true` si ce nœud est propriétaire (peut écrire).
+    /// `true` if this node is the owner (can write).
     pub owned: bool,
     pub epoch: u32,
 }
@@ -58,7 +58,7 @@ impl From<FileInfo> for FileSummary {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntryDto {
     pub name: String,
-    /// `"file"` ou `"dir"`.
+    /// `"file"` or `"dir"`.
     pub kind: String,
     pub size: Option<u64>,
     pub modified: Option<u64>,
@@ -103,7 +103,7 @@ pub struct CommunitySummary {
     pub name: String,
     pub id: String,
     pub members: usize,
-    /// Rôle de ce nœud: `"admin"`, `"member"` ou `"revoked"`.
+    /// Role of this node: `"admin"`, `"member"` or `"revoked"`.
     pub my_role: String,
 }
 
@@ -126,36 +126,36 @@ impl CommunitySummary {
     }
 }
 
-/// Identité publique de ce nœud, à communiquer pour recevoir un partage.
+/// Public identity of this node, to hand out in order to receive a grant.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdentityInfo {
     pub member_id: String,
     pub fingerprint: String,
-    /// Jeton `amana-member:…` à transmettre à qui veut vous partager un espace.
+    /// `amana-member:…` token to give to whoever wants to share a space with you.
     pub member_token: String,
 }
 
-/// Un jeton à transmettre, avec la consigne qui l'accompagne.
+/// A token to hand over, with the instruction that goes with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TokenInfo {
     pub token: String,
     pub note: String,
 }
 
-/// Résultat de `community join`: la demande à renvoyer à l'administrateur.
+/// Result of `community join`: the request to send back to the administrator.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinStarted {
     pub token: String,
-    /// Empreinte de ce nœud, à annoncer à l'administrateur par un autre canal.
+    /// Fingerprint of this node, to announce to the administrator through another channel.
     pub fingerprint: String,
     pub community: String,
 }
 
-/// Ce que l'administrateur doit vérifier avant d'admettre un demandeur.
+/// What the administrator must verify before admitting an applicant.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinInfo {
     pub fingerprint: String,
-    /// Nom de la communauté visée, si elle est connue de ce nœud.
+    /// Name of the target community, if this node knows it.
     pub community: Option<String>,
 }
 
@@ -178,14 +178,14 @@ pub struct ReaderDto {
     pub fingerprint: String,
 }
 
-/// Partage créé: le jeton à transmettre et l'empreinte du destinataire à vérifier.
+/// Grant created: the token to hand over and the recipient's fingerprint to verify.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareInfo {
     pub token: String,
     pub recipient_fingerprint: String,
 }
 
-/// Nouveau partage à remettre à un lecteur resté, après une rotation de clé.
+/// New grant to hand to a reader who stays, after a key rotation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegrantDto {
     pub member_id: String,
@@ -193,18 +193,18 @@ pub struct RegrantDto {
     pub token: String,
 }
 
-/// Un pair connu.
+/// A known peer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PeerInfo {
-    /// Identifiant réseau de l'appareil (clé publique en hexadécimal).
+    /// Network identifier of the device (public key in hexadecimal).
     pub device: String,
-    /// Membre auquel il appartient, connu après une connexion réussie.
+    /// Member it belongs to, known after a successful connection.
     pub member: Option<String>,
     pub label: String,
     pub connected: bool,
-    /// Ce pair accepte-t-il de nous héberger ?
+    /// Does this peer agree to host for us?
     pub can_host: bool,
-    /// Chemin de la connexion en cours: `direct`, `relais` ou `inconnu`.
+    /// Path of the current connection: `direct`, `relay` or `unknown`.
     #[serde(default)]
     pub path: Option<String>,
 }
@@ -212,16 +212,16 @@ pub struct PeerInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetInfo {
     pub device: String,
-    /// Billet `amana-peer:…` à donner pour qu'un autre nœud se connecte à celui-ci.
+    /// `amana-peer:…` ticket to give so that another node connects to this one.
     pub ticket: String,
     pub addresses: Vec<String>,
-    /// Relais de traversée de NAT utilisé, s'il y en a un.
+    /// NAT traversal relay in use, if any.
     #[serde(default)]
     pub relay: Option<String>,
-    /// Adresses joignables depuis Internet (redirection automatique ou manuelle).
+    /// Addresses reachable from the Internet (automatic or manual port forwarding).
     #[serde(default)]
     pub public_addresses: Vec<String>,
-    /// Service de rendez-vous configuré, et l'état de la dernière publication.
+    /// Configured rendezvous service, and the state of the last publication.
     #[serde(default)]
     pub rendezvous: Option<RendezvousStatus>,
     pub peers: Vec<PeerInfo>,
@@ -230,13 +230,13 @@ pub struct NetInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RendezvousStatus {
     pub url: String,
-    /// Dernière publication réussie (secondes Unix).
+    /// Last successful publication (Unix seconds).
     pub last_published: Option<u64>,
-    /// Dernière erreur, si la dernière tentative a échoué.
+    /// Last error, if the last attempt failed.
     pub last_error: Option<String>,
 }
 
-/// Résultat de la réplication d'un espace chez un hébergeur.
+/// Result of replicating a space to a host.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostReport {
     pub host: String,
@@ -244,7 +244,7 @@ pub struct HostReport {
     pub heads_sent: usize,
     pub chunks_sent: usize,
     pub bytes_sent: u64,
-    /// Rien à envoyer: l'hébergeur a déjà la dernière version.
+    /// Nothing to send: the host already has the latest version.
     pub skipped: bool,
     pub error: Option<String>,
 }
@@ -273,7 +273,7 @@ pub struct HostedOwner {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostingInfo {
-    /// Quota offert à chaque membre, en octets.
+    /// Quota offered to each member, in bytes.
     pub quota: u64,
     pub owners: Vec<HostedOwner>,
 }

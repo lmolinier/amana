@@ -1,4 +1,4 @@
-//! Rétention des versions et plafond du cache de lecture.
+//! Version retention and read cache cap.
 
 mod support;
 
@@ -14,12 +14,12 @@ use tokio::runtime::Runtime;
 
 const VERSIONS: u64 = 8;
 
-/// Alice réécrit 8 fois le même fichier: 8 versions, chacune avec ses propres chunks.
+/// Alice rewrites the same file 8 times: 8 versions, each with its own chunks.
 fn rewrite_world(rt: &Runtime, with_host: bool) -> (Member, Option<Member>, Vec<u8>) {
     let alice = Member::new(rt);
     let bob = with_host.then(|| Member::new(rt));
     if let Some(bob) = &bob {
-        alice.node.found_community("Famille").unwrap();
+        alice.node.found_community("Family").unwrap();
         admit(&alice, bob);
         alice
             .node
@@ -74,7 +74,7 @@ fn keeping_the_last_versions_frees_the_data_of_older_ones() {
         .unwrap();
     assert_eq!((info.spaces[0].versions, info.spaces[0].retained), (8, 2));
 
-    // Simulation d'abord: on voit ce qui partirait.
+    // Dry run first: we see what would go.
     let dry = alice
         .node
         .gc_now(GcOptions {
@@ -93,16 +93,16 @@ fn keeping_the_last_versions_frees_the_data_of_older_ones() {
     let after = local_chunks(&alice.node).len();
     assert!(after < before / 2, "{before} → {after}");
 
-    // La dernière version est intacte; l'historique (dates, signatures) aussi.
+    // The latest version is intact; so is the history (dates, signatures).
     assert_eq!(read(&alice.node, "docs", "doc.bin").unwrap(), last);
     assert_eq!(alice.node.history("docs").unwrap().len(), history_before);
 
-    // La vérification ne s'inquiète pas de ce qui a été libéré volontairement.
+    // The integrity check does not worry about what was deliberately freed.
     let s = alice.node.scrub_now().unwrap();
     assert_eq!((s.corrupt, s.missing_reachable), (0, 0), "{s:?}");
     assert!(s.unrepaired.is_empty(), "{s:?}");
 
-    // Et on peut continuer à écrire.
+    // And writing can continue.
     let newer = random(300_000, 999);
     alice
         .node
@@ -125,7 +125,7 @@ fn age_and_count_are_a_union_and_everything_here_is_recent() {
         })
         .unwrap();
     let info = alice.node.retention_info().unwrap();
-    assert_eq!(info.spaces[0].retained, 8, "toutes ont moins d'un jour");
+    assert_eq!(info.spaces[0].retained, 8, "all are less than a day old");
     let r = alice.node.gc_now(now_gc()).unwrap();
     assert_eq!(r.local_orphans, 0);
     assert_eq!(local_chunks(&alice.node).len(), before);
@@ -156,7 +156,7 @@ fn replication_and_audit_follow_the_policy_and_hosts_can_forget_the_old_data() {
     let hosted_kept = hosted_chunks(&bob.node).len();
     assert!(hosted_kept < hosted_all / 2, "{hosted_all} → {hosted_kept}");
 
-    // L'audit ne réclame pas ce qui a été libéré, et tout ce qui est gardé est présent.
+    // The audit does not demand what was freed, and everything kept is present.
     let audit = alice.node.audit_now(10_000).unwrap();
     assert_eq!(
         audit.hosts[0].missing + audit.hosts[0].corrupt,
@@ -165,7 +165,7 @@ fn replication_and_audit_follow_the_policy_and_hosts_can_forget_the_old_data() {
     );
     assert!(audit.hosts[0].healthy());
 
-    // Une nouvelle écriture se réplique normalement, sans renvoyer l'ancien contenu.
+    // A new write replicates normally, without resending the old content.
     let newer = random(300_000, 777);
     alice
         .node
@@ -177,10 +177,7 @@ fn replication_and_audit_follow_the_policy_and_hosts_can_forget_the_old_data() {
         "{report:?}"
     );
     let grew = hosted_chunks(&bob.node).len() - hosted_kept;
-    assert!(
-        grew <= 8,
-        "seule la nouvelle version est envoyée ({grew} chunks)"
-    );
+    assert!(grew <= 8, "only the new version is sent ({grew} chunks)");
     let _ = last;
 }
 
@@ -189,7 +186,7 @@ fn the_read_cache_is_capped_by_evicting_the_oldest_chunks_and_stays_correct() {
     let rt = Runtime::new().unwrap();
     let alice = Member::new(&rt);
     let bob = Member::new(&rt);
-    alice.node.found_community("Famille").unwrap();
+    alice.node.found_community("Family").unwrap();
     admit(&alice, &bob);
     alice.node.create_space("docs").unwrap();
     let files: Vec<Vec<u8>> = (0..8u64).map(|i| random(400_000, 2 * i + 2)).collect();
@@ -223,7 +220,7 @@ fn the_read_cache_is_capped_by_evicting_the_oldest_chunks_and_stays_correct() {
     let full = size_of(&bob.node);
     assert!(full >= 3_000_000);
 
-    // Pas de plafond: rien ne bouge.
+    // No cap: nothing moves.
     let r = bob.node.gc_now(now_gc()).unwrap();
     assert_eq!(r.cache_evicted, 0);
 
@@ -245,15 +242,15 @@ fn the_read_cache_is_capped_by_evicting_the_oldest_chunks_and_stays_correct() {
         dry.cache_evicted > 0 && dry.cache_bytes >= 3_000_000,
         "{dry:?}"
     );
-    assert_eq!(size_of(&bob.node), full, "simulation: rien d'évincé");
+    assert_eq!(size_of(&bob.node), full, "dry run: nothing evicted");
 
     let r = bob.node.gc_now(now_gc()).unwrap();
     assert_eq!(r.cache_evicted, dry.cache_evicted);
     let after = size_of(&bob.node);
-    assert!(after <= cap, "cache {after} > plafond {cap}");
-    assert!(after > 0, "on n'a pas tout évincé");
+    assert!(after <= cap, "cache {after} > cap {cap}");
+    assert!(after > 0, "not everything was evicted");
 
-    // Tout reste lisible: ce qui a été évincé se récupère chez Alice.
+    // Everything stays readable: what was evicted is fetched again from Alice.
     for (i, f) in files.iter().enumerate() {
         assert_eq!(&read(&bob.node, "docs", &format!("f{i}.bin")).unwrap(), f);
     }
@@ -264,7 +261,7 @@ fn the_cache_evicts_the_least_recently_used_not_the_oldest() {
     let rt = Runtime::new().unwrap();
     let alice = Member::new(&rt);
     let bob = Member::new(&rt);
-    alice.node.found_community("Famille").unwrap();
+    alice.node.found_community("Family").unwrap();
     admit(&alice, &bob);
     alice.node.create_space("docs").unwrap();
     let files: Vec<Vec<u8>> = (0..8u64).map(|i| random(400_000, 2 * i + 2)).collect();
@@ -288,7 +285,7 @@ fn the_cache_evicts_the_least_recently_used_not_the_oldest() {
         .unwrap();
     bob.node.set_use_granularity(Duration::ZERO);
 
-    // Lecture dans l'ordre f0 … f7; on retient les chunks arrivés avec f0.
+    // Read in order f0 ... f7; remember the chunks that arrived with f0.
     let mut first_file_chunks = Vec::new();
     for (i, f) in files.iter().enumerate() {
         assert_eq!(&read(&bob.node, "docs", &format!("f{i}.bin")).unwrap(), f);
@@ -297,7 +294,7 @@ fn the_cache_evicts_the_least_recently_used_not_the_oldest() {
         }
         std::thread::sleep(Duration::from_millis(30));
     }
-    // f0 est le plus ancien… mais on le relit: il devient le plus récemment utilisé.
+    // f0 is the oldest... but it is read again: it becomes the most recently used.
     std::thread::sleep(Duration::from_millis(30));
     assert_eq!(&read(&bob.node, "docs", "f0.bin").unwrap(), &files[0]);
     std::thread::sleep(Duration::from_millis(30));
@@ -314,10 +311,10 @@ fn the_cache_evicts_the_least_recently_used_not_the_oldest() {
     for kept in &first_file_chunks {
         assert!(
             remaining.contains(kept),
-            "f0, relu en dernier, ne devait pas être évincé (FIFO l'aurait fait)"
+            "f0, re-read last, must not be evicted (FIFO would have done it)"
         );
     }
-    // Les fichiers les moins utilisés sont partis; tout reste lisible.
+    // The least used files are gone; everything stays readable.
     assert!(remaining.len() < 8 * 2);
     for (i, f) in files.iter().enumerate() {
         assert_eq!(&read(&bob.node, "docs", &format!("f{i}.bin")).unwrap(), f);
@@ -393,7 +390,7 @@ fn the_background_pass_applies_the_policy_on_its_own() {
         ..Default::default()
     })
     .unwrap();
-    // Les chunks ont plus d'une heure (délai de grâce du nettoyage automatique).
+    // The chunks are over an hour old (grace period of automatic garbage collection).
     let past = SystemTime::now() - Duration::from_secs(2 * 3600);
     for p in local_chunks(&node) {
         fs::OpenOptions::new()
@@ -410,7 +407,7 @@ fn the_background_pass_applies_the_policy_on_its_own() {
     .unwrap();
     let deadline = Instant::now() + Duration::from_secs(20);
     while node.maintenance_status().last_gc.is_none() {
-        assert!(Instant::now() < deadline, "aucun nettoyage automatique");
+        assert!(Instant::now() < deadline, "no automatic garbage collection");
         std::thread::sleep(Duration::from_millis(100));
     }
     node.stop_maintenance();
@@ -444,7 +441,7 @@ fn retention_updates_change_only_what_is_asked() {
         (p.keep_versions, p.keep_days, p.cache_max_bytes),
         (Some(8), None, Some(1 << 30))
     );
-    // Une valeur absurde est refusée et ne change rien.
+    // An absurd value is rejected and changes nothing.
     assert!(node
         .retention_update(Change::Set(0), Change::Keep, Change::Keep)
         .is_err());

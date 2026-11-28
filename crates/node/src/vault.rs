@@ -1,12 +1,12 @@
-//! Coffre local: la graine du membre, chiffrée par une phrase secrète.
+//! Local vault: the member's seed, encrypted with a passphrase.
 //!
 //! ```text
-//! "AMVT" | version | mémoire (KiB) | itérations | parallélisme | sel (16) | chiffré
-//!  └──────────────── en-tête, authentifié comme données associées ───────┘
+//! "AMVT" | version | memory (KiB) | iterations | parallelism | salt (16) | ciphertext
+//!  └──────────────── header, authenticated as associated data ──────┘
 //! ```
 //!
-//! La clé de chiffrement vient d'Argon2id (phrase secrète + sel). Les paramètres sont
-//! stockés dans l'en-tête, authentifié: les modifier fait échouer le déchiffrement.
+//! The encryption key comes from Argon2id (passphrase + salt). The parameters are
+//! stored in the authenticated header: modifying them makes decryption fail.
 
 use amana_crypto::{aead, random_bytes, SymmetricKey};
 use amana_identity::MemberSeed;
@@ -19,14 +19,14 @@ const VERSION: u8 = 1;
 const SALT_LEN: usize = 16;
 const HEADER_LEN: usize = 4 + 1 + 4 + 4 + 4 + SALT_LEN;
 
-// Bornes à l'ouverture, pour qu'un fichier malveillant ne réclame pas des ressources absurdes.
-const MAX_MEMORY_KIB: u32 = 1 << 20; // 1 Gio
+// Bounds on open, so a malicious file cannot demand absurd resources.
+const MAX_MEMORY_KIB: u32 = 1 << 20; // 1 GiB
 const MAX_ITERATIONS: u32 = 32;
 const MAX_PARALLELISM: u32 = 16;
 
 pub const MIN_PASSPHRASE_CHARS: usize = 8;
 
-/// Coût de dérivation de la clé depuis la phrase secrète.
+/// Cost of deriving the key from the passphrase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KdfParams {
     pub memory_kib: u32,
@@ -35,14 +35,14 @@ pub struct KdfParams {
 }
 
 impl KdfParams {
-    /// 64 Mio, 3 itérations: de l'ordre de 100 à 300 ms sur un matériel récent.
+    /// 64 MiB, 3 iterations: on the order of 100 to 300 ms on recent hardware.
     pub const STRONG: KdfParams = KdfParams {
         memory_kib: 64 * 1024,
         iterations: 3,
         parallelism: 1,
     };
 
-    /// **Pour les tests uniquement.** Ne protège presque pas contre le devinage.
+    /// **For tests only.** Barely protects against guessing.
     pub const INSECURE_FAST: KdfParams = KdfParams {
         memory_kib: 64,
         iterations: 1,
@@ -51,11 +51,11 @@ impl KdfParams {
 
     fn derive(&self, passphrase: &str, salt: &[u8]) -> Result<SymmetricKey, NodeError> {
         let params = Params::new(self.memory_kib, self.iterations, self.parallelism, Some(32))
-            .map_err(|e| NodeError::Invalid(format!("paramètres Argon2 invalides: {e}")))?;
+            .map_err(|e| NodeError::Invalid(format!("invalid Argon2 parameters: {e}")))?;
         let mut out = [0u8; 32];
         Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
             .hash_password_into(passphrase.as_bytes(), salt, &mut out)
-            .map_err(|e| NodeError::Invalid(format!("dérivation impossible: {e}")))?;
+            .map_err(|e| NodeError::Invalid(format!("derivation failed: {e}")))?;
         Ok(SymmetricKey::from_bytes(out))
     }
 }
@@ -63,13 +63,13 @@ impl KdfParams {
 pub(crate) fn validate_passphrase(passphrase: &str) -> Result<(), NodeError> {
     if passphrase.chars().count() < MIN_PASSPHRASE_CHARS {
         return Err(NodeError::Invalid(format!(
-            "la phrase secrète doit contenir au moins {MIN_PASSPHRASE_CHARS} caractères"
+            "the passphrase must contain at least {MIN_PASSPHRASE_CHARS} characters"
         )));
     }
     Ok(())
 }
 
-/// Chiffre la graine avec la phrase secrète.
+/// Encrypts the seed with the passphrase.
 pub fn seal_seed(
     seed: &MemberSeed,
     passphrase: &str,
@@ -90,18 +90,18 @@ pub fn seal_seed(
     Ok(header)
 }
 
-/// Ouvre le coffre. Une mauvaise phrase secrète et un fichier altéré donnent la même erreur.
+/// Opens the vault. A wrong passphrase and a tampered file give the same error.
 pub fn open_seed(bytes: &[u8], passphrase: &str) -> Result<MemberSeed, NodeError> {
     if bytes.len() < HEADER_LEN || &bytes[..4] != MAGIC {
-        return Err(NodeError::Corrupted("coffre: en-tête inconnu".into()));
+        return Err(NodeError::Corrupted("vault: unknown header".into()));
     }
     if bytes[4] != VERSION {
         return Err(NodeError::Corrupted(format!(
-            "coffre: version {} non prise en charge",
+            "vault: unsupported version {}",
             bytes[4]
         )));
     }
-    let read_u32 = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().expect("4 octets"));
+    let read_u32 = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
     let params = KdfParams {
         memory_kib: read_u32(5),
         iterations: read_u32(9),
@@ -112,7 +112,7 @@ pub fn open_seed(bytes: &[u8], passphrase: &str) -> Result<MemberSeed, NodeError
         || params.parallelism > MAX_PARALLELISM
     {
         return Err(NodeError::Corrupted(
-            "coffre: paramètres hors bornes".into(),
+            "vault: parameters out of bounds".into(),
         ));
     }
     let (header, sealed) = bytes.split_at(HEADER_LEN);
@@ -122,7 +122,7 @@ pub fn open_seed(bytes: &[u8], passphrase: &str) -> Result<MemberSeed, NodeError
     let plain = aead::open(&key, sealed, header).map_err(|_| NodeError::WrongPassphrase)?;
     let seed: [u8; 32] = plain
         .try_into()
-        .map_err(|_| NodeError::Corrupted("coffre: graine de taille inattendue".into()))?;
+        .map_err(|_| NodeError::Corrupted("vault: seed of unexpected size".into()))?;
     Ok(MemberSeed::from_bytes(seed))
 }
 
@@ -144,7 +144,7 @@ mod tests {
     fn wrong_passphrase_is_refused() {
         let bytes = seal_seed(&MemberSeed::generate(), "correct horse battery", P).unwrap();
         assert!(matches!(
-            open_seed(&bytes, "mauvaise phrase"),
+            open_seed(&bytes, "wrong phrase"),
             Err(NodeError::WrongPassphrase)
         ));
     }
@@ -167,9 +167,9 @@ mod tests {
     #[test]
     fn tampering_with_params_or_ciphertext_is_detected() {
         let bytes = seal_seed(&MemberSeed::generate(), "correct horse battery", P).unwrap();
-        // Affaiblir les paramètres pour faciliter une attaque: l'en-tête est authentifié.
+        // Weaken the parameters to ease an attack: the header is authenticated.
         let mut weaker = bytes.clone();
-        weaker[12] = 1; // itérations
+        weaker[12] = 1; // iterations
         weaker[8] ^= 1;
         assert!(open_seed(&weaker, "correct horse battery").is_err());
         let mut flipped = bytes.clone();
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn short_passphrases_are_refused() {
-        assert!(validate_passphrase("court").is_err());
-        assert!(validate_passphrase("assez longue").is_ok());
+        assert!(validate_passphrase("short").is_err());
+        assert!(validate_passphrase("long enough").is_ok());
     }
 }

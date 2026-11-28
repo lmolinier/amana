@@ -1,33 +1,54 @@
-# Journal des versions
+# Changelog
 
-## À venir
+## Unreleased
 
-- **Service de rendez-vous** (`rendezvous`, crates `amana-rendezvous*`): annuaire de routes
-  authentifié par la clé du membre (signature, horodatage, nonce anti-rejeu), quotas, limitation
-  de débit, liste d'admission optionnelle, stockage SQLite. Le nœud y publie sa route
-  (`amanad --rendezvous URL`) et `amana net add --member <identité>` retrouve un membre sans
-  billet. Le service ne garde aucune donnée ni secret; il n'est pas une racine de confiance.
-- **Recette de déploiement** (`deploy/`): service de rendez-vous + Caddy (TLS Let's Encrypt) +
-  relais `iroh-relay` (jeton partagé) en `docker compose`, avec un essai de bout en bout local
+### Changed (breaking)
+
+- **Everything is now English**: code, comments, CLI help and output, error and log messages,
+  and documentation. The architecture and recovery format and the signed contexts are unchanged:
+  existing data directories, recovery phrases, tokens, signatures and certificates keep working.
+- **CLI input vocabulary changed.**
+  - Days for `limits add --days`: `mon-fri`, `sat,sun`, `all` (previously the French day names).
+  - Rate words for `limits set` and `limits add`: `unlimited` and `pause` (previously the French
+    words).
+  - `retention set` accepts `all` (and `none`) to remove a limit.
+  - The `community admit` interactive prompt accepts `y` or `yes` (previously the French answers).
+- **`human_size` units** are now `B`, `KiB`, `MiB`, `GiB` (previously the French byte units).
+- **JSON/DTO value `path`** (path to a peer) is now `"relay"` / `"unknown"` (previously
+  `"relais"` / `"inconnu"`; `"direct"` is unchanged).
+- **Device certificates** created from now on are named `node` instead of the French name. Old
+  certificates keep verifying.
+- **Startup lines** of `amanad` and `rendezvous` are now in English.
+- Documentation: the getting-started guide is now `docs/getting-started.md` (it had a French file name before).
+
+### Added
+
+- **Rendezvous service** (`rendezvous`, `amana-rendezvous*` crates): route directory
+  authenticated by the member's key (signature, timestamp, anti-replay nonce), quotas, rate
+  limiting, optional allow list, SQLite storage. The node publishes its route there
+  (`amanad --rendezvous URL`) and `amana net add --member <identity>` finds a member without a
+  ticket. The service keeps no data or secret; it is not a root of trust.
+- **Deployment recipe** (`deploy/`): rendezvous service + Caddy (Let's Encrypt TLS) +
+  `iroh-relay` relay (shared token) with `docker compose`, with a local end-to-end test
   (`deploy/test/e2e.sh`).
-- **Premiers pas** (`docs/premiers-pas.md`).
-- `amanad --relay-ca`: faire confiance à une autorité privée pour le relais.
+- **Getting started** (`docs/getting-started.md`).
+- `amanad --relay-ca`: trust a private authority for the relay.
 - `Signature::from_bytes`, `amana_net::EndpointId`.
 
 ## 0.1.0
 
-Première version publiée. **Non auditée: ne pas y mettre de données réelles.**
+First published version. **Not audited: do not put real data in it.**
 
-- Espaces chiffrés de bout en bout (XChaCha20-Poly1305, BLAKE3, Ed25519, HPKE), versions signées
-  et chaînées, partage par clés enveloppées, rotation de clé à la révocation.
-- Communauté: fondation, invitation à usage unique avec confirmation d'empreinte, admission,
-  révocation.
-- Réseau pair à pair (QUIC): sauvegarde croisée chez des membres qui ne peuvent rien lire,
-  lecture à la demande, résilience aux pertes et coupures, relais et perçage de NAT, redirection
-  de port automatique (UPnP, NAT-PMP, PCP).
-- Audit des hébergeurs par défis de présence, réparation, vérification d'intégrité en tâche de
-  fond, nettoyage des orphelins, rétention des versions et plafond du cache (LRU), fichiers pack.
-- Limites de débit et plages horaires, budget disque pour les tâches de fond.
-- CLI `amana` et daemon `amanad` (Unix).
+- End-to-end encrypted spaces (XChaCha20-Poly1305, BLAKE3, Ed25519, HPKE), signed and chained
+  versions, sharing by wrapped keys, key rotation on revocation.
+- Community: foundation, single-use invitation with fingerprint confirmation, admission,
+  revocation.
+- Peer-to-peer network (QUIC): cross backup with members who cannot read anything, read on
+  demand, resilience to loss and outages, relay and NAT hole punching, automatic port mapping
+  (UPnP, NAT-PMP, PCP).
+- Host auditing by presence challenges, repair, background integrity check, orphan garbage
+  collection, version retention and cache cap (LRU), pack files.
+- Rate limits and time windows, disk budget for background tasks.
+- `amana` CLI and `amanad` daemon (Unix).
 
-Voir le README pour les limites connues.
+See the README for the known limits.

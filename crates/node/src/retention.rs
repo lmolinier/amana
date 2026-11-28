@@ -1,13 +1,13 @@
-//! Rétention: combien de versions garder, et combien de cache de lecture.
+//! Retention: how many versions to keep, and how much read cache.
 //!
-//! Chaque écriture crée une version (un `Head` signé, chaîné au précédent). Les `Head` sont
-//! minuscules et restent **toujours**: l'historique, sa chaîne de signatures et ses dates ne
-//! disparaissent jamais. Ce que la rétention permet d'oublier, ce sont les **données** (les
-//! chunks) qui ne servent qu'à d'anciennes versions.
+//! Each write creates a version (a signed `Head`, chained to the previous one). `Head`s are
+//! tiny and **always** stay: the history, its signature chain and its dates are
+//! never lost. What retention allows forgetting is the **data** (the
+//! chunks) that only serve old versions.
 //!
-//! Par défaut tout est conservé. Une version est gardée si elle est la dernière, **ou** parmi les
-//! `keep_versions` dernières, **ou** plus récente que `keep_days` jours (l'union: on ne perd que ce
-//! qui est à la fois ancien et au-delà du nombre voulu).
+//! By default everything is kept. A version is kept if it is the latest, **or** among the
+//! last `keep_versions`, **or** more recent than `keep_days` days (the union: we only lose what
+//! is both old and beyond the wanted count).
 
 use amana_library::{Head, HeadStore, LibraryError, Space};
 use amana_shared_kernel::Timestamp;
@@ -20,13 +20,13 @@ pub(crate) const RETENTION_FILE: &str = "retention.json";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetentionPolicy {
-    /// Garder au moins les N dernières versions de chaque espace dont on est propriétaire.
+    /// Keep at least the last N versions of each space we own.
     #[serde(default)]
     pub keep_versions: Option<u32>,
-    /// Garder les versions plus récentes que N jours.
+    /// Keep versions more recent than N days.
     #[serde(default)]
     pub keep_days: Option<u32>,
-    /// Taille maximale du cache de lecture (chunks d'espaces d'autres membres), en octets.
+    /// Maximum size of the read cache (chunks of other members' spaces), in bytes.
     #[serde(default)]
     pub cache_max_bytes: Option<u64>,
 }
@@ -35,30 +35,30 @@ impl RetentionPolicy {
     pub fn validate(&self) -> Result<(), NodeError> {
         if self.keep_versions == Some(0) || self.keep_days == Some(0) {
             return Err(NodeError::Invalid(
-                "garder 0 version ou 0 jour n'a pas de sens (la dernière version est toujours \
-                 conservée)"
+                "keeping 0 versions or 0 days makes no sense (the latest version is always \
+                  kept)"
                     .into(),
             ));
         }
         if self.cache_max_bytes == Some(0) {
             return Err(NodeError::Invalid(
-                "un cache de taille nulle n'a pas de sens: retirez la limite".into(),
+                "a zero-size cache makes no sense: remove the limit".into(),
             ));
         }
         Ok(())
     }
 
-    /// L'historique est-il élagué ?
+    /// Is the history pruned?
     pub fn prunes_history(&self) -> bool {
         self.keep_versions.is_some() || self.keep_days.is_some()
     }
 
-    /// Quelque chose à faire pendant un nettoyage automatique ?
+    /// Anything to do during an automatic garbage collection?
     pub fn is_active(&self) -> bool {
         self.prunes_history() || self.cache_max_bytes.is_some()
     }
 
-    /// Versions conservées parmi `history` (ordre croissant), la dernière toujours.
+    /// Versions kept among `history` (ascending order), the latest always.
     pub fn retained(&self, history: &[Head], now: Timestamp) -> Vec<Head> {
         if !self.prunes_history() {
             return history.to_vec();
@@ -79,7 +79,7 @@ impl RetentionPolicy {
     }
 }
 
-/// Un réglage à modifier: le laisser, le fixer ou le retirer.
+/// A setting to change: leave it, set it or remove it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", content = "value", rename_all = "snake_case")]
 pub enum Change<T> {
@@ -109,7 +109,7 @@ pub struct SpaceRetention {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetentionInfo {
     pub policy: RetentionPolicy,
-    /// Pour chacun de vos espaces: versions existantes et versions dont les données sont gardées.
+    /// For each of your spaces: existing versions and versions whose data is kept.
     pub spaces: Vec<SpaceRetention>,
 }
 
@@ -121,11 +121,7 @@ impl Node {
     }
 
     pub fn retention_info(&self) -> Result<RetentionInfo, NodeError> {
-        let policy = self
-            .retention
-            .lock()
-            .expect("verrou de la rétention")
-            .clone();
+        let policy = self.retention.lock().expect("retention lock").clone();
         let me = self.identity.id();
         let owned: Vec<(String, Space)> = self
             .state()
@@ -157,13 +153,13 @@ impl Node {
         })
     }
 
-    /// Modifie la politique sous le verrou (voir `update_policy` pour les débits).
+    /// Modifies the policy under the lock (see `update_policy` for rates).
     fn update_retention(
         &self,
         change: impl FnOnce(&mut RetentionPolicy) -> Result<(), NodeError>,
     ) -> Result<RetentionInfo, NodeError> {
         {
-            let mut guard = self.retention.lock().expect("verrou de la rétention");
+            let mut guard = self.retention.lock().expect("retention lock");
             let mut next = guard.clone();
             change(&mut next)?;
             next.validate()?;
@@ -173,8 +169,8 @@ impl Node {
         self.retention_info()
     }
 
-    /// Change les réglages indiqués; `Change::Keep` laisse le réglage tel quel, `Change::Clear` le
-    /// retire.
+    /// Changes the given settings; `Change::Keep` leaves the setting as is, `Change::Clear`
+    /// removes it.
     pub fn retention_update(
         &self,
         versions: Change<u32>,
@@ -186,7 +182,7 @@ impl Node {
             (Change::Keep, Change::Keep, Change::Keep)
         ) {
             return Err(NodeError::Invalid(
-                "indiquez au moins un réglage (versions, jours ou taille du cache)".into(),
+                "specify at least one setting (versions, days or cache size)".into(),
             ));
         }
         self.update_retention(|p| {
@@ -198,14 +194,11 @@ impl Node {
     }
 
     pub(crate) fn retention_policy(&self) -> RetentionPolicy {
-        self.retention
-            .lock()
-            .expect("verrou de la rétention")
-            .clone()
+        self.retention.lock().expect("retention lock").clone()
     }
 
-    /// Chunks d'un de **nos** espaces que la rétention conserve (et donc à répliquer, auditer,
-    /// vérifier). Sans rétention configurée: toutes les versions.
+    /// Chunks of one of **our** spaces that retention keeps (and therefore to replicate, audit,
+    /// verify). Without configured retention: all versions.
     pub(crate) fn retained_chunks(
         &self,
         library: &amana_library::Library,
@@ -282,14 +275,14 @@ mod tests {
             vec![0, 1, 2, 3, 4, 5]
         );
         assert_eq!(seqs(&days(50).retained(&h, at)), vec![3, 4, 5]);
-        // Union: les 2 dernières OU moins de 50 jours.
+        // Union: the last 2 OR less than 50 days.
         let both = RetentionPolicy {
             keep_versions: Some(2),
             keep_days: Some(50),
             ..Default::default()
         };
         assert_eq!(seqs(&both.retained(&h, at)), vec![3, 4, 5]);
-        // Même si tout est très ancien, la dernière version reste.
+        // Even if everything is very old, the latest version stays.
         let old = heads(&[900, 800], now);
         assert_eq!(seqs(&days(1).retained(&old, at)), vec![1]);
         assert!(versions(3).retained(&[], at).is_empty());

@@ -1,4 +1,4 @@
-//! Vérification d'intégrité en tâche de fond, nettoyage des orphelins, budget disque.
+//! Background integrity check, orphan garbage collection, disk budget.
 
 mod support;
 
@@ -17,11 +17,11 @@ use amana_storage::ChunkStore;
 use amana_store_fs::FsChunkStore;
 use tokio::runtime::Runtime;
 
-/// Alice possède « docs » (10 fichiers), répliqué chez Bob si `replicate`.
+/// Alice owns "docs" (10 files), replicated onto Bob if `replicate`.
 fn world(rt: &Runtime, replicate: bool) -> (Member, Member) {
     let alice = Member::new(rt);
     let bob = Member::new(rt);
-    alice.node.found_community("Famille").unwrap();
+    alice.node.found_community("Family").unwrap();
     admit(&alice, &bob);
     alice
         .node
@@ -45,7 +45,7 @@ fn world(rt: &Runtime, replicate: bool) -> (Member, Member) {
     (alice, bob)
 }
 
-// ----- Vérification --------------------------------------------------------------------
+// ----- Integrity check --------------------------------------------------------------------
 
 #[test]
 fn scrub_finds_a_corrupted_local_chunk_and_gets_it_back_from_a_host() {
@@ -68,7 +68,7 @@ fn scrub_finds_a_corrupted_local_chunk_and_gets_it_back_from_a_host() {
     assert_eq!(
         fs::read(&victim).unwrap(),
         before,
-        "chunk rendu à l'identique"
+        "chunk restored identically"
     );
     for i in 0..10 {
         read(&alice.node, "docs", &format!("f{i}.bin")).unwrap();
@@ -78,7 +78,7 @@ fn scrub_finds_a_corrupted_local_chunk_and_gets_it_back_from_a_host() {
 #[test]
 fn scrub_reports_what_nobody_can_give_back_and_retries_later() {
     let rt = Runtime::new().unwrap();
-    let (alice, _bob) = world(&rt, false); // aucune copie chez un hébergeur
+    let (alice, _bob) = world(&rt, false); // no copy on any host
     let files = local_chunks(&alice.node);
     let victim = files[0].clone();
     flip_a_bit(&victim);
@@ -88,12 +88,12 @@ fn scrub_reports_what_nobody_can_give_back_and_retries_later() {
     assert_eq!(s.unrepaired.len(), 1, "{s:?}");
     assert!(
         !victim.exists(),
-        "le chunk altéré est retiré, pas laissé en place"
+        "the damaged chunk is removed, not left in place"
     );
 
-    // Une copie existe enfin ailleurs? Impossible: tout était local. On le dit tel quel, et la
-    // liste reste signalée à chaque passe. Une fois la réplication faite avec le chunk absent, la
-    // liste ne se vide pas toute seule.
+    // Does a copy finally exist elsewhere? Impossible: everything was local. This is reported
+    // as is, and the list is flagged on every pass. Once replication has run with the chunk
+    // missing, the list does not empty by itself.
     let again = alice.node.scrub_now().unwrap();
     assert_eq!(again.unrepaired.len(), 1, "{again:?}");
     assert_eq!(
@@ -129,7 +129,7 @@ fn scrub_drops_corrupted_hosted_chunks_and_the_owner_resends_them() {
     assert_eq!(s.hosted_dropped, 1, "{s:?}");
     assert_eq!(hosted_chunks(&bob.node).len(), total - 1);
 
-    // Le propriétaire s'en aperçoit à l'audit et renvoie le chunk.
+    // The owner notices during the audit and resends the chunk.
     let audit = alice.node.audit_now(10_000).unwrap();
     assert_eq!(audit.hosts[0].repaired, 1, "{audit:?}");
     assert_eq!(hosted_chunks(&bob.node).len(), total);
@@ -152,7 +152,7 @@ fn scrub_state_survives_a_restart() {
     assert!(!s.in_progress);
 }
 
-// ----- Budget disque -------------------------------------------------------------------
+// ----- Disk budget -------------------------------------------------------------------
 
 #[test]
 fn the_disk_budget_bounds_how_fast_the_scrub_reads() {
@@ -170,10 +170,10 @@ fn the_disk_budget_bounds_how_fast_the_scrub_reads() {
     let status = node.maintenance_status();
     assert!(
         matches!(status.disk_rate, RateSpec::Limited { .. }),
-        "défaut borné"
+        "bounded default"
     );
 
-    // Sans limite: très rapide.
+    // No limit: very fast.
     node.limits_set(BandwidthPolicy {
         disk: Some(RateSpec::Unlimited),
         ..BandwidthPolicy::default()
@@ -186,7 +186,7 @@ fn the_disk_budget_bounds_how_fast_the_scrub_reads() {
     assert!(bytes >= 6_000_000, "{bytes}");
     assert!(fast < Duration::from_secs(5), "{fast:?}");
 
-    // 2 Mio/s: les ~6 Mo prennent au moins 2,5 s.
+    // 2 MiB/s: the ~6 MB take at least 2.5 s.
     node.limits_set(BandwidthPolicy {
         disk: Some(RateSpec::Limited {
             bytes_per_sec: 2 * 1024 * 1024,
@@ -198,10 +198,10 @@ fn the_disk_budget_bounds_how_fast_the_scrub_reads() {
     let s = node.scrub_now().unwrap();
     let slow = t.elapsed();
     assert_eq!(s.bytes, bytes);
-    let expected = bytes as f64 / (2.0 * 1024.0 * 1024.0) - 0.6; // moins la rafale
+    let expected = bytes as f64 / (2.0 * 1024.0 * 1024.0) - 0.6; // minus the burst
     assert!(
         slow.as_secs_f64() >= expected,
-        "{bytes} octets à 2 Mio/s en {slow:?} (≥ {expected:.1} s attendu)"
+        "{bytes} bytes at 2 MiB/s in {slow:?} (>= {expected:.1} s expected)"
     );
     assert!(slow < Duration::from_secs(30), "{slow:?}");
     assert!(node.maintenance_status().disk_bytes >= 2 * bytes);
@@ -219,12 +219,12 @@ fn a_paused_budget_stops_background_work_and_resuming_works() {
         ..BandwidthPolicy::default()
     })
     .unwrap();
-    assert!(node.scrub_now().is_err(), "pas de vérification en pause");
+    assert!(node.scrub_now().is_err(), "no integrity check while paused");
     node.limits_set(BandwidthPolicy::default()).unwrap();
     assert!(node.scrub_now().is_ok());
 }
 
-// ----- Nettoyage -----------------------------------------------------------------------
+// ----- Garbage collection -----------------------------------------------------------------------
 
 #[test]
 fn gc_removes_only_old_unreferenced_chunks() {
@@ -236,12 +236,12 @@ fn gc_removes_only_old_unreferenced_chunks() {
         .collect();
     let referenced_before = local_chunks(&alice.node).len() - 3;
 
-    // Tout est récent: rien n'est supprimé.
+    // Everything is recent: nothing is deleted.
     let r = alice.node.gc_now(GcOptions::default()).unwrap();
     assert_eq!((r.local_orphans, r.skipped_recent), (0, 3), "{r:?}");
     assert!(junk.iter().all(|id| store.has(id).unwrap()));
 
-    // Simulation: compte sans supprimer.
+    // Dry run: counts without deleting.
     let r = alice
         .node
         .gc_now(GcOptions {
@@ -254,10 +254,10 @@ fn gc_removes_only_old_unreferenced_chunks() {
     assert!(r.local_bytes >= 15_000);
     assert!(
         junk.iter().all(|id| store.has(id).unwrap()),
-        "rien supprimé"
+        "nothing deleted"
     );
 
-    // Pour de vrai.
+    // For real.
     let r = alice
         .node
         .gc_now(GcOptions {
@@ -281,7 +281,7 @@ fn gc_refuses_to_delete_anything_when_an_owned_space_is_damaged() {
     let (alice, _bob) = world(&rt, false);
     let store = FsChunkStore::open(alice.node.dir().join("chunks")).unwrap();
     let junk = store.put_bytes(&random(5_000, 300)).unwrap();
-    // Un dossier de l'espace disparaît: on ne sait plus ce qui est référencé.
+    // A folder of the space disappears: we no longer know what is referenced.
     for f in local_chunks(&alice.node) {
         let id: amana_storage::ChunkId = f.file_name().unwrap().to_str().unwrap().parse().unwrap();
         if id != junk {
@@ -295,8 +295,11 @@ fn gc_refuses_to_delete_anything_when_an_owned_space_is_damaged() {
             ..GcOptions::default()
         })
         .unwrap_err();
-    assert!(err.to_string().contains("rien n'a été supprimé"), "{err}");
-    assert!(store.has(&junk).unwrap(), "le nettoyage n'a rien touché");
+    assert!(err.to_string().contains("nothing was deleted"), "{err}");
+    assert!(
+        store.has(&junk).unwrap(),
+        "garbage collection touched nothing"
+    );
 }
 
 #[test]
@@ -315,7 +318,7 @@ fn gc_keeps_the_partial_cache_of_a_space_read_on_demand() {
     bob.node
         .peer_add(&alice.node.net_info().unwrap().ticket)
         .unwrap();
-    // Bob ne lit qu'un fichier sur dix: son cache est partiel.
+    // Bob only reads one file out of ten: his cache is partial.
     let one = read(&bob.node, "docs", "f3.bin").unwrap();
     assert_eq!(one.len(), 300_000);
     let cached = local_chunks(&bob.node).len();
@@ -328,10 +331,10 @@ fn gc_keeps_the_partial_cache_of_a_space_read_on_demand() {
             grace: Duration::ZERO,
             ..GcOptions::default()
         })
-        .expect("un cache partiel n'est pas une erreur");
+        .expect("a partial cache is not an error");
     assert_eq!(r.local_orphans, 1, "{r:?}");
     assert!(!store.has(&junk).unwrap());
-    assert_eq!(local_chunks(&bob.node).len(), cached, "le cache est intact");
+    assert_eq!(local_chunks(&bob.node).len(), cached, "the cache is intact");
     assert_eq!(read(&bob.node, "docs", "f3.bin").unwrap(), one);
 }
 
@@ -345,7 +348,7 @@ fn gc_can_ask_hosts_to_forget_orphans_but_only_on_request() {
     let orphan = host_store.put_bytes(&random(7_000, 500)).unwrap();
     let hosted_total = hosted_chunks(&bob.node).len();
 
-    // Sans `hosted`, les hébergeurs ne sont pas touchés.
+    // Without `hosted`, hosts are untouched.
     let r = alice
         .node
         .gc_now(GcOptions {
@@ -356,7 +359,7 @@ fn gc_can_ask_hosts_to_forget_orphans_but_only_on_request() {
     assert!(r.hosts.is_empty());
     assert!(host_store.has(&orphan).unwrap());
 
-    // Simulation chez les hébergeurs.
+    // Dry run on the hosts.
     let r = alice
         .node
         .gc_now(GcOptions {
@@ -369,7 +372,7 @@ fn gc_can_ask_hosts_to_forget_orphans_but_only_on_request() {
     assert_eq!((r.hosts[0].orphans, r.hosts[0].dropped), (1, 0), "{r:?}");
     assert!(host_store.has(&orphan).unwrap());
 
-    // Pour de vrai: l'orphelin part, les chunks référencés restent.
+    // For real: the orphan goes, referenced chunks stay.
     let r = alice
         .node
         .gc_now(GcOptions {
@@ -411,17 +414,14 @@ fn an_interrupted_scrub_resumes_where_it_stopped_after_a_restart() {
         let s = node.maintenance_status().scrub;
         assert!(s.in_progress && s.checked == 10, "{s:?}");
     }
-    // Redémarrage au milieu de la passe.
+    // Restart in the middle of the pass.
     let node = Node::open(dir.path(), PASS).unwrap();
     let s = node.maintenance_status().scrub;
     assert!(s.in_progress && s.checked == 10, "{s:?}");
     while !node.scrub_partial(7).unwrap() {}
     let s = node.maintenance_status().scrub;
     assert!(!s.in_progress && s.last_completed.is_some());
-    assert_eq!(
-        s.checked, total,
-        "chaque chunk relu exactement une fois: {s:?}"
-    );
+    assert_eq!(s.checked, total, "each chunk re-read exactly once: {s:?}");
 }
 
 #[test]
@@ -438,7 +438,7 @@ fn the_background_thread_runs_a_first_pass_on_its_own() {
     .unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     while node.maintenance_status().scrub.last_completed.is_none() {
-        assert!(Instant::now() < deadline, "aucune passe en 15 s");
+        assert!(Instant::now() < deadline, "no pass within 15 s");
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(node.maintenance_status().scrub.checked > 0);
@@ -448,7 +448,7 @@ fn the_background_thread_runs_a_first_pass_on_its_own() {
 #[test]
 fn a_chunk_that_comes_back_clears_the_unrepaired_list_without_counting_as_repaired() {
     let rt = Runtime::new().unwrap();
-    let (alice, _bob) = world(&rt, false); // pas de copie ailleurs
+    let (alice, _bob) = world(&rt, false); // no copy elsewhere
     let victim = local_chunks(&alice.node)[0].clone();
     let original = fs::read(&victim).unwrap();
     flip_a_bit(&victim);
@@ -456,10 +456,10 @@ fn a_chunk_that_comes_back_clears_the_unrepaired_list_without_counting_as_repair
     assert_eq!(s.unrepaired.len(), 1, "{s:?}");
     assert!(!victim.exists());
 
-    // L'utilisateur restaure le fichier depuis une sauvegarde de son côté.
+    // The user restores the file from a backup of their own.
     fs::write(&victim, &original).unwrap();
     let s = alice.node.scrub_now().unwrap();
-    assert!(s.unrepaired.is_empty(), "la liste doit se vider: {s:?}");
+    assert!(s.unrepaired.is_empty(), "the list must empty: {s:?}");
     assert_eq!((s.corrupt, s.repaired), (0, 0), "{s:?}");
 }
 
@@ -484,16 +484,16 @@ fn the_background_thread_waits_while_paused_and_resumes_as_soon_as_the_pause_end
     let s = node.maintenance_status().scrub;
     assert!(
         s.last_completed.is_none() && s.checked == 0,
-        "en pause: {s:?}"
+        "while paused: {s:?}"
     );
 
-    // La levée de la pause réveille le thread (sans attendre son délai d'inactivité de 30 s).
+    // Lifting the pause wakes the thread (without waiting for its 30 s idle delay).
     let t = Instant::now();
     node.limits_set(BandwidthPolicy::default()).unwrap();
     while node.maintenance_status().scrub.last_completed.is_none() {
         assert!(
             t.elapsed() < Duration::from_secs(10),
-            "le thread n'a pas repris"
+            "the thread did not resume"
         );
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -514,7 +514,7 @@ fn stopping_the_background_thread_interrupts_a_slow_pass() {
         )
         .unwrap();
     }
-    // 50 Kio/s pour plus d'un Mo: la passe durerait ~20 s.
+    // 50 KiB/s for over a MB: the pass would take ~20 s.
     node.limits_set(BandwidthPolicy {
         disk: Some(RateSpec::Limited {
             bytes_per_sec: 50 * 1024,
@@ -538,6 +538,6 @@ fn stopping_the_background_thread_interrupts_a_slow_pass() {
     let later = node.maintenance_status().scrub;
     assert_eq!(
         later.checked, at_stop.checked,
-        "plus aucune progression après l'arrêt"
+        "no more progress after stopping"
     );
 }

@@ -1,19 +1,17 @@
-//! Le réseau: échanger chunks, versions et annuaire entre pairs de confiance.
+//! The network: exchange chunks, versions and the roster between trusted peers.
 //!
 //! # Principes
 //!
-//! - **Le transport authentifie, le protocole autorise.** iroh (QUIC) garantit que le pair est
-//!   bien celui qui détient la clé d'appareil. La poignée de main ([`Hello`]) prouve ensuite à
-//!   quel membre appartient cet appareil et dans quelles communautés il est. [`PeerAccess`]
-//!   en tire des droits.
-//! - **Aucune confiance dans les données reçues.** Un chunk est vérifié par son hash, une version
-//!   par la signature de son auteur. Un pair malveillant ne peut que refuser de répondre.
-//! - **Les droits se revérifient à chaque requête**, donc une révocation coupe aussi les
-//!   connexions ouvertes.
-//! - **Les hébergeurs ne lisent rien**: ils reçoivent des chunks chiffrés et des versions
-//!   signées.
+//! - **The transport authenticates, the protocol authorizes.** iroh (QUIC) guarantees that the
+//!   peer really holds the device key. The handshake ([`Hello`]) then proves which member this
+//!   device belongs to and which communities it is in. [`PeerAccess`] derives rights from that.
+//! - **No trust in received data.** A chunk is verified by its hash, a version by its author's
+//!   signature. A malicious peer can only refuse to answer.
+//! - **Rights are rechecked on every request**, so a revocation also cuts open connections.
+//! - **Hosts read nothing**: they receive encrypted chunks and signed versions.
 //!
-//! Le crate ne connaît pas le disque: le nœud fournit ses données par le trait [`Backend`].
+//! The crate knows nothing about the disk: the node supplies its data through the [`Backend`]
+//! trait.
 
 mod access;
 mod backend;

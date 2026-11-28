@@ -1,4 +1,4 @@
-//! Limites de débit et plages horaires au niveau du nœud.
+//! Rate limits and time windows at the node level.
 
 mod support;
 
@@ -17,7 +17,7 @@ use amana_node::{
 };
 use tokio::runtime::Runtime;
 
-/// Heure simulée: (jour, minute), modifiable.
+/// Simulated time: (day, minute), mutable.
 fn fake_clock(day: u8, minute: u16) -> (Arc<AtomicU32>, amana_node::TimeSource) {
     let cell = Arc::new(AtomicU32::new(day as u32 * 10_000 + minute as u32));
     let c = cell.clone();
@@ -57,7 +57,7 @@ fn policy_persists_across_restarts_and_is_private() {
         default: Some(up_only(RateSpec::Limited {
             bytes_per_sec: 1 << 20,
         })),
-        rules: vec![rule("nuit", "tous", "23:00", "06:00", LimitSpec::PAUSED)],
+        rules: vec![rule("night", "all", "23:00", "06:00", LimitSpec::PAUSED)],
     };
     {
         let (node, _) = Node::init(dir.path(), PASS, KdfParams::INSECURE_FAST).unwrap();
@@ -74,16 +74,12 @@ fn policy_persists_across_restarts_and_is_private() {
             .unwrap()
             .permissions()
             .mode();
-        assert_eq!(
-            mode & 0o077,
-            0,
-            "limits.json lisible par d'autres: {mode:o}"
-        );
+        assert_eq!(mode & 0o077, 0, "limits.json readable by others: {mode:o}");
     }
 
-    // Un fichier altéré à la main est refusé, pas ignoré.
+    // A hand-edited file is rejected, not ignored.
     drop(node);
-    std::fs::write(dir.path().join("state/limits.json"), b"{ pas du json").unwrap();
+    std::fs::write(dir.path().join("state/limits.json"), b"{ not json").unwrap();
     assert!(Node::open(dir.path(), PASS).is_err());
 }
 
@@ -106,15 +102,11 @@ fn invalid_policy_is_rejected_and_changes_nothing() {
         limits: LimitSpec::PAUSED,
     });
     assert!(node.limits_set(bad).is_err());
-    assert_eq!(
-        node.limits_info().policy,
-        good,
-        "l'ancienne politique reste"
-    );
+    assert_eq!(node.limits_info().policy, good, "the old policy remains");
     assert_eq!(
         Node::open_peek_policy(dir.path()),
         good,
-        "et le fichier n'a pas changé"
+        "and the file did not change"
     );
 }
 
@@ -122,7 +114,7 @@ fn invalid_policy_is_rejected_and_changes_nothing() {
 fn schedule_switches_effective_limits_with_the_clock() {
     let rt = Runtime::new().unwrap();
     let m = Member::new(&rt);
-    let (cell, source) = fake_clock(1, 10 * 60); // mardi 10:00
+    let (cell, source) = fake_clock(1, 10 * 60); // Tuesday 10:00
     let slow = up_only(RateSpec::Limited {
         bytes_per_sec: 100 << 10,
     });
@@ -131,18 +123,18 @@ fn schedule_switches_effective_limits_with_the_clock() {
             disk: None,
             default: None,
             rules: vec![
-                rule("bureau", "lun-ven", "08:00", "18:00", slow),
-                rule("nuit", "tous", "22:00", "06:00", LimitSpec::PAUSED),
+                rule("office", "mon-fri", "08:00", "18:00", slow),
+                rule("night", "all", "22:00", "06:00", LimitSpec::PAUSED),
             ],
         })
         .unwrap();
     m.node.set_time_source(source);
 
     let info = m.node.limits_info();
-    assert_eq!(info.active_rule.as_deref(), Some("bureau"));
+    assert_eq!(info.active_rule.as_deref(), Some("office"));
     assert_eq!(info.effective, slow);
 
-    set_time(&cell, 1, 20 * 60); // 20:00: aucune plage
+    set_time(&cell, 1, 20 * 60); // 20:00: no window
     m.node.set_time_source({
         let c = cell.clone();
         Arc::new(move || {
@@ -154,22 +146,22 @@ fn schedule_switches_effective_limits_with_the_clock() {
     assert_eq!(info.active_rule, None);
     assert_eq!(info.effective, LimitSpec::UNLIMITED);
 
-    set_time(&cell, 2, 2 * 60); // mercredi 02:00: la nuit de mardi à mercredi
+    set_time(&cell, 2, 2 * 60); // Wednesday 02:00: the night from Tuesday to Wednesday
     let info = m.node.limits_info();
-    assert_eq!(info.active_rule.as_deref(), Some("nuit"));
+    assert_eq!(info.active_rule.as_deref(), Some("night"));
     assert_eq!(info.effective, LimitSpec::PAUSED);
 }
 
 fn family(rt: &Runtime) -> (Member, Member) {
     let alice = Member::new(rt);
     let bob = Member::new(rt);
-    alice.node.found_community("Famille").unwrap();
-    let invite = alice.node.community_invite("Famille", 3600).unwrap();
+    alice.node.found_community("Family").unwrap();
+    let invite = alice.node.community_invite("Family", 3600).unwrap();
     let started = bob.node.community_join(&invite.token).unwrap();
     let fp = bob.node.identity_info().unwrap().fingerprint;
     let welcome = alice
         .node
-        .community_admit("Famille", &started.token, &fp)
+        .community_admit("Family", &started.token, &fp)
         .unwrap();
     bob.node.community_accept(&welcome.token).unwrap();
     alice.node.create_space("docs").unwrap();
@@ -200,8 +192,8 @@ fn random_bytes(len: usize) -> Vec<u8> {
         .collect()
 }
 
-/// De bout en bout: la plage « pause » ferme les transferts, la fin de plage les rouvre sans
-/// redémarrer, et une plage lente borne réellement le débit.
+/// End to end: the "pause" window closes transfers, the end of the window reopens them
+/// without a restart, and a slow window really bounds the throughput.
 #[test]
 fn scheduled_pause_and_slow_window_shape_real_transfers() {
     let rt = Runtime::new().unwrap();
@@ -209,20 +201,20 @@ fn scheduled_pause_and_slow_window_shape_real_transfers() {
     let file = random_bytes(1_500_000);
     alice
         .node
-        .add_file("docs", "gros.bin", file.as_slice())
+        .add_file("docs", "big.bin", file.as_slice())
         .unwrap();
 
-    let (cell, source) = fake_clock(2, 23 * 60); // mercredi 23:00
+    let (cell, source) = fake_clock(2, 23 * 60); // Wednesday 23:00
     alice
         .node
         .limits_set(BandwidthPolicy {
             disk: None,
             default: None,
             rules: vec![
-                rule("nuit", "tous", "22:00", "06:00", LimitSpec::PAUSED),
+                rule("night", "all", "22:00", "06:00", LimitSpec::PAUSED),
                 rule(
-                    "soir",
-                    "tous",
+                    "evening",
+                    "all",
                     "06:00",
                     "22:00",
                     up_only(RateSpec::Limited {
@@ -235,17 +227,17 @@ fn scheduled_pause_and_slow_window_shape_real_transfers() {
     alice.node.set_time_source(source);
     assert_eq!(
         alice.node.limits_info().active_rule.as_deref(),
-        Some("nuit")
+        Some("night")
     );
 
-    // Pendant la nuit, Alice ne sert plus de données.
+    // During the night, Alice no longer serves data.
     let mut out = Vec::new();
     assert!(
-        bob.node.read_file("docs", "gros.bin", &mut out).is_err(),
-        "lecture possible pendant la pause"
+        bob.node.read_file("docs", "big.bin", &mut out).is_err(),
+        "read possible during the pause"
     );
 
-    // 06:00: la plage lente commence. 1,5 Mio à 512 Kio/s: au moins ~2,5 s.
+    // 06:00: the slow window starts. 1.5 MiB at 512 KiB/s: at least ~2.5 s.
     set_time(&cell, 3, 6 * 60);
     alice.node.set_time_source({
         let c = cell.clone();
@@ -256,16 +248,16 @@ fn scheduled_pause_and_slow_window_shape_real_transfers() {
     });
     assert_eq!(
         alice.node.limits_info().active_rule.as_deref(),
-        Some("soir")
+        Some("evening")
     );
     let start = Instant::now();
     let mut out = Vec::new();
-    bob.node.read_file("docs", "gros.bin", &mut out).unwrap();
+    bob.node.read_file("docs", "big.bin", &mut out).unwrap();
     let took = start.elapsed();
     assert_eq!(out, file);
     assert!(
         took > Duration::from_millis(2300),
-        "1,5 Mio à 512 Kio/s en {took:?}: la limite n'est pas appliquée"
+        "1.5 MiB at 512 KiB/s in {took:?}: the limit is not applied"
     );
     assert!(took < Duration::from_secs(20), "{took:?}");
     let info = alice.node.limits_info();
@@ -283,21 +275,21 @@ fn partial_updates_keep_what_is_not_mentioned() {
     assert!(node.limits_set_defaults(None, None, None).is_err());
     node.limits_set_defaults(Some(k(500)), Some(k(5000)), None)
         .unwrap();
-    // On ne change que l'envoi: la réception reste.
+    // Only the upload changes: the download stays.
     let i = node.limits_set_defaults(Some(k(100)), None, None).unwrap();
     assert_eq!(i.policy.default.unwrap().up, k(100));
     assert_eq!(i.policy.default.unwrap().down, k(5000));
-    // Le disque se règle à part.
+    // The disk is set separately.
     let i = node.limits_set_defaults(None, None, Some(k(2048))).unwrap();
     assert_eq!(i.disk, k(2048));
     assert_eq!(i.policy.default.unwrap().up, k(100));
-    // Tout remettre à « illimité » retire la limite par défaut.
+    // Resetting everything to "unlimited" removes the default limit.
     let i = node
         .limits_set_defaults(Some(RateSpec::Unlimited), Some(RateSpec::Unlimited), None)
         .unwrap();
     assert!(i.policy.default.is_none());
-    assert_eq!(i.disk, k(2048), "le disque n'a pas bougé");
-    // Une valeur invalide est refusée sans rien changer.
+    assert_eq!(i.disk, k(2048), "the disk did not move");
+    // An invalid value is rejected without changing anything.
     assert!(node
         .limits_set_defaults(Some(RateSpec::Limited { bytes_per_sec: 0 }), None, None)
         .is_err());
@@ -309,31 +301,31 @@ fn rules_are_added_and_removed_by_name_and_cleared() {
     let dir = tempfile::tempdir().unwrap();
     let (node, _) = Node::init(dir.path(), PASS, KdfParams::INSECURE_FAST).unwrap();
     node.limits_add_rule(rule(
-        "bureau",
-        "lun-ven",
+        "office",
+        "mon-fri",
         "08:00",
         "18:00",
         LimitSpec::PAUSED,
     ))
     .unwrap();
-    node.limits_add_rule(rule("nuit", "tous", "23:00", "06:00", LimitSpec::PAUSED))
+    node.limits_add_rule(rule("night", "all", "23:00", "06:00", LimitSpec::PAUSED))
         .unwrap();
-    // Deux plages de même nom, ou invalide: refusées, et rien ne change.
+    // Two windows with the same name, or an invalid one: rejected, and nothing changes.
     assert!(node
-        .limits_add_rule(rule("BUREAU", "sam", "09:00", "10:00", LimitSpec::PAUSED))
+        .limits_add_rule(rule("OFFICE", "sat", "09:00", "10:00", LimitSpec::PAUSED))
         .is_err());
     assert!(node
-        .limits_add_rule(rule("x", "sam", "09:00", "09:00", LimitSpec::PAUSED))
+        .limits_add_rule(rule("x", "sat", "09:00", "09:00", LimitSpec::PAUSED))
         .is_err());
     assert_eq!(node.limits_info().policy.rules.len(), 2);
 
-    assert!(node.limits_remove_rule("inconnue").is_err());
-    let i = node.limits_remove_rule("Bureau").unwrap();
+    assert!(node.limits_remove_rule("unknown").is_err());
+    let i = node.limits_remove_rule("Office").unwrap();
     assert_eq!(i.policy.rules.len(), 1);
-    assert_eq!(i.policy.rules[0].name, "nuit");
+    assert_eq!(i.policy.rules[0].name, "night");
     let i = node.limits_clear().unwrap();
     assert!(i.policy.rules.is_empty() && i.policy.default.is_none());
-    // Le tout est persisté.
+    // Everything is persisted.
     drop(node);
     let node = Node::open(dir.path(), PASS).unwrap();
     assert!(node.limits_info().policy.rules.is_empty());
@@ -349,8 +341,8 @@ fn concurrent_edits_never_lose_an_update() {
             let node = node.clone();
             std::thread::spawn(move || {
                 node.limits_add_rule(rule(
-                    &format!("plage{i}"),
-                    "tous",
+                    &format!("window{i}"),
+                    "all",
                     &format!("{:02}:00", i),
                     &format!("{:02}:30", i),
                     LimitSpec::PAUSED,
@@ -363,10 +355,10 @@ fn concurrent_edits_never_lose_an_update() {
         t.join().unwrap();
     }
     let policy = node.limits_info().policy;
-    assert_eq!(policy.rules.len(), 12, "chaque ajout est conservé");
+    assert_eq!(policy.rules.len(), 12, "every addition is kept");
     assert_eq!(
         Node::open_peek_policy(dir.path()).rules.len(),
         12,
-        "et persisté"
+        "and persisted"
     );
 }

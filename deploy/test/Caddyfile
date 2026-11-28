@@ -1,4 +1,4 @@
-# Essai local: Caddy émet des certificats d'une autorité interne (aucun accès Internet requis).
+# Local test: Caddy issues certificates from an internal authority (no Internet access needed).
 {
 	local_certs
 	auto_https disable_redirects
@@ -10,5 +10,5 @@ rdv.localhost {
 }
 
 relay.localhost {
-	respond "relais" 200
+	respond "relay" 200
 }

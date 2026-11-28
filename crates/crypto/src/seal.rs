@@ -1,8 +1,8 @@
-//! Enveloppe de clé par HPKE (RFC 9180).
+//! Key envelope using HPKE (RFC 9180).
 //!
 //! Mode « base », KEM DHKEM(X25519, HKDF-SHA256), KDF HKDF-SHA256, AEAD ChaCha20-Poly1305.
-//! Sert à remettre une clé (par exemple une clé d'espace) à un destinataire identifié
-//! par sa clé publique d'échange.
+//! Used to hand a key (for example a space key) to a recipient identified
+//! by their public exchange key.
 
 use hpke::{
     aead::ChaCha20Poly1305, kdf::HkdfSha256, kem::X25519HkdfSha256, Deserializable,
@@ -19,8 +19,8 @@ type Aead = ChaCha20Poly1305;
 
 const ENC_LEN: usize = 32;
 
-/// Clé privée d'échange. Conservée sous forme de matériel de dérivation (`ikm`),
-/// la paire de clés HPKE est recalculée à l'usage.
+/// Private exchange key. Stored as derivation material (`ikm`);
+/// the HPKE key pair is recomputed on use.
 #[derive(Clone, ZeroizeOnDrop)]
 pub struct ExchangeSecret {
     ikm: [u8; 32],
@@ -47,11 +47,11 @@ impl ExchangeSecret {
 
 impl std::fmt::Debug for ExchangeSecret {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ExchangeSecret(<masquée>)")
+        f.write_str("ExchangeSecret(<redacted>)")
     }
 }
 
-/// Clé publique d'échange (X25519).
+/// Public exchange key (X25519).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ExchangePublic([u8; 32]);
 
@@ -71,10 +71,10 @@ impl std::fmt::Debug for ExchangePublic {
     }
 }
 
-/// Chiffre `plaintext` pour `recipient`. Sortie: `clé encapsulée (32 octets) || chiffré`.
+/// Encrypts `plaintext` for `recipient`. Output: `encapsulated key (32 bytes) || ciphertext`.
 ///
-/// `info` et `aad` lient l'enveloppe à son usage: il faut fournir les mêmes valeurs
-/// pour l'ouvrir.
+/// `info` and `aad` bind the envelope to its use: the same values must be supplied
+/// to open it.
 pub fn seal_to(
     recipient: &ExchangePublic,
     info: &[u8],
@@ -82,7 +82,7 @@ pub fn seal_to(
     plaintext: &[u8],
 ) -> Result<Vec<u8>, CryptoError> {
     let pk = <Kem as KemTrait>::PublicKey::from_bytes(&recipient.0)
-        .map_err(|_| CryptoError::InvalidFormat("clé publique d'échange"))?;
+        .map_err(|_| CryptoError::InvalidFormat("public exchange key"))?;
     let mut rng = rand::rng();
     let (enc, ciphertext) = hpke::single_shot_seal::<Aead, Kdf, Kem, _>(
         &OpModeS::Base,
@@ -99,7 +99,7 @@ pub fn seal_to(
     Ok(out)
 }
 
-/// Ouvre une enveloppe produite par [`seal_to`].
+/// Opens an envelope produced by [`seal_to`].
 pub fn open_with(
     secret: &ExchangeSecret,
     info: &[u8],
@@ -124,10 +124,10 @@ mod tests {
     #[test]
     fn roundtrip() {
         let secret = ExchangeSecret::generate();
-        let sealed = seal_to(&secret.public(), b"info", b"aad", b"cle d'espace").unwrap();
+        let sealed = seal_to(&secret.public(), b"info", b"aad", b"space key").unwrap();
         assert_eq!(
             open_with(&secret, b"info", b"aad", &sealed).unwrap(),
-            b"cle d'espace"
+            b"space key"
         );
     }
 

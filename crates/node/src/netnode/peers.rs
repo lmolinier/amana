@@ -1,8 +1,8 @@
-//! Pairs: informations réseau, ajout, retrait, connexions connues.
+//! Peers: network information, adding, removing, known connections.
 use super::*;
 
 impl Node {
-    // ----- Pairs ----------------------------------------------------------------------
+    // ----- Peers ----------------------------------------------------------------------
 
     pub fn net_info(&self) -> Result<NetInfo, NodeError> {
         let net = self.net_required()?;
@@ -43,17 +43,17 @@ impl Node {
             .collect()
     }
 
-    /// Ajoute un pair à partir de son billet. Il doit répondre et être de confiance
-    /// (membre d'une de nos communautés, ou propriétaire d'un espace que nous lisons).
+    /// Adds a peer from its ticket. It must answer and be trusted
+    /// (member of one of our communities, or owner of a space we read).
     pub fn peer_add(&self, ticket: &str) -> Result<PeerInfo, NodeError> {
         self.peer_add_via(ticket, &[])
     }
 
-    /// Comme [`Node::peer_add`], mais en se connectant aux adresses `via` plutôt qu'à celles du
-    /// billet: pour une redirection de port, ou pour passer par un intermédiaire. Sans `via`, le
-    /// billet est utilisé tel quel.
+    /// Like [`Node::peer_add`], but connecting to the `via` addresses rather than those of the
+    /// ticket: for port forwarding, or to go through an intermediary. Without `via`, the
+    /// ticket is used as is.
     pub fn peer_add_via(&self, ticket: &str, via: &[SocketAddr]) -> Result<PeerInfo, NodeError> {
-        self.net_required()?; // d'abord: pas de réseau, pas de pair
+        self.net_required()?; // first: no network, no peer
         let mut addr: EndpointAddr = tokens::decode(Kind::Peer, ticket)?;
         if !via.is_empty() {
             addr = via.iter().fold(EndpointAddr::new(addr.id), |a, socket| {
@@ -63,13 +63,13 @@ impl Node {
         self.peer_add_addr(addr)
     }
 
-    /// Se connecte à ce pair, vérifie qu'il est de confiance, et l'enregistre.
+    /// Connects to this peer, verifies it is trusted, and records it.
     pub(crate) fn peer_add_addr(&self, addr: EndpointAddr) -> Result<PeerInfo, NodeError> {
         let net = self.net_required()?;
         let device = device_of(&addr);
         if device == net.network.id() {
             return Err(NodeError::Invalid(
-                "c'est l'adresse de ce nœud: donnez celle d'un autre".into(),
+                "this is the address of this node: give the address of another one".into(),
             ));
         }
         let peer = net
@@ -98,12 +98,12 @@ impl Node {
         })
     }
 
-    /// Retire un pair (début de son identifiant d'appareil, 8 caractères au moins).
+    /// Removes a peer (start of its device identifier, at least 8 characters).
     pub fn peer_remove(&self, device_prefix: &str) -> Result<(), NodeError> {
         let prefix = device_prefix.trim().to_lowercase();
         if prefix.len() < 8 || !prefix.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(NodeError::Invalid(
-                "identifiant invalide: au moins 8 caractères hexadécimaux".into(),
+                "invalid identifier: at least 8 hexadecimal characters".into(),
             ));
         }
         let mut state = self.state();
@@ -115,14 +115,10 @@ impl Node {
             .collect();
         let device = match matching.as_slice() {
             [one] => *one,
-            [] => {
-                return Err(NodeError::Invalid(format!(
-                    "aucun pair ne correspond à {prefix}"
-                )))
-            }
+            [] => return Err(NodeError::Invalid(format!("no peer matches {prefix}"))),
             _ => {
                 return Err(NodeError::Invalid(
-                    "plusieurs pairs correspondent: précisez".into(),
+                    "several peers match: be more specific".into(),
                 ))
             }
         };
@@ -135,7 +131,7 @@ impl Node {
         Ok(())
     }
 
-    /// Connexions aux pairs connus. Sans `force`, un pair qui vient d'échouer est laissé de côté.
+    /// Connections to known peers. Without `force`, a peer that just failed is left aside.
     pub(crate) async fn connect_known(
         &self,
         net: &Arc<NetState>,
@@ -145,19 +141,19 @@ impl Node {
         let mut peers = Vec::new();
         let mut unreachable = Vec::new();
         let mut tasks = JoinSet::new();
-        // Connexions en cours, pour savoir lesquelles abandonner si le délai est dépassé.
+        // Connections in progress, to know which ones to abandon if the deadline is exceeded.
         let mut waiting: HashMap<tokio::task::Id, (String, DeviceId)> = HashMap::new();
         let mut grace_until: Option<tokio::time::Instant> = None;
-        // Les pairs déjà connectés comptent: s'il y en a au moins un, les retardataires n'ont
-        // droit qu'à un court délai de grâce (sauf synchronisation explicite).
+        // Already connected peers count: if there is at least one, stragglers only
+        // get a short grace period (except for explicit synchronization).
         let start_grace = |peers: &Vec<Peer>| {
             (!force && !peers.is_empty()).then(|| tokio::time::Instant::now() + STRAGGLER_GRACE)
         };
         for record in records {
             let device = device_of(&record.addr);
             if let Some(peer) = net.cached(&device) {
-                // Une connexion ouverte ne vaut pas confiance éternelle: si ce pair a été retiré
-                // depuis la poignée de main, on la ferme et on le traite comme un inconnu.
+                // An open connection is not trusted forever: if this peer was removed
+                // since the handshake, we close it and treat it as unknown.
                 if self.access_valid(peer.access()) {
                     peers.push(peer);
                     continue;
@@ -176,8 +172,8 @@ impl Node {
             });
             waiting.insert(handle.id(), (label, device));
         }
-        // On n'attend pas indéfiniment les pairs lents: ceux qui n'ont pas répondu à temps sont
-        // abandonnés (leurs tentatives sont annulées) et mis de côté un moment.
+        // We do not wait indefinitely for slow peers: those that did not answer in time are
+        // abandoned (their attempts are cancelled) and set aside for a while.
         let deadline = tokio::time::Instant::now()
             + if force {
                 SYNC_CONNECT_TIMEOUT
@@ -186,8 +182,8 @@ impl Node {
             };
         grace_until = grace_until.or_else(|| start_grace(&peers));
         loop {
-            // Dès qu'un pair a répondu, on n'attend les autres que brièvement: un pair éteint ne
-            // doit pas retarder une lecture que les pairs en ligne peuvent servir.
+            // As soon as a peer has answered, we only wait briefly for the others: a powered-off peer must not
+            // delay a read that online peers can serve.
             let wait_until = grace_until.map_or(deadline, |g| g.min(deadline));
             match tokio::time::timeout_at(wait_until, tasks.join_next_with_id()).await {
                 Ok(Some(Ok((id, (label, device, result))))) => {
@@ -209,11 +205,11 @@ impl Node {
                 Ok(Some(Err(_))) => continue,
                 Ok(None) => break,
                 Err(_) => {
-                    // Délai dépassé: on abandonne les connexions restantes et on les met de côté.
+                    // Deadline exceeded: we abandon the remaining connections and set them aside.
                     tasks.abort_all();
                     for (label, device) in waiting.values() {
                         net.mark_failed(*device);
-                        unreachable.push(format!("{label}: pas de réponse à temps"));
+                        unreachable.push(format!("{label}: no answer in time"));
                     }
                     break;
                 }

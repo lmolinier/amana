@@ -9,7 +9,7 @@ use zeroize::ZeroizeOnDrop;
 
 use crate::{random_bytes, CryptoError};
 
-/// Clé de signature Ed25519 (graine de 32 octets, effacée à la destruction).
+/// Ed25519 signing key (32-byte seed, wiped on drop).
 #[derive(Clone, ZeroizeOnDrop)]
 pub struct SigningKey {
     seed: [u8; 32],
@@ -26,8 +26,8 @@ impl SigningKey {
         Self { seed }
     }
 
-    /// Graine de la clé, pour la conserver chiffrée ou la donner à un transport réseau.
-    /// Ne jamais journaliser ni transmettre.
+    /// The key's seed, to store it encrypted or hand it to a network transport.
+    /// Never log or transmit.
     pub fn expose_seed(&self) -> &[u8; 32] {
         &self.seed
     }
@@ -37,10 +37,10 @@ impl SigningKey {
         VerifyingKey(key.verifying_key().to_bytes())
     }
 
-    /// Signe `message` dans un contexte donné.
+    /// Signs `message` within a given context.
     ///
-    /// Le contexte (par exemple `"amana/v1/head"`) est inclus dans les octets signés:
-    /// une signature produite pour un usage ne peut pas être rejouée pour un autre.
+    /// The context (for example `"amana/v1/head"`) is included in the signed bytes:
+    /// a signature produced for one use cannot be replayed for another.
     pub fn sign(&self, context: &str, message: &[u8]) -> Signature {
         let key = ed25519_dalek::SigningKey::from_bytes(&self.seed);
         let sig = key.sign(&framed(context, message));
@@ -50,11 +50,11 @@ impl SigningKey {
 
 impl fmt::Debug for SigningKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("SigningKey(<masquée>)")
+        f.write_str("SigningKey(<redacted>)")
     }
 }
 
-/// Clé publique Ed25519. Sert aussi d'identifiant (membre, appareil).
+/// Ed25519 public key. Also serves as an identifier (member, device).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct VerifyingKey([u8; 32]);
 
@@ -74,7 +74,7 @@ impl VerifyingKey {
         signature: &Signature,
     ) -> Result<(), CryptoError> {
         let key = ed25519_dalek::VerifyingKey::from_bytes(&self.0)
-            .map_err(|_| CryptoError::InvalidFormat("clé publique Ed25519"))?;
+            .map_err(|_| CryptoError::InvalidFormat("Ed25519 public key"))?;
         let sig = ed25519_dalek::Signature::from_bytes(&signature.0);
         key.verify_strict(&framed(context, message), &sig)
             .map_err(|_| CryptoError::InvalidSignature)
@@ -93,12 +93,12 @@ impl fmt::Display for VerifyingKey {
     }
 }
 
-/// Signature Ed25519 (64 octets).
+/// Ed25519 signature (64 bytes).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Signature([u8; 64]);
 
 impl Signature {
-    /// Depuis les 64 octets d'une signature (lue sur le réseau, par exemple). Rien n'est vérifié ici.
+    /// From the 64 bytes of a signature (read from the network, for example). Nothing is verified here.
     pub const fn from_bytes(bytes: [u8; 64]) -> Self {
         Self(bytes)
     }
@@ -128,7 +128,7 @@ impl<'de> Deserialize<'de> for Signature {
             type Value = Signature;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("64 octets")
+                f.write_str("64 bytes")
             }
 
             fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Signature, E> {
@@ -170,9 +170,9 @@ mod tests {
     fn secrets_never_appear_in_debug_output() {
         let sk = SigningKey::generate();
         let shown = format!("{sk:?}");
-        assert_eq!(shown, "SigningKey(<masquée>)");
+        assert_eq!(shown, "SigningKey(<redacted>)");
         assert!(!shown.contains(&hex::encode(sk.expose_seed())));
-        // La clé publique, elle, s'affiche (abrégée en Debug, entière en Display).
+        // The public key, however, is shown (abbreviated in Debug, in full in Display).
         let vk = sk.verifying_key();
         assert!(format!("{vk:?}").starts_with("VerifyingKey("));
         assert_eq!(format!("{vk}").len(), 64);
@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(back, sig);
         assert_eq!(back.as_bytes().len(), 64);
         assert!(sk.verifying_key().verify("ctx", b"m", &back).is_ok());
-        // Trop court: refusé, pas complété.
+        // Too short: rejected, not padded.
         assert!(postcard::from_bytes::<Signature>(&bytes[..bytes.len() - 1]).is_err());
         let json = serde_json::to_string(&sig).unwrap();
         assert_eq!(serde_json::from_str::<Signature>(&json).unwrap(), sig);

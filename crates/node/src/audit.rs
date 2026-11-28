@@ -1,10 +1,10 @@
-//! Audit des hébergeurs: vérifier qu'ils détiennent vraiment nos données, et réparer sinon.
+//! Host audit: verify that hosts really hold our data, and repair otherwise.
 //!
-//! Un hébergeur qui répond « oui » à `HaveChunks` ne prouve rien: il peut avoir perdu le
-//! fichier depuis. L'audit tire au hasard des chunks de nos espaces et défie l'hébergeur de
-//! prouver qu'il détient une fenêtre de leurs octets (hash à clé d'un nonce neuf, voir
-//! `amana_net::challenge_proof`). Le propriétaire a les chunks en local et peut donc recalculer
-//! la bonne réponse. Ce qui manque est renvoyé tout de suite.
+//! A host that answers "yes" to `HaveChunks` proves nothing: it may have lost the
+//! file since. The audit randomly picks chunks of our spaces and challenges the host to
+//! prove it holds a window of their bytes (hash keyed by a fresh nonce, see
+//! `amana_net::challenge_proof`). The owner has the chunks locally and can therefore recompute
+//! the right answer. Anything missing is sent again right away.
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
@@ -21,27 +21,27 @@ use crate::{
     Node, NodeError,
 };
 
-/// Chunks défiés par hébergeur et par espace, par défaut.
+/// Chunks challenged per host and per space, by default.
 pub const DEFAULT_AUDIT_SAMPLE: usize = 16;
-/// Un hébergeur pris en défaut à autant d'audits de suite n'est plus choisi qu'en dernier recours.
+/// A host caught failing this many audits in a row is only chosen as a last resort.
 const STRIKES_BEFORE_DEMOTION: u32 = 2;
-/// Un défi fait lire le chunk entier à l'hébergeur: on lui laisse le temps.
+/// A challenge makes the host read the whole chunk: we give it time.
 const CHALLENGE_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Résultat de l'audit d'un hébergeur pour un espace.
+/// Result of auditing a host for one space.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostAudit {
     pub host: String,
     pub space: String,
     pub challenged: usize,
     pub ok: usize,
-    /// L'hébergeur n'a plus le chunk (ou l'a perdu, altéré, puis supprimé).
+    /// The host no longer has the chunk (or lost it, altered it, then deleted it).
     pub missing: usize,
-    /// L'hébergeur répond, mais pas par la bonne preuve.
+    /// The host answers, but not with the right proof.
     pub corrupt: usize,
-    /// Défaillances corrigées par un nouvel envoi, constaté par un second défi.
+    /// Failures fixed by a new upload, confirmed by a second challenge.
     pub repaired: usize,
-    /// Chunks que nous n'avons plus en local: impossible de vérifier.
+    /// Chunks we no longer have locally: impossible to verify.
     pub unverifiable: usize,
     pub error: Option<String>,
 }
@@ -50,17 +50,17 @@ impl HostAudit {
     fn failures(&self) -> usize {
         self.missing + self.corrupt
     }
-    /// L'hébergeur a pleinement répondu (sans panne réseau) et rien ne reste défaillant.
+    /// The host fully answered (no network failure) and nothing remains failing.
     pub fn healthy(&self) -> bool {
         self.error.is_none() && self.failures() == self.repaired
     }
 }
 
-/// Combien d'hébergeurs fiables détiennent un espace.
+/// How many reliable hosts hold a space.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpaceCopies {
     pub space: String,
-    /// Hébergeurs dont l'audit est sain.
+    /// Hosts whose audit is healthy.
     pub copies: usize,
     pub wanted: usize,
 }
@@ -69,7 +69,7 @@ pub struct SpaceCopies {
 pub struct AuditReport {
     pub hosts: Vec<HostAudit>,
     pub spaces: Vec<SpaceCopies>,
-    /// Hébergeurs rétrogradés pour défaillances répétées.
+    /// Hosts demoted for repeated failures.
     pub demoted: Vec<String>,
 }
 
@@ -81,7 +81,7 @@ fn random_unit() -> f64 {
     (u64::from_le_bytes(random_bytes::<8>()) >> 11) as f64 / (1u64 << 53) as f64
 }
 
-/// `sample` éléments distincts tirés au hasard (tous si `sample` ≥ `ids.len()`).
+/// `sample` distinct items drawn at random (all of them if `sample` >= `ids.len()`).
 fn pick_sample(mut ids: Vec<ChunkId>, sample: usize) -> Vec<ChunkId> {
     if ids.len() <= sample {
         return ids;
@@ -102,25 +102,25 @@ enum Verdict {
 }
 
 impl Node {
-    /// Hébergeurs rétrogradés (défaillances répétées).
+    /// Hosts demoted (repeated failures).
     pub(crate) fn unreliable_hosts(&self) -> HashSet<MemberId> {
         self.host_strikes
             .lock()
-            .expect("verrou des défaillances")
+            .expect("failures lock")
             .iter()
             .filter(|(_, strikes)| **strikes >= STRIKES_BEFORE_DEMOTION)
             .map(|(member, _)| *member)
             .collect()
     }
 
-    /// Audite maintenant les hébergeurs de tous nos espaces, et répare ce qui manque.
+    /// Audits the hosts of all our spaces now, and repairs whatever is missing.
     pub fn audit_now(&self, sample: usize) -> Result<AuditReport, NodeError> {
-        let net = self.net().ok_or_else(|| {
-            NodeError::Invalid("le réseau n'est pas démarré (lancez amanad)".into())
-        })?;
+        let net = self
+            .net()
+            .ok_or_else(|| NodeError::Invalid("the network is not started (run amanad)".into()))?;
         if Handle::try_current().is_ok() {
             return Err(NodeError::Invalid(
-                "audit impossible depuis le runtime réseau".into(),
+                "audit impossible from the network runtime".into(),
             ));
         }
         net.handle().block_on(self.audit_async(&net, sample.max(1)))
@@ -172,10 +172,10 @@ impl Node {
         Ok(report)
     }
 
-    /// Compte les défaillances consécutives: un audit sain les efface, une panne réseau n'y
-    /// change rien (ce n'est pas la faute de l'hébergeur).
+    /// Counts consecutive failures: a healthy audit clears them, a network outage does not
+    /// change them (it is not the host's fault).
     fn record_audit(&self, member: &MemberId, audit: &HostAudit, report: &mut AuditReport) {
-        let mut strikes = self.host_strikes.lock().expect("verrou des défaillances");
+        let mut strikes = self.host_strikes.lock().expect("failures lock");
         if audit.error.is_some() && audit.failures() == 0 {
             return;
         }
@@ -230,17 +230,17 @@ impl Node {
             return audit;
         }
 
-        // Réparation: on oublie « cet hébergeur a tout » et on renvoie ce qui lui manque.
+        // Repair: forget "this host has everything" and resend what it is missing.
         self.replicated
             .lock()
-            .expect("verrou")
+            .expect("lock")
             .remove(&(host.device(), space.id()));
         let known = tokio::sync::OnceCell::new_with(Some(ids.to_vec()));
         if let Err(e) = self.replicate_pub(net, space, host.clone(), &known).await {
-            audit.error = Some(format!("réparation: {e}"));
+            audit.error = Some(format!("repair: {e}"));
             return audit;
         }
-        // Constat: on défie de nouveau les chunks qui avaient échoué.
+        // Verification: challenge again the chunks that had failed.
         for id in failed {
             if let Ok(Verdict::Ok) = self.challenge_one(host, id).await {
                 audit.repaired += 1;
@@ -272,7 +272,7 @@ impl Node {
             Ok(Some(proof)) if proof.ct_eq(&expected) => Ok(Verdict::Ok),
             Ok(Some(_)) => Ok(Verdict::Corrupt),
             Ok(None) => Ok(Verdict::Missing),
-            // « Fenêtre hors du chunk »: l'hébergeur détient autre chose que ce chunk.
+            // "Window outside the chunk": the host holds something other than this chunk.
             Err(NetError::Remote {
                 kind: ErrorKind::Invalid,
                 ..
@@ -297,7 +297,7 @@ mod tests {
         assert!(s.iter().all(|id| ids.contains(id)));
         assert_eq!(pick_sample(ids.clone(), 500).len(), 100);
         assert!(pick_sample(Vec::new(), 4).is_empty());
-        // Deux tirages successifs diffèrent presque sûrement (aléa réel).
+        // Two successive draws almost surely differ (real randomness).
         assert_ne!(pick_sample(ids.clone(), 16), pick_sample(ids, 16));
     }
 
@@ -314,7 +314,7 @@ mod tests {
         a.repaired = 1;
         assert!(!a.healthy());
         a.repaired = 2;
-        a.error = Some("coupure".into());
+        a.error = Some("outage".into());
         assert!(!a.healthy());
     }
 }

@@ -1,13 +1,13 @@
-//! Types partagés par tous les contextes: temps, horloge, sérialisation canonique.
+//! Types shared by all contexts: time, clock, canonical serialization.
 //!
-//! Ce crate reste volontairement minuscule. Tout ce qui est propre à un contexte
-//! (identité, communauté, bibliothèque…) vit dans le crate du contexte.
+//! This crate is deliberately tiny. Anything specific to a context
+//! (identity, community, library...) lives in that context's crate.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-/// Instant en secondes depuis l'epoch Unix (UTC).
+/// Instant in seconds since the Unix epoch (UTC).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Timestamp(u64);
 
@@ -20,18 +20,18 @@ impl Timestamp {
         self.0
     }
 
-    /// Ajoute une durée en secondes (saturant).
+    /// Adds a duration in seconds (saturating).
     pub const fn plus_secs(self, secs: u64) -> Self {
         Self(self.0.saturating_add(secs))
     }
 }
 
-/// Source de temps injectable, pour garder le domaine déterministe et testable.
+/// Injectable time source, to keep the domain deterministic and testable.
 pub trait Clock: Send + Sync {
     fn now(&self) -> Timestamp;
 }
 
-/// Horloge système.
+/// System clock.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SystemClock;
 
@@ -45,7 +45,7 @@ impl Clock for SystemClock {
     }
 }
 
-/// Horloge contrôlée, pour les tests.
+/// Controlled clock, for tests.
 #[derive(Debug)]
 pub struct FixedClock(AtomicU64);
 
@@ -65,13 +65,13 @@ impl Clock for FixedClock {
     }
 }
 
-/// Sérialisation canonique (postcard): déterministe, donc adaptée aux signatures
-/// et aux identifiants par contenu.
+/// Canonical serialization (postcard): deterministic, hence suited to signatures
+/// and content-addressed identifiers.
 pub mod canonical {
     use serde::{de::DeserializeOwned, Serialize};
 
     #[derive(Debug, thiserror::Error)]
-    #[error("sérialisation canonique invalide: {0}")]
+    #[error("invalid canonical serialization: {0}")]
     pub struct CanonicalError(#[from] postcard::Error);
 
     pub fn encode<T: Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, CanonicalError> {

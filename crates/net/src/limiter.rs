@@ -1,8 +1,7 @@
-//! Limitation de débit réglable à chaud.
+//! Rate limiting that can be tuned on the fly.
 //!
-//! Un [`Throttle`] est un seau de jetons partagé par toutes les connexions d'un nœud. Le débit
-//! peut changer à tout instant (plages horaires, commande de l'utilisateur): les attentes en
-//! cours s'y adaptent dans les 250 ms qui suivent.
+//! A [`Throttle`] is a token bucket shared by all of a node's connections. The rate can change
+//! at any moment (time windows, user command): waits in progress adapt within the next 250 ms.
 
 use std::{
     sync::{Arc, Mutex},
@@ -11,17 +10,17 @@ use std::{
 
 use tokio::time::Instant;
 
-/// Débit autorisé dans un sens.
+/// Allowed rate in one direction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rate {
     Unlimited,
-    /// Octets par seconde (non nul).
+    /// Bytes per second (non-zero).
     Limited(u64),
-    /// Plus aucun transfert de données dans ce sens.
+    /// No more data transfer in this direction.
     Paused,
 }
 
-/// Limites des deux sens.
+/// Limits for both directions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub up: Rate,
@@ -35,27 +34,27 @@ impl Limits {
     };
 }
 
-/// Le transfert est suspendu (plage horaire fermée ou pause demandée).
+/// Transfer is suspended (time window closed or pause requested).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Paused;
 
 #[derive(Debug)]
 struct State {
     rate: Rate,
-    /// Jetons disponibles (négatifs: dette à rembourser par l'attente).
+    /// Available tokens (negative: debt to be repaid by waiting).
     tokens: f64,
     last: Instant,
-    /// Octets de données comptés depuis la création.
+    /// Data bytes counted since creation.
     total: u64,
 }
 
-/// Seau de jetons pour un sens.
+/// Token bucket for one direction.
 #[derive(Debug)]
 pub struct Throttle {
     state: Mutex<State>,
 }
 
-/// Pas de réévaluation pendant une attente.
+/// Re-evaluation step while waiting.
 const TICK: Duration = Duration::from_millis(250);
 
 impl Throttle {
@@ -71,11 +70,11 @@ impl Throttle {
     }
 
     pub fn rate(&self) -> Rate {
-        self.state.lock().expect("verrou du limiteur").rate
+        self.state.lock().expect("limiter lock").rate
     }
 
     pub fn set_rate(&self, rate: Rate) {
-        let mut s = self.state.lock().expect("verrou du limiteur");
+        let mut s = self.state.lock().expect("limiter lock");
         Self::refill(&mut s);
         s.rate = rate;
         if rate == Rate::Unlimited {
@@ -87,18 +86,18 @@ impl Throttle {
         self.rate() == Rate::Paused
     }
 
-    /// Octets de données qui ont traversé ce limiteur.
+    /// Data bytes that have passed through this limiter.
     pub fn total(&self) -> u64 {
-        self.state.lock().expect("verrou du limiteur").total
+        self.state.lock().expect("limiter lock").total
     }
 
-    /// Réserve `bytes` octets: rend la main quand le débit moyen le permet.
+    /// Reserves `bytes` bytes: returns once the average rate allows it.
     ///
-    /// Une rafale d'au plus un quart de seconde de débit passe sans attente. Renvoie [`Paused`]
-    /// si le sens est (ou devient, pendant l'attente) suspendu.
+    /// A burst of at most a quarter second of throughput passes without waiting. Returns
+    /// [`Paused`] if the direction is (or becomes, while waiting) suspended.
     pub async fn acquire(&self, bytes: usize) -> Result<(), Paused> {
         {
-            let mut s = self.state.lock().expect("verrou du limiteur");
+            let mut s = self.state.lock().expect("limiter lock");
             match s.rate {
                 Rate::Paused => return Err(Paused),
                 Rate::Unlimited => {
@@ -114,7 +113,7 @@ impl Throttle {
         }
         loop {
             let wait = {
-                let mut s = self.state.lock().expect("verrou du limiteur");
+                let mut s = self.state.lock().expect("limiter lock");
                 match s.rate {
                     Rate::Paused => return Err(Paused),
                     Rate::Unlimited => return Ok(()),
@@ -142,7 +141,7 @@ impl Throttle {
     }
 }
 
-/// Les deux sens d'un nœud.
+/// Both directions of a node.
 #[derive(Debug)]
 pub struct Bandwidth {
     pub up: Throttle,
@@ -178,7 +177,7 @@ impl Bandwidth {
 mod tests {
     use super::*;
 
-    /// Temps (virtuel) pour faire passer `total` octets par morceaux de `chunk`.
+    /// (Virtual) time to push `total` bytes through in pieces of `chunk`.
     async fn time_to_send(throttle: &Throttle, total: usize, chunk: usize) -> Duration {
         let start = Instant::now();
         let mut sent = 0;
@@ -197,11 +196,11 @@ mod tests {
             (50_000, 1000),
         ] {
             let t = Throttle::new(Rate::Limited(rate));
-            let total = rate as usize * 10; // 10 s de données
+            let total = rate as usize * 10; // 10 s of data
             let took = time_to_send(&t, total, chunk).await.as_secs_f64();
             assert!(
                 (9.5..=10.6).contains(&took),
-                "débit {rate} o/s, morceaux {chunk}: {took:.2} s au lieu de ~10 s"
+                "rate {rate} B/s, pieces {chunk}: {took:.2} s instead of ~10 s"
             );
         }
     }
@@ -218,7 +217,7 @@ mod tests {
         let start = Instant::now();
         let waiter = {
             let t = t.clone();
-            tokio::spawn(async move { t.acquire(1_000_000).await }) // ~1000 s au débit actuel
+            tokio::spawn(async move { t.acquire(1_000_000).await }) // ~1000 s at the current rate
         };
         tokio::time::sleep(Duration::from_secs(2)).await;
         t.set_rate(Rate::Unlimited);
@@ -242,7 +241,7 @@ mod tests {
         tokio::time::sleep(Duration::from_secs(1)).await;
         t.set_rate(Rate::Paused);
         assert_eq!(waiter.await.unwrap(), Err(Paused));
-        // La reprise remet les transferts en route.
+        // Resuming restarts the transfers.
         t.set_rate(Rate::Limited(1_000_000));
         t.acquire(1000).await.unwrap();
     }
@@ -264,7 +263,7 @@ mod tests {
         for task in tasks {
             task.await.unwrap();
         }
-        // 4 × 250 000 octets = 1 Mo à 100 ko/s.
+        // 4 x 250,000 bytes = 1 MB at 100 kB/s.
         let took = start.elapsed().as_secs_f64();
         assert!((9.5..=10.6).contains(&took), "{took:.2} s");
         assert_eq!(t.total(), 1_000_000);

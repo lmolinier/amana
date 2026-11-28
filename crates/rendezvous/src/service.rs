@@ -1,7 +1,7 @@
-//! Le cas d'usage du service: publier ses routes, chercher celles d'un membre.
+//! The service's use cases: publish one's routes, look up a member's routes.
 //!
-//! Toute la politique (authentification, rejeu, quotas, limitation de débit, admission) est ici,
-//! sans réseau ni disque: testable directement. La couche HTTP ne fait que transporter.
+//! All the policy (authentication, replay, quotas, rate limiting, admission) lives here, with no
+//! network or disk: directly testable. The HTTP layer only transports.
 
 use std::{
     collections::HashSet,
@@ -24,15 +24,15 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// Membres connus au plus.
+    /// Maximum number of known members.
     pub max_members: usize,
-    /// Requêtes par minute et par membre.
+    /// Requests per minute per member.
     pub member_rate_per_minute: usize,
-    /// Requêtes par minute et par adresse IP (avant même de vérifier la signature).
+    /// Requests per minute per IP address (even before verifying the signature).
     pub ip_rate_per_minute: usize,
-    /// Si présent, seuls ces membres sont admis (serveur privé, par exemple celui d'une famille).
+    /// If present, only these members are admitted (private server, e.g. a family's).
     pub allow: Option<HashSet<MemberId>>,
-    /// Un membre silencieux depuis plus longtemps est oublié.
+    /// A member silent for longer than this is forgotten.
     pub forget_after: Duration,
 }
 
@@ -80,10 +80,10 @@ fn from_store(e: StoreError) -> ApiError {
         StoreError::Full | StoreError::TooManyDevices => {
             error(ErrorCode::QuotaExceeded, e.to_string())
         }
-        // Le détail reste dans les journaux, pas chez le client.
+        // The detail stays in the logs, not with the client.
         StoreError::Backend(detail) => {
-            tracing::error!("stockage: {detail}");
-            error(ErrorCode::Internal, "erreur interne")
+            tracing::error!("storage: {detail}");
+            error(ErrorCode::Internal, "internal error")
         }
     }
 }
@@ -108,18 +108,18 @@ impl Service {
         }
     }
 
-    /// Limite par adresse IP. Appelée par la couche HTTP **avant** de lire le corps, pour que même
-    /// les requêtes mal formées comptent.
+    /// Per-IP-address limit. Called by the HTTP layer **before** reading the body, so that even
+    /// malformed requests count.
     pub fn check_ip(&self, ip: IpAddr) -> Result<(), ApiError> {
         let now = self.clock.now();
-        if self.by_ip.lock().expect("verrou").allow(&ip, now.as_secs()) {
+        if self.by_ip.lock().expect("lock").allow(&ip, now.as_secs()) {
             Ok(())
         } else {
-            Err(error(ErrorCode::RateLimited, "trop de requêtes"))
+            Err(error(ErrorCode::RateLimited, "too many requests"))
         }
     }
 
-    /// Contrôles communs, dans l'ordre du moins coûteux au plus coûteux.
+    /// Common checks, from cheapest to most expensive.
     fn gate(&self, env: &Envelope, op: Op, ip: Option<IpAddr>) -> Result<Verified, ApiError> {
         let now = self.clock.now();
         if let Some(ip) = ip {
@@ -130,7 +130,7 @@ impl Service {
             if !allow.contains(&verified.member) {
                 return Err(error(
                     ErrorCode::Forbidden,
-                    "membre non admis sur ce serveur",
+                    "member not admitted on this server",
                 ));
             }
         }
@@ -138,31 +138,34 @@ impl Service {
         if !self
             .nonces
             .lock()
-            .expect("verrou")
+            .expect("lock")
             .insert(member_bytes, verified.nonce, now.as_secs())
         {
-            return Err(error(ErrorCode::Unauthorized, "requête déjà reçue (rejeu)"));
+            return Err(error(
+                ErrorCode::Unauthorized,
+                "request already received (replay)",
+            ));
         }
         if !self
             .by_member
             .lock()
-            .expect("verrou")
+            .expect("lock")
             .allow(&member_bytes, now.as_secs())
         {
-            return Err(error(ErrorCode::RateLimited, "trop de requêtes"));
+            return Err(error(ErrorCode::RateLimited, "too many requests"));
         }
         Ok(verified)
     }
 
-    /// Publie les routes de certains appareils d'un membre (les autres appareils ne sont pas
-    /// touchés; une route non republiée expire d'elle-même).
+    /// Publishes the routes of some of a member's devices (the other devices are left untouched;
+    /// a route that is not republished expires on its own).
     pub fn publish(&self, env: &Envelope, ip: Option<IpAddr>) -> Result<PublishResponse, ApiError> {
         let verified = self.gate(env, Op::Publish, ip)?;
         let request: PublishRequest = verified.decode().map_err(from_proto)?;
         if request.routes.is_empty() || request.routes.len() > MAX_DEVICES {
             return Err(error(
                 ErrorCode::Invalid,
-                format!("entre 1 et {MAX_DEVICES} appareils"),
+                format!("between 1 and {MAX_DEVICES} devices"),
             ));
         }
         let now = self.clock.now();
@@ -170,7 +173,7 @@ impl Service {
         for route in &request.routes {
             route.validate(&verified.member, now).map_err(from_proto)?;
             if !devices.insert(route.cert.body.device) {
-                return Err(error(ErrorCode::Invalid, "appareil en double"));
+                return Err(error(ErrorCode::Invalid, "duplicate device"));
             }
         }
         self.store
@@ -189,15 +192,12 @@ impl Service {
         })
     }
 
-    /// Cherche les routes d'un membre. Réservé aux membres connus du serveur: l'annuaire n'est pas
-    /// ouvert au premier venu (il donne des adresses IP).
+    /// Looks up a member's routes. Reserved to members known to the server: the directory is not
+    /// open to anyone (it gives out IP addresses).
     pub fn lookup(&self, env: &Envelope, ip: Option<IpAddr>) -> Result<LookupResponse, ApiError> {
         let verified = self.gate(env, Op::Lookup, ip)?;
         if !self.store.is_known(&verified.member).map_err(from_store)? {
-            return Err(error(
-                ErrorCode::Forbidden,
-                "publiez d'abord vos propres routes",
-            ));
+            return Err(error(ErrorCode::Forbidden, "publish your own routes first"));
         }
         let request: LookupRequest = verified.decode().map_err(from_proto)?;
         let target = member_from_hex(&request.member).map_err(from_proto)?;
@@ -208,14 +208,14 @@ impl Service {
         Ok(LookupResponse { routes })
     }
 
-    /// Entretien périodique: routes expirées, membres oubliés.
+    /// Periodic maintenance: expired routes, forgotten members.
     pub fn purge(&self) -> usize {
         let now = self.clock.now().as_secs();
         let forget_before = now.saturating_sub(self.config.forget_after.as_secs());
         self.store.purge(now, forget_before).unwrap_or(0)
     }
 
-    /// (membres connus, routes valides)
+    /// (known members, valid routes)
     pub fn stats(&self) -> (usize, usize) {
         self.store
             .counts(self.clock.now().as_secs())

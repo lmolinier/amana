@@ -1,16 +1,16 @@
-//! Le nœud en réseau: connexions, lecture à la demande, récupération des versions, réplication.
+//! The node on the network: connections, on-demand reads, version retrieval, replication.
 //!
-//! Règles de ce module:
+//! Rules of this module:
 //!
-//! - **Aucun verrou d'état n'est tenu pendant une opération réseau.** Le pair d'en face peut
-//!   nous interroger en même temps (le `Backend` prend ces verrous): tenir un verrou en
-//!   attendant le réseau provoquerait un interblocage.
-//! - Les opérations publiques sont **synchrones** (appelées depuis la CLI ou la boucle de
-//!   synchronisation) et pilotent le runtime asynchrone par `block_on`. Elles ne doivent
-//!   jamais être appelées depuis une tâche de ce runtime; le récupérateur de chunks s'en
-//!   protège (il renonce au réseau plutôt que de paniquer).
-//! - Rien de ce qui vient d'un pair n'est cru sur parole: chunks vérifiés par leur hash,
-//!   versions par signature et chaînage (`chain`).
+//! - **No state lock is held during a network operation.** The peer on the other side may
+//!   query us at the same time (the `Backend` takes these locks): holding a lock while
+//!   waiting on the network would cause a deadlock.
+//! - Public operations are **synchronous** (called from the CLI or the synchronization
+//!   loop) and drive the asynchronous runtime through `block_on`. They must
+//!   never be called from a task of this runtime; the chunk fetcher protects itself
+//!   against this (it gives up on the network rather than panicking).
+//! - Nothing coming from a peer is taken at its word: chunks are verified by their hash,
+//!   versions by signature and chaining (`chain`).
 
 use std::{
     collections::HashMap,
@@ -39,53 +39,53 @@ use crate::{
     Node, NodeError,
 };
 
-/// Délai maximal d'un échange de contrôle (versions, annuaire): les trames sont petites, mais un
-/// lien très dégradé peut les retarder. Le délai de *stagnation* du réseau coupe bien avant les
-/// vraies pannes; celui-ci n'est qu'un plafond.
+/// Maximum time for a control exchange (versions, roster): frames are small, but a very
+/// degraded link can delay them. The network's *stall* timeout cuts in well before real
+/// outages; this one is only a ceiling.
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(120);
-/// Plafond d'un téléchargement de chunk, toutes tentatives comprises.
+/// Ceiling for a chunk download, all attempts included.
 const FETCH_OVERALL_CAP: Duration = Duration::from_secs(15 * 60);
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(45);
-/// Nombre de tours de nouvelles tentatives (avec reconnexion) pour un transfert.
+/// Number of retry rounds (with reconnection) for a transfer.
 const ATTEMPT_ROUNDS: usize = 4;
-/// Quand un pair a déjà répondu, on laisse ce délai aux retardataires avant de continuer sans eux.
+/// Once a peer has answered, we give stragglers this much time before continuing without them.
 const STRAGGLER_GRACE: Duration = Duration::from_millis(1500);
 const FAILURE_BACKOFF: Duration = Duration::from_secs(20);
-/// Attente maximale des connexions lors d'une lecture: un pair éteint ne doit pas la retarder.
+/// Maximum wait for connections during a read: a powered-off peer must not delay it.
 const READ_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// Attente maximale lors d'une synchronisation explicite.
+/// Maximum wait during an explicit synchronization.
 const SYNC_CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const PREFETCH_PARALLELISM: usize = 8;
 const REPLICATION_PARALLELISM: usize = 4;
 const HAVE_BATCH: usize = 1024;
 
-/// Réglages du réseau du daemon.
+/// Network settings of the daemon.
 #[derive(Clone, Debug)]
 pub struct NetOptions {
     pub listen: Vec<SocketAddr>,
-    /// Adresses publiques à ajouter au billet (redirection de port sur la box).
+    /// Public addresses to add to the ticket (port forwarding on the router).
     pub advertise: Vec<SocketAddr>,
-    /// Intervalle entre deux synchronisations automatiques.
+    /// Interval between two automatic synchronizations.
     pub sync_interval: Duration,
-    /// Synchroniser automatiquement (périodiquement et après chaque écriture). Désactivé,
-    /// seule la commande explicite `sync_now` synchronise.
+    /// Synchronize automatically (periodically and after each write). When disabled,
+    /// only the explicit `sync_now` command synchronizes.
     pub auto_sync: bool,
-    /// Délais réseau (voir [`Timeouts`]).
+    /// Network timeouts (see [`Timeouts`]).
     pub timeouts: Timeouts,
-    /// Algorithme de contrôle de congestion.
+    /// Congestion control algorithm.
     pub congestion: Congestion,
-    /// Relais pour traverser les NAT (perçage + repli). Sans lui, seules les liaisons directes
-    /// fonctionnent.
+    /// Relay for traversing NATs (hole punching + fallback). Without it, only direct links
+    /// work.
     pub relay: Option<RelaySettings>,
-    /// Demander à la box d'ouvrir un port automatiquement (UPnP, NAT-PMP, PCP).
+    /// Ask the router to open a port automatically (UPnP, NAT-PMP, PCP).
     pub portmap: bool,
-    /// Intervalle entre deux audits des hébergeurs (`ZERO`: pas d'audit automatique).
+    /// Interval between two host audits (`ZERO`: no automatic audit).
     pub audit_interval: Duration,
-    /// Chunks défiés par hébergeur et par espace à chaque audit.
+    /// Chunks challenged per host and per space at each audit.
     pub audit_sample: usize,
-    /// URL du service de rendez-vous (`https://rendezvous.exemple.org`): ce nœud y publie ses
-    /// routes, et peut y chercher celles d'un autre membre. Sans lui, tout fonctionne avec des
-    /// billets échangés à la main.
+    /// URL of the rendezvous service (`https://rendezvous.example.org`): this node publishes its
+    /// routes there, and can look up another member's routes. Without it, everything works with
+    /// tickets exchanged by hand.
     pub rendezvous: Option<String>,
 }
 
@@ -107,17 +107,17 @@ impl Default for NetOptions {
     }
 }
 
-/// Le réseau d'un nœud en marche.
+/// The network of a running node.
 pub(crate) struct NetState {
     handle: Handle,
     pub(crate) network: Network,
     open: Mutex<HashMap<DeviceId, Peer>>,
     failures: Mutex<HashMap<DeviceId, Instant>>,
-    /// `None` quand la synchronisation automatique est désactivée.
+    /// `None` when automatic synchronization is disabled.
     kick: Option<mpsc::Sender<()>>,
-    /// Garde en vie l'horloge des plages horaires; détruit à l'arrêt du réseau.
+    /// Keeps the time-window clock alive; dropped when the network stops.
     _limits_tick: mpsc::Sender<()>,
-    /// Service de rendez-vous configuré, et sa dernière publication.
+    /// Configured rendezvous service, and its last publication.
     pub(crate) rendezvous: Option<rendezvous::RendezvousState>,
     _rendezvous_tick: Option<mpsc::Sender<()>>,
 }
@@ -128,7 +128,7 @@ impl NetState {
     }
 
     fn cached(&self, device: &DeviceId) -> Option<Peer> {
-        let mut open = self.open.lock().expect("verrou des connexions");
+        let mut open = self.open.lock().expect("connections lock");
         match open.get(device) {
             Some(peer) if peer.is_open() => Some(peer.clone()),
             Some(_) => {
@@ -142,18 +142,15 @@ impl NetState {
     fn remember(&self, device: DeviceId, peer: Peer) {
         self.open
             .lock()
-            .expect("verrou des connexions")
+            .expect("connections lock")
             .insert(device, peer);
-        self.failures
-            .lock()
-            .expect("verrou des échecs")
-            .remove(&device);
+        self.failures.lock().expect("failures lock").remove(&device);
     }
 
     fn recently_failed(&self, device: &DeviceId) -> bool {
         self.failures
             .lock()
-            .expect("verrou des échecs")
+            .expect("failures lock")
             .get(device)
             .is_some_and(|at| at.elapsed() < FAILURE_BACKOFF)
     }
@@ -161,17 +158,12 @@ impl NetState {
     fn mark_failed(&self, device: DeviceId) {
         self.failures
             .lock()
-            .expect("verrou des échecs")
+            .expect("failures lock")
             .insert(device, Instant::now());
     }
 
     fn forget(&self, device: &DeviceId) {
-        if let Some(peer) = self
-            .open
-            .lock()
-            .expect("verrou des connexions")
-            .remove(device)
-        {
+        if let Some(peer) = self.open.lock().expect("connections lock").remove(device) {
             peer.close();
         }
     }
@@ -181,17 +173,17 @@ fn device_of(addr: &EndpointAddr) -> DeviceId {
     DeviceId::from_bytes(*addr.id.as_bytes())
 }
 
-/// Issue du téléchargement d'un chunk par une tâche de préchargement.
+/// Outcome of a chunk download by a prefetch task.
 enum Fetch {
     Done,
-    /// Interrompu par le réseau: à reprendre au tour suivant.
+    /// Interrupted by the network: to resume in the next round.
     Retry,
-    /// Aucun pair ne l'a.
+    /// No peer has it.
     Missing,
 }
 
-/// Une erreur qui peut passer en réessayant (coupure, délai), par opposition à un refus
-/// définitif (droits, quota) ou à un pair qui se comporte mal.
+/// An error that can go away on retry (outage, timeout), as opposed to a definitive
+/// refusal (rights, quota) or a misbehaving peer.
 pub(crate) fn is_transient(e: &NetError) -> bool {
     matches!(
         e,
@@ -199,7 +191,7 @@ pub(crate) fn is_transient(e: &NetError) -> bool {
     )
 }
 
-/// Attente avant le tour suivant: 0,4 s, 0,8 s, 1,6 s…, plafonnée à 5 s.
+/// Wait before the next round: 0.4 s, 0.8 s, 1.6 s…, capped at 5 s.
 fn backoff(round: usize) -> Duration {
     Duration::from_millis(400u64 << round.min(4)).min(Duration::from_secs(5))
 }
@@ -218,16 +210,16 @@ use backend::NodeBackend;
 pub(crate) use sync::choose_hosts;
 
 impl Node {
-    // ----- Cycle de vie du réseau -----------------------------------------------------
+    // ----- Network lifecycle ----------------------------------------------------------
 
-    /// Démarre le réseau: écoute, accepte les pairs de confiance, synchronise périodiquement.
+    /// Starts the network: listens, accepts trusted peers, synchronizes periodically.
     pub fn start_network(
         self: &Arc<Self>,
         handle: Handle,
         options: NetOptions,
     ) -> Result<NetInfo, NodeError> {
         if self.net().is_some() {
-            return Err(NodeError::Invalid("le réseau est déjà démarré".into()));
+            return Err(NodeError::Invalid("the network is already started".into()));
         }
         let backend: Arc<dyn Backend> = Arc::new(NodeBackend {
             node: Arc::downgrade(self),
@@ -267,20 +259,20 @@ impl Node {
                 .map(rendezvous::RendezvousState::new),
             _rendezvous_tick: rendezvous_tick,
         });
-        *self.net.write().expect("verrou réseau") = Some(state);
+        *self.net.write().expect("network lock") = Some(state);
         self.apply_limits();
         Node::spawn_limits_clock(Arc::downgrade(self), limits_wake).map_err(NodeError::Io)?;
         if let Some(wake) = rendezvous_wake {
             Node::spawn_rendezvous_publisher(Arc::downgrade(self), wake).map_err(NodeError::Io)?;
         }
 
-        // Les chunks absents se récupèrent chez les pairs.
+        // Missing chunks are fetched from peers.
         let weak = Arc::downgrade(self);
         self.net_store.set_fetcher(Some(Arc::new(move |id| {
             weak.upgrade()?.fetch_chunk_remote(id)
         })));
 
-        // Synchronisation périodique, ou dès qu'une écriture la réclame.
+        // Periodic synchronization, or as soon as a write requests it.
         if auto_sync {
             let weak = Arc::downgrade(self);
             let interval = options.sync_interval;
@@ -289,8 +281,8 @@ impl Node {
                 .name("amana-sync".into())
                 .spawn(move || {
                     let mut last_audit: Option<Instant> = None;
-                    // Une synchronisation à chaque réveil (écriture ou échéance), jusqu'à ce que
-                    // le nœud s'arrête (l'émetteur est alors détruit).
+                    // One synchronization at each wake-up (write or deadline), until
+                    // the node stops (the sender is then dropped).
                     while !matches!(
                         wake.recv_timeout(interval),
                         Err(mpsc::RecvTimeoutError::Disconnected)
@@ -298,21 +290,21 @@ impl Node {
                         while wake.try_recv().is_ok() {}
                         let Some(node) = weak.upgrade() else { break };
                         if node.transfers_closed() {
-                            tracing::debug!("synchronisation reportée: transferts suspendus");
+                            tracing::debug!("synchronization postponed: transfers suspended");
                             continue;
                         }
                         if let Err(e) = node.sync_now() {
-                            tracing::debug!("synchronisation: {e}");
+                            tracing::debug!("synchronization: {e}");
                         }
-                        // Audit des hébergeurs: au premier tour (une fois les données envoyées),
-                        // puis à intervalle régulier.
+                        // Host audit: on the first round (once the data has been sent),
+                        // then at regular intervals.
                         if !audit_every.is_zero()
                             && last_audit.is_none_or(|at| at.elapsed() >= audit_every)
                         {
                             last_audit = Some(Instant::now());
                             match node.audit_now(audit_sample) {
                                 Ok(r) => tracing::info!(
-                                    "audit: {} hébergeur(s), {} espace(s)",
+                                    "audit: {} host(s), {} space(s)",
                                     r.hosts.len(),
                                     r.spaces.len()
                                 ),
@@ -326,34 +318,34 @@ impl Node {
         self.net_info()
     }
 
-    /// Arrête le réseau (les connexions se ferment proprement).
+    /// Stops the network (connections close cleanly).
     pub fn stop_network(&self) {
         self.net_store.set_fetcher(None);
-        let state = self.net.write().expect("verrou réseau").take();
+        let state = self.net.write().expect("network lock").take();
         if let Some(state) = state {
             state.handle.block_on(state.network.shutdown());
         }
     }
 
     pub(crate) fn net(&self) -> Option<Arc<NetState>> {
-        self.net.read().expect("verrou réseau").clone()
+        self.net.read().expect("network lock").clone()
     }
 
     fn net_required(&self) -> Result<Arc<NetState>, NodeError> {
         self.net()
-            .ok_or_else(|| NodeError::Invalid("le réseau n'est pas démarré (lancez amanad)".into()))
+            .ok_or_else(|| NodeError::Invalid("the network is not started (run amanad)".into()))
     }
 
-    /// Demande une synchronisation rapide (après une écriture, par exemple).
+    /// Requests a quick synchronization (after a write, for example).
     pub(crate) fn kick_sync(&self) {
         if let Some(kick) = self.net().and_then(|net| net.kick.clone()) {
             let _ = kick.send(());
         }
     }
 
-    // ----- Hébergement ----------------------------------------------------------------
+    // ----- Hosting --------------------------------------------------------------------
 
-    /// Ce que ce nœud héberge pour les autres membres.
+    /// What this node hosts for other members.
     pub fn hosting_info(&self) -> HostingInfo {
         let mut owners: Vec<HostedOwner> = self
             .hosting
@@ -371,12 +363,12 @@ impl Node {
         }
     }
 
-    /// Quota d'hébergement offert à chaque membre, en octets.
+    /// Hosting quota offered to each member, in bytes.
     pub fn set_hosting_quota(&self, bytes: u64) {
         self.hosting.set_quota(bytes);
     }
 
-    /// Nombre d'hébergeurs chez qui répliquer chaque espace.
+    /// Number of hosts to replicate each space to.
     pub fn set_replication_factor(&self, hosts: usize) {
         self.replication_factor.store(hosts, Ordering::SeqCst);
     }
@@ -385,8 +377,8 @@ impl Node {
 fn path_name(kind: PathKind) -> String {
     match kind {
         PathKind::Direct => "direct",
-        PathKind::Relay => "relais",
-        PathKind::Unknown => "inconnu",
+        PathKind::Relay => "relay",
+        PathKind::Unknown => "unknown",
     }
     .to_string()
 }

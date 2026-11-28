@@ -1,5 +1,5 @@
-# Essai local de la recette (voir deploy/README.md, « Tester la recette »): mêmes images, ports
-# décalés, certificats internes de Caddy.
+# Local test of the deployment recipe (see deploy/README.md, "Testing the recipe"): same images,
+# shifted ports, Caddy's internal certificates.
 services:
   caddy:
     ports: !override

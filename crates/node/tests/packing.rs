@@ -1,4 +1,4 @@
-//! Regroupement des petits chunks en packs, vu du nœud.
+//! Grouping small chunks into packs, as seen from the node.
 
 mod support;
 
@@ -31,12 +31,12 @@ fn pack_files(dir: &Path) -> Vec<PathBuf> {
 
 const FILES: u64 = 70;
 
-/// Alice, un espace avec beaucoup de petits fichiers; chez Bob si `with_host`.
+/// Alice, a space with many small files; hosted on Bob if `with_host`.
 fn world(rt: &Runtime, with_host: bool) -> (Member, Option<Member>) {
     let alice = Member::new(rt);
     let bob = with_host.then(|| Member::new(rt));
     if let Some(bob) = &bob {
-        alice.node.found_community("Famille").unwrap();
+        alice.node.found_community("Family").unwrap();
         admit(&alice, bob);
         alice
             .node
@@ -79,7 +79,7 @@ fn small_chunks_are_packed_and_everything_keeps_working() {
     let before = local_files(&dir).len();
     assert!(before >= FILES as usize);
 
-    // Trop récents: rien n'est regroupé.
+    // Too recent: nothing is packed.
     let r = alice.node.pack_now(false).unwrap();
     assert_eq!(r.done.chunks_packed, 0, "{r:?}");
 
@@ -95,7 +95,7 @@ fn small_chunks_are_packed_and_everything_keeps_working() {
         local_files(&dir).len()
     );
     assert!(!pack_files(&dir).is_empty());
-    // Mêmes octets de chunks avant et après.
+    // Same chunk bytes before and after.
     let (b, a) = (stats_before, r.local);
     assert_eq!(
         b.loose_bytes + b.packed_bytes,
@@ -108,16 +108,16 @@ fn small_chunks_are_packed_and_everything_keeps_working() {
     assert_eq!((s.corrupt, s.missing_reachable), (0, 0), "{s:?}");
     assert!(
         s.checked as usize >= before,
-        "la vérification relit aussi les packs"
+        "the integrity check also re-reads packs"
     );
 
-    // Écrire après le regroupement marche, et un nouveau chunk reste isolé.
+    // Writing after packing works, and a new chunk stays loose.
     alice
         .node
-        .add_file("docs", "neuf.txt", random(3_000, 7).as_slice())
+        .add_file("docs", "new.txt", random(3_000, 7).as_slice())
         .unwrap();
     assert_eq!(
-        read(&alice.node, "docs", "neuf.txt").unwrap(),
+        read(&alice.node, "docs", "new.txt").unwrap(),
         random(3_000, 7)
     );
 }
@@ -153,7 +153,7 @@ fn a_corrupted_packed_chunk_is_found_by_the_scrub_and_restored_from_a_host() {
     alice.node.pack_now(false).unwrap();
     let pack = pack_files(&dir).remove(0);
 
-    // Retourne un bit au milieu des octets d'un chunk (position lue dans l'index).
+    // Flips a bit in the middle of a chunk's bytes (position read from the index).
     let idx = fs::read(pack.with_extension("idx")).unwrap();
     let entry = &idx[12 + 44 * 5..12 + 44 * 6];
     let offset = u64::from_le_bytes(entry[32..40].try_into().unwrap());
@@ -189,15 +189,15 @@ fn hosted_chunks_are_packed_audited_and_dropped_like_any_other() {
     assert!(r.done.chunks_packed >= FILES as usize, "{r:?}");
     assert!(r.hosted.packed_chunks >= FILES as usize);
     let used_after: u64 = bob.node.hosting_info().owners.iter().map(|o| o.used).sum();
-    assert_eq!(used_before, used_after, "le quota ne change pas");
+    assert_eq!(used_before, used_after, "the quota does not change");
 
-    // Le propriétaire audite: les preuves se calculent depuis les packs.
+    // The owner audits: proofs are computed from the packs.
     let audit = alice.node.audit_now(10_000).unwrap();
     assert!(audit.hosts[0].healthy(), "{audit:?}");
     assert_eq!(audit.hosts[0].missing + audit.hosts[0].corrupt, 0);
     assert!(audit.hosts[0].ok >= FILES as usize);
 
-    // Et la rétention + `gc --hosted` libèrent aussi ce qui est en pack chez l'hébergeur.
+    // And retention + `gc --hosted` also free what is in a pack on the host.
     for i in 0..5u64 {
         alice
             .node
@@ -223,7 +223,7 @@ fn hosted_chunks_are_packed_audited_and_dropped_like_any_other() {
     assert!(g.hosts[0].dropped > 0, "{g:?}");
     let audit = alice.node.audit_now(10_000).unwrap();
     assert!(audit.hosts[0].healthy(), "{audit:?}");
-    // Le compactage rend la place des morts.
+    // Compaction returns the space of dead entries.
     let before = bob.node.pack_now(true).unwrap().hosted;
     assert!(before.dead_bytes > 0, "{before:?}");
 }
@@ -233,7 +233,7 @@ fn gc_deletes_packed_orphans_and_compaction_returns_the_space() {
     let rt = Runtime::new().unwrap();
     let (alice, _) = world(&rt, false);
     let dir = alice.node.dir().join("chunks");
-    // 200 orphelins minuscules, déposés à côté puis regroupés avec le reste.
+    // 200 tiny orphans, dropped in on the side then packed with the rest.
     let side = FsChunkStore::open(&dir).unwrap();
     let junk: Vec<_> = (0..200u64)
         .map(|i| side.put_bytes(&random(3_000, 1000 + 2 * i)).unwrap())
@@ -288,7 +288,7 @@ fn packing_respects_the_disk_budget_and_stops_cleanly_when_paused() {
         })
         .unwrap();
     let r = alice.node.pack_now(false).unwrap();
-    assert_eq!(r.done.chunks_packed, 0, "en pause: rien ne bouge");
+    assert_eq!(r.done.chunks_packed, 0, "while paused: nothing moves");
     check_all_readable(&alice.node);
 
     alice.node.limits_set(BandwidthPolicy::default()).unwrap();
@@ -322,7 +322,7 @@ fn the_background_pass_packs_on_its_own() {
         if done && node.pack_now(true).unwrap().local.packed_chunks > 0 {
             break;
         }
-        assert!(Instant::now() < deadline, "aucun regroupement automatique");
+        assert!(Instant::now() < deadline, "no automatic packing");
         std::thread::sleep(Duration::from_millis(100));
     }
     node.stop_maintenance();

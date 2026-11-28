@@ -11,7 +11,7 @@ use crate::{
     Revocation, Role,
 };
 
-/// Invitation en attente, côté administrateur. **Contient le jeton secret.**
+/// Pending invitation, admin side. **Contains the secret token.**
 #[derive(Clone, Serialize, Deserialize)]
 struct PendingInvitation {
     token: [u8; 32],
@@ -28,14 +28,14 @@ impl fmt::Debug for PendingInvitation {
     }
 }
 
-/// Mise à jour réplicable entre membres (synchronisation de l'annuaire).
+/// Update replicable between members (roster synchronization).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CommunityUpdate {
     Cert(MembershipCert),
     Revocation(Revocation),
 }
 
-/// Événements de domaine, à consommer par les autres contextes (réplication, réseau…).
+/// Domain events, to be consumed by other contexts (replication, network...).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CommunityEvent {
     InvitationIssued { inviter: MemberId },
@@ -43,20 +43,20 @@ pub enum CommunityEvent {
     MemberRevoked { member: MemberId },
 }
 
-/// Résultat de l'application d'un lot de mises à jour.
+/// Result of applying a batch of updates.
 #[derive(Debug, Default)]
 pub struct ApplyReport {
-    /// Mises à jour qui ont effectivement modifié l'état (hors doublons déjà connus).
+    /// Updates that actually changed the state (excluding already-known duplicates).
     pub applied: usize,
     pub rejected: Vec<CommunityError>,
 }
 
-/// Agrégat **Community**: la vue locale qu'un nœud a de sa communauté.
+/// **Community** aggregate: a node's local view of its community.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Community {
     root: CommunityRoot,
-    /// Tous les certificats connus, y compris ceux de membres révoqués (historique
-    /// nécessaire pour valider les certificats qu'ils ont émis avant leur révocation).
+    /// All known certificates, including those of revoked members (history
+    /// needed to validate the certificates they issued before their revocation).
     members: BTreeMap<MemberId, MembershipCert>,
     revoked: BTreeMap<MemberId, Revocation>,
     pending: BTreeMap<Hash, PendingInvitation>,
@@ -65,9 +65,9 @@ pub struct Community {
 }
 
 impl Community {
-    // ----- Création et adhésion -------------------------------------------------------
+    // ----- Creation and joining --------------------------------------------------------
 
-    /// Fonde une communauté. Le fondateur en est la racine de confiance.
+    /// Founds a community. The founder is its root of trust.
     pub fn found(
         founder: &MemberIdentity,
         name: &str,
@@ -84,8 +84,8 @@ impl Community {
         Ok(community)
     }
 
-    /// Vue vide d'une communauté dont on ne connaît que l'origine. Les mises à jour
-    /// arrivent ensuite par [`Community::apply`] ou [`Community::apply_many`].
+    /// Empty view of a community of which only the origin is known. Updates
+    /// then arrive through [`Community::apply`] or [`Community::apply_many`].
     pub fn from_root(root: CommunityRoot) -> Self {
         Self {
             root,
@@ -96,10 +96,10 @@ impl Community {
         }
     }
 
-    /// Un invité rejoint la communauté avec le certificat reçu de l'administrateur.
+    /// A guest joins the community with the certificate received from the admin.
     ///
-    /// Vérifie toute la chaîne: origine de la communauté, certificats d'administrateurs
-    /// jusqu'au fondateur, puis certificat personnel.
+    /// Verifies the whole chain: community origin, admin certificates
+    /// up to the founder, then the personal certificate.
     pub fn join(
         invitation: &Invitation,
         cert: MembershipCert,
@@ -131,7 +131,7 @@ impl Community {
         Ok(community)
     }
 
-    // ----- Lecture --------------------------------------------------------------------
+    // ----- Reading ---------------------------------------------------------------------
 
     pub fn id(&self) -> CommunityId {
         self.root.id()
@@ -149,7 +149,7 @@ impl Community {
         self.root.founder
     }
 
-    /// Rôle actuel d'un membre, `None` s'il est inconnu, expiré ou révoqué.
+    /// A member's current role, `None` if unknown, expired or revoked.
     pub fn role_of(&self, member: &MemberId, now: Timestamp) -> Option<Role> {
         if self.is_revoked(member, now) {
             return None;
@@ -161,7 +161,7 @@ impl Community {
         Some(cert.body.role)
     }
 
-    /// Certificat d'un membre tel que connu localement (à présenter à un pair).
+    /// A member's certificate as known locally (to present to a peer).
     pub fn certificate_of(&self, member: &MemberId) -> Option<&MembershipCert> {
         self.members.get(member)
     }
@@ -172,7 +172,7 @@ impl Community {
             .is_some_and(|r| r.body.revoked_at <= now)
     }
 
-    /// Membres actifs, triés par identifiant.
+    /// Active members, sorted by identifier.
     pub fn roster(&self, now: Timestamp) -> Vec<(MemberId, Role)> {
         self.members
             .keys()
@@ -184,10 +184,10 @@ impl Community {
         self.revoked.keys().copied().collect()
     }
 
-    /// Vérifie le certificat présenté par un pair et renvoie son rôle.
+    /// Verifies the certificate presented by a peer and returns its role.
     ///
-    /// Aucun serveur n'intervient: la signature, la chaîne jusqu'au fondateur, l'expiration
-    /// et les révocations connues localement suffisent.
+    /// No server is involved: the signature, the chain up to the founder, expiry
+    /// and locally known revocations are enough.
     pub fn authorize_peer(
         &self,
         cert: &MembershipCert,
@@ -200,12 +200,12 @@ impl Community {
         Ok(cert.body.role)
     }
 
-    /// Événements accumulés depuis le dernier appel.
+    /// Events accumulated since the last call.
     pub fn take_events(&mut self) -> Vec<CommunityEvent> {
         std::mem::take(&mut self.events)
     }
 
-    /// Tout l'annuaire sous forme de mises à jour, pour synchroniser un pair.
+    /// The whole roster as updates, to synchronize a peer.
     pub fn export_updates(&self) -> Vec<CommunityUpdate> {
         self.members
             .values()
@@ -220,9 +220,9 @@ impl Community {
             .collect()
     }
 
-    // ----- Invitation et admission ----------------------------------------------------
+    // ----- Invitation and admission -----------------------------------------------------
 
-    /// Crée une invitation à usage unique. Réservé aux administrateurs.
+    /// Creates a single-use invitation. Restricted to admins.
     pub fn invite(
         &mut self,
         admin: &MemberIdentity,
@@ -262,8 +262,8 @@ impl Community {
         })
     }
 
-    /// Admet un demandeur. **L'administrateur doit avoir fait confirmer l'empreinte**
-    /// du demandeur ([`JoinRequest::applicant_fingerprint`]) avant cet appel.
+    /// Admits an applicant. **The admin must have had the applicant's fingerprint**
+    /// ([`JoinRequest::applicant_fingerprint`]) **confirmed** before this call.
     pub fn admit(
         &mut self,
         admin: &MemberIdentity,
@@ -309,10 +309,10 @@ impl Community {
         Ok(cert)
     }
 
-    // ----- Gouvernance ----------------------------------------------------------------
+    // ----- Governance ------------------------------------------------------------------
 
-    /// Retire un membre. Un administrateur retire les membres ordinaires; seul le
-    /// fondateur retire un administrateur; le fondateur ne peut pas être retiré.
+    /// Removes a member. An admin removes ordinary members; only the
+    /// founder removes an admin; the founder cannot be removed.
     pub fn remove_member(
         &mut self,
         admin: &MemberIdentity,
@@ -340,7 +340,7 @@ impl Community {
         Ok(revocation)
     }
 
-    /// Nomme un membre administrateur. Réservé au fondateur.
+    /// Appoints a member as admin. Restricted to the founder.
     pub fn promote(
         &mut self,
         founder: &MemberIdentity,
@@ -362,10 +362,10 @@ impl Community {
         }
     }
 
-    // ----- Synchronisation ------------------------------------------------------------
+    // ----- Synchronization -------------------------------------------------------------
 
-    /// Applique une mise à jour reçue d'un pair, après vérification complète.
-    /// Renvoie `true` si l'état a changé.
+    /// Applies an update received from a peer, after full verification.
+    /// Returns `true` if the state changed.
     pub fn apply(
         &mut self,
         update: CommunityUpdate,
@@ -377,8 +377,8 @@ impl Community {
         }
     }
 
-    /// Applique un lot de mises à jour **indépendamment de leur ordre**: celles dont
-    /// l'émetteur n'est pas encore connu sont retentées tant que le lot progresse.
+    /// Applies a batch of updates **regardless of their order**: those whose
+    /// issuer is not yet known are retried as long as the batch makes progress.
     pub fn apply_many(&mut self, updates: Vec<CommunityUpdate>, now: Timestamp) -> ApplyReport {
         let mut report = ApplyReport::default();
         let mut queue = updates;
@@ -388,7 +388,7 @@ impl Community {
             for update in queue {
                 match self.apply(update.clone(), now) {
                     Ok(changed) => {
-                        // Une mise à jour déjà connue est valide mais ne change rien.
+                        // An already-known update is valid but changes nothing.
                         if changed {
                             report.applied += 1;
                         }
@@ -422,9 +422,9 @@ impl Community {
         }
         let role = cert.body.role;
         self.members.insert(member, cert);
-        // Une révocation d'administrateur n'est valable que si elle vient du fondateur.
-        // Si elle est arrivée avant le certificat d'administrateur de sa cible, on la
-        // retire maintenant: le résultat ne dépend pas de l'ordre de réception.
+        // An admin revocation is only valid if it comes from the founder.
+        // If it arrived before its target's admin certificate, we drop it
+        // now: the result does not depend on the order of reception.
         if role == Role::Admin {
             if let Some(rev) = self.revoked.get(&member) {
                 if rev.body.issuer != self.root.founder {
@@ -472,11 +472,11 @@ impl Community {
         Ok(true)
     }
 
-    // ----- Règles de validation -------------------------------------------------------
+    // ----- Validation rules ------------------------------------------------------------
 
-    /// Un certificat est recevable si sa signature est valide, s'il n'est pas expiré, s'il
-    /// n'a pas été émis après la révocation de son titulaire, et si son émetteur avait
-    /// l'autorité de l'émettre au moment de l'émission.
+    /// A certificate is acceptable if its signature is valid, it is not expired, it
+    /// was not issued after its holder's revocation, and its issuer had the
+    /// authority to issue it at the time of issuance.
     fn check_cert(&self, cert: &MembershipCert, now: Timestamp) -> Result<(), CommunityError> {
         let body = &cert.body;
         if body.community != self.id() {
@@ -507,7 +507,7 @@ impl Community {
         }
     }
 
-    /// `member` était-il administrateur à l'instant `at` ?
+    /// Was `member` an admin at instant `at`?
     fn admin_at(&self, member: &MemberId, at: Timestamp) -> bool {
         if *member == self.root.founder {
             return true;
@@ -538,9 +538,9 @@ mod tests {
         MemberSeed::generate().identity()
     }
 
-    /// Alice fonde, Bob rejoint. Renvoie (communauté d'Alice, vue de Bob).
+    /// Alice founds, Bob joins. Returns (Alice's community, Bob's view).
     fn alice_and_bob(alice: &MemberIdentity, bob: &MemberIdentity) -> (Community, Community) {
-        let mut ca = Community::found(alice, "Famille", t(0)).unwrap();
+        let mut ca = Community::found(alice, "Family", t(0)).unwrap();
         let inv = ca.invite(alice, t(1), 3600).unwrap();
         let req = JoinRequest::new(&inv, bob).unwrap();
         let cert = ca.admit(alice, &req, t(2)).unwrap();
@@ -551,10 +551,10 @@ mod tests {
     #[test]
     fn founder_is_admin_of_a_new_community() {
         let alice = person();
-        let c = Community::found(&alice, "Famille", t(0)).unwrap();
+        let c = Community::found(&alice, "Family", t(0)).unwrap();
         assert_eq!(c.role_of(&alice.id(), t(1)), Some(Role::Admin));
         assert_eq!(c.roster(t(1)), vec![(alice.id(), Role::Admin)]);
-        assert_eq!(c.name(), "Famille");
+        assert_eq!(c.name(), "Family");
     }
 
     #[test]
@@ -570,8 +570,8 @@ mod tests {
     #[test]
     fn community_ids_are_unique_even_for_same_founder_and_name() {
         let alice = person();
-        let a = Community::found(&alice, "Famille", t(0)).unwrap();
-        let b = Community::found(&alice, "Famille", t(0)).unwrap();
+        let a = Community::found(&alice, "Family", t(0)).unwrap();
+        let b = Community::found(&alice, "Family", t(0)).unwrap();
         assert_ne!(a.id(), b.id());
     }
 
@@ -597,7 +597,7 @@ mod tests {
     #[test]
     fn invitation_is_single_use() {
         let (alice, bob, carol) = (person(), person(), person());
-        let mut ca = Community::found(&alice, "Famille", t(0)).unwrap();
+        let mut ca = Community::found(&alice, "Family", t(0)).unwrap();
         let inv = ca.invite(&alice, t(1), 3600).unwrap();
         ca.admit(&alice, &JoinRequest::new(&inv, &bob).unwrap(), t(2))
             .unwrap();
@@ -611,7 +611,7 @@ mod tests {
     #[test]
     fn invitation_expires() {
         let (alice, bob) = (person(), person());
-        let mut ca = Community::found(&alice, "Famille", t(0)).unwrap();
+        let mut ca = Community::found(&alice, "Family", t(0)).unwrap();
         let inv = ca.invite(&alice, t(1), 60).unwrap();
         let req = JoinRequest::new(&inv, &bob).unwrap();
         assert_eq!(
@@ -623,14 +623,14 @@ mod tests {
     #[test]
     fn request_without_the_token_is_refused() {
         let (alice, eve) = (person(), person());
-        let mut ca = Community::found(&alice, "Famille", t(0)).unwrap();
+        let mut ca = Community::found(&alice, "Family", t(0)).unwrap();
         let inv = ca.invite(&alice, t(1), 3600).unwrap();
-        // Eve connaît l'identifiant public de l'invitation mais pas le jeton.
+        // Eve knows the invitation's public identifier but not the token.
         let mut guessed = inv.clone();
         guessed.token = [0; 32];
         let mut req = JoinRequest::new(&guessed, &eve).unwrap();
         req.body.invitation_id = inv.invitation_id();
-        // Elle re-signe sa demande avec sa propre clé.
+        // She re-signs her request with her own key.
         let bytes = amana_shared_kernel::canonical::encode(&req.body).unwrap();
         req.signature = eve.sign(crate::model::CTX_JOIN, &bytes);
         assert_eq!(
@@ -642,10 +642,10 @@ mod tests {
     #[test]
     fn intercepted_request_cannot_be_redirected_to_another_key() {
         let (alice, bob, eve) = (person(), person(), person());
-        let mut ca = Community::found(&alice, "Famille", t(0)).unwrap();
+        let mut ca = Community::found(&alice, "Family", t(0)).unwrap();
         let inv = ca.invite(&alice, t(1), 3600).unwrap();
         let mut req = JoinRequest::new(&inv, &bob).unwrap();
-        // Eve remplace la clé de Bob par la sienne et re-signe.
+        // Eve replaces Bob's key with her own and re-signs.
         req.body.applicant = eve.public();
         let bytes = amana_shared_kernel::canonical::encode(&req.body).unwrap();
         req.signature = eve.sign(crate::model::CTX_JOIN, &bytes);
@@ -658,10 +658,10 @@ mod tests {
     #[test]
     fn tampered_request_is_refused() {
         let (alice, bob) = (person(), person());
-        let mut ca = Community::found(&alice, "Famille", t(0)).unwrap();
+        let mut ca = Community::found(&alice, "Family", t(0)).unwrap();
         let inv = ca.invite(&alice, t(1), 3600).unwrap();
         let mut req = JoinRequest::new(&inv, &bob).unwrap();
-        req.body.proof = Hash::of(b"autre");
+        req.body.proof = Hash::of(b"other");
         assert_eq!(
             ca.admit(&alice, &req, t(2)).err(),
             Some(CommunityError::InvalidSignature)
@@ -676,7 +676,7 @@ mod tests {
             cb.invite(&bob, t(10), 60).err(),
             Some(CommunityError::NotAdmin)
         );
-        // Alice promeut Bob; Bob invite; Alice ne peut pas admettre à sa place.
+        // Alice promotes Bob; Bob invites; Alice cannot admit in his place.
         let cert = ca.promote(&alice, bob.id(), t(10)).unwrap();
         cb.apply(CommunityUpdate::Cert(cert), t(11)).unwrap();
         let inv = cb.invite(&bob, t(12), 600).unwrap();
@@ -706,7 +706,7 @@ mod tests {
     #[test]
     fn join_rejects_a_certificate_meant_for_someone_else() {
         let (alice, bob, carol) = (person(), person(), person());
-        let mut ca = Community::found(&alice, "Famille", t(0)).unwrap();
+        let mut ca = Community::found(&alice, "Family", t(0)).unwrap();
         let inv = ca.invite(&alice, t(1), 3600).unwrap();
         let cert = ca
             .admit(&alice, &JoinRequest::new(&inv, &bob).unwrap(), t(2))
@@ -720,9 +720,9 @@ mod tests {
     #[test]
     fn join_rejects_a_forged_admin_chain() {
         let (alice, bob, mallory) = (person(), person(), person());
-        let mut ca = Community::found(&alice, "Famille", t(0)).unwrap();
+        let mut ca = Community::found(&alice, "Family", t(0)).unwrap();
         let mut inv = ca.invite(&alice, t(1), 3600).unwrap();
-        // Mallory se fait passer pour l'invitant avec un faux certificat d'administrateur.
+        // Mallory impersonates the inviter with a fake admin certificate.
         let fake = MembershipCert::issue(&mallory, ca.id(), mallory.id(), Role::Admin, t(1), None)
             .unwrap();
         inv.inviter = mallory.public();
@@ -759,7 +759,7 @@ mod tests {
             ca.admit(&alice, &req, t(12)).err(),
             Some(CommunityError::MemberRevoked)
         );
-        // Un certificat émis après la révocation est refusé.
+        // A certificate issued after the revocation is rejected.
         let late =
             MembershipCert::issue(&alice, ca.id(), bob.id(), Role::Member, t(12), None).unwrap();
         assert_eq!(
@@ -778,7 +778,7 @@ mod tests {
         ca.admit(&alice, &JoinRequest::new(&inv, &carol).unwrap(), t(13))
             .unwrap();
 
-        // Personne ne retire le fondateur.
+        // Nobody removes the founder.
         assert_eq!(
             ca.remove_member(&alice, alice.id(), t(20)).err(),
             Some(CommunityError::CannotRevokeFounder)
@@ -787,21 +787,21 @@ mod tests {
             cb.remove_member(&bob, alice.id(), t(20)).err(),
             Some(CommunityError::CannotRevokeFounder)
         );
-        // Un administrateur ne retire pas un autre administrateur.
+        // An admin does not remove another admin.
         let mut ca2 = ca.clone();
         assert_eq!(
             ca2.remove_member(&bob, alice.id(), t(20)).err(),
             Some(CommunityError::CannotRevokeFounder)
         );
-        // Un membre ordinaire ne retire personne.
+        // An ordinary member removes nobody.
         assert_eq!(
             ca.remove_member(&carol, bob.id(), t(21)).err(),
             Some(CommunityError::NotAdmin)
         );
-        // Un administrateur retire un membre ordinaire.
-        assert!(cb.remove_member(&bob, carol.id(), t(22)).is_err()); // carol inconnue de Bob
+        // An admin removes an ordinary member.
+        assert!(cb.remove_member(&bob, carol.id(), t(22)).is_err()); // carol unknown to Bob
         assert!(ca.remove_member(&alice, carol.id(), t(22)).is_ok());
-        // Seul le fondateur retire un administrateur.
+        // Only the founder removes an admin.
         let mut ca3 = ca.clone();
         ca3.members.insert(
             bob.id(),
@@ -812,7 +812,7 @@ mod tests {
             Some(CommunityError::CannotRevokeFounder)
         );
         assert!(ca3.remove_member(&alice, bob.id(), t(31)).is_ok());
-        // Seul le fondateur promeut.
+        // Only the founder promotes.
         assert_eq!(
             cb.promote(&bob, bob.id(), t(40)).err(),
             Some(CommunityError::NotFounder)
@@ -822,7 +822,7 @@ mod tests {
     #[test]
     fn an_admin_cannot_remove_another_admin() {
         let (alice, bob, carol) = (person(), person(), person());
-        let mut ca = Community::found(&alice, "Famille", t(0)).unwrap();
+        let mut ca = Community::found(&alice, "Family", t(0)).unwrap();
         for (who, at) in [(&bob, 1u64), (&carol, 10)] {
             let inv = ca.invite(&alice, t(at), 600).unwrap();
             ca.admit(&alice, &JoinRequest::new(&inv, who).unwrap(), t(at + 1))
@@ -850,11 +850,11 @@ mod tests {
             .admit(&bob, &JoinRequest::new(&inv, &carol).unwrap(), t(13))
             .unwrap();
 
-        // Le fondateur retire l'administrateur Bob.
+        // The founder removes admin Bob.
         ca.remove_member(&alice, bob.id(), t(20)).unwrap();
-        // Carol, admise avant la révocation, reste reconnue.
+        // Carol, admitted before the revocation, remains recognized.
         assert_eq!(ca.authorize_peer(&carol_cert, t(21)), Ok(Role::Member));
-        // Bob n'a plus aucune autorité après t(20).
+        // Bob has no authority left after t(20).
         let late =
             MembershipCert::issue(&bob, ca.id(), person().id(), Role::Member, t(21), None).unwrap();
         assert_eq!(
@@ -880,7 +880,7 @@ mod tests {
     fn certificate_of_another_community_is_refused() {
         let (alice, bob) = (person(), person());
         let (ca, _) = alice_and_bob(&alice, &bob);
-        let other = Community::found(&alice, "Autre", t(0)).unwrap();
+        let other = Community::found(&alice, "Other", t(0)).unwrap();
         let cert = other.members.get(&alice.id()).unwrap().clone();
         assert_eq!(
             ca.authorize_peer(&cert, t(5)),
@@ -905,13 +905,13 @@ mod tests {
         let (alice, bob, carol, dave) = (person(), person(), person(), person());
         let (mut ca, mut cb) = alice_and_bob(&alice, &bob);
 
-        // t10: Bob devient administrateur. t12: Alice admet Dave.
+        // t10: Bob becomes admin. t12: Alice admits Dave.
         let promo = ca.promote(&alice, bob.id(), t(10)).unwrap();
         cb.apply(CommunityUpdate::Cert(promo), t(11)).unwrap();
         let inv = ca.invite(&alice, t(12), 600).unwrap();
         ca.admit(&alice, &JoinRequest::new(&inv, &dave).unwrap(), t(13))
             .unwrap();
-        // t20: Bob admet Carol. t40: Alice retire Dave.
+        // t20: Bob admits Carol. t40: Alice removes Dave.
         let inv = cb.invite(&bob, t(20), 600).unwrap();
         cb.admit(&bob, &JoinRequest::new(&inv, &carol).unwrap(), t(21))
             .unwrap();
@@ -955,7 +955,7 @@ mod tests {
     #[test]
     fn forged_update_is_rejected_in_a_batch() {
         let (alice, mallory) = (person(), person());
-        let ca = Community::found(&alice, "Famille", t(0)).unwrap();
+        let ca = Community::found(&alice, "Family", t(0)).unwrap();
         let forged =
             MembershipCert::issue(&mallory, ca.id(), mallory.id(), Role::Admin, t(1), None)
                 .unwrap();
@@ -993,7 +993,7 @@ mod tests {
     #[test]
     fn invitation_debug_hides_its_token() {
         let alice = person();
-        let mut c = Community::found(&alice, "Famille", t(0)).unwrap();
+        let mut c = Community::found(&alice, "Family", t(0)).unwrap();
         let inv = c.invite(&alice, t(1), 60).unwrap();
         assert!(!format!("{inv:?}").contains(&format!("{:?}", inv.token)));
     }
@@ -1001,7 +1001,7 @@ mod tests {
     #[test]
     fn debug_output_hides_invitation_tokens() {
         let alice = person();
-        let mut c = Community::found(&alice, "Famille", t(0)).unwrap();
+        let mut c = Community::found(&alice, "Family", t(0)).unwrap();
         let inv = c.invite(&alice, t(1), 60).unwrap();
         let dump = format!("{c:?}");
         assert!(!dump.contains(&format!("{:?}", inv.token)));

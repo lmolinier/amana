@@ -19,11 +19,11 @@ concurrency:
 
 jobs:
   lint:
-    name: Format et clippy
+    name: Format and clippy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Rust stable (≥ 1.91, voir rust-version)
+      - name: Rust stable (>= 1.91, see rust-version)
         run: rustup update stable --no-self-update && rustup component add rustfmt clippy
       - uses: actions/cache@v4
         with:
@@ -57,10 +57,9 @@ jobs:
             target
           key: test-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: test-${{ runner.os }}-
-      # Les tests simulent des pannes réseau (crates/net et crates/node, « resilience »): ils
-      # dépendent du temps réel, donc on les laisse tourner seuls plutôt qu'en concurrence avec
-      # le reste.
-      - name: Tests rapides
+      # The tests simulate network failures (crates/net and crates/node, "resilience"): they
+      # depend on real time, so they run on their own rather than concurrently with the rest.
+      - name: Fast tests
         run: cargo test --workspace --locked --no-fail-fast -- --skip resilience
-      - name: Tests de résilience réseau
+      - name: Network resilience tests
         run: cargo test --locked -p amana-net -p amana-node --test resilience -- --test-threads=1

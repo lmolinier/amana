@@ -12,7 +12,7 @@ pub(crate) const CTX_REVOCATION: &str = "amana/v1/membership-revocation";
 pub(crate) const CTX_JOIN: &str = "amana/v1/join-request";
 const MAX_NAME_LEN: usize = 64;
 
-/// Identifiant d'une communauté, calculé depuis son [`CommunityRoot`].
+/// A community's identifier, computed from its [`CommunityRoot`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct CommunityId(Hash);
 
@@ -34,7 +34,7 @@ impl fmt::Display for CommunityId {
     }
 }
 
-/// Origine d'une communauté. C'est la racine de confiance.
+/// Origin of a community. This is the root of trust.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommunityRoot {
     pub founder: MemberId,
@@ -71,7 +71,7 @@ pub enum Role {
     Admin,
 }
 
-/// Contenu signé d'un certificat de membre.
+/// Signed content of a membership certificate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MembershipBody {
     pub community: CommunityId,
@@ -82,7 +82,7 @@ pub struct MembershipBody {
     pub issuer: MemberId,
 }
 
-/// « Cet administrateur atteste que ce membre appartient à la communauté. »
+/// "This admin attests that this member belongs to the community."
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MembershipCert {
     pub body: MembershipBody,
@@ -111,7 +111,7 @@ impl MembershipCert {
         Ok(Self { body, signature })
     }
 
-    /// Vérifie uniquement la signature de l'émetteur (pas son autorité).
+    /// Verifies only the issuer's signature (not their authority).
     pub fn verify_signature(&self) -> Result<(), CommunityError> {
         let bytes = canonical::encode(&self.body).map_err(|_| CommunityError::Encoding)?;
         self.body
@@ -133,7 +133,7 @@ pub struct RevocationBody {
     pub issuer: MemberId,
 }
 
-/// Retrait définitif d'un membre.
+/// Permanent removal of a member.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Revocation {
     pub body: RevocationBody,
@@ -167,13 +167,13 @@ impl Revocation {
     }
 }
 
-/// Invitation à transmettre hors bande. **Contient un secret** (le jeton).
+/// Invitation to be passed out of band. **Contains a secret** (the token).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Invitation {
     pub root: CommunityRoot,
     pub inviter: MemberPublic,
-    /// Certificats d'administrateurs connus de l'invitant, pour que le nouveau membre
-    /// puisse vérifier la chaîne de confiance jusqu'au fondateur.
+    /// Admin certificates known to the inviter, so that the new member
+    /// can verify the chain of trust up to the founder.
     pub admin_certs: Vec<MembershipCert>,
     pub token: [u8; 32],
     pub expires_at: Timestamp,
@@ -194,7 +194,7 @@ impl Invitation {
         self.root.id()
     }
 
-    /// Identifiant public de l'invitation (hash du jeton), utilisé pour la retrouver.
+    /// Public identifier of the invitation (hash of the token), used to look it up.
     pub fn invitation_id(&self) -> Hash {
         invitation_id(&self.token)
     }
@@ -204,17 +204,17 @@ pub(crate) fn invitation_id(token: &[u8; 32]) -> Hash {
     Hash::of_parts(&[b"amana/v1/invitation-id", token])
 }
 
-/// Contenu signé d'une demande d'adhésion.
+/// Signed content of a join request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinRequestBody {
     pub community: CommunityId,
     pub applicant: MemberPublic,
     pub invitation_id: Hash,
-    /// MAC du jeton sur (communauté, demandeur): prouve que le demandeur connaît le jeton.
+    /// MAC of the token over (community, applicant): proves the applicant knows the token.
     pub proof: Hash,
 }
 
-/// Demande d'adhésion d'un futur membre.
+/// Join request from a prospective member.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JoinRequest {
     pub body: JoinRequestBody,
@@ -255,7 +255,7 @@ impl JoinRequest {
         Ok(Self { body, signature })
     }
 
-    /// Empreinte du demandeur, à faire confirmer par l'administrateur avant l'admission.
+    /// The applicant's fingerprint, to be confirmed by the admin before admission.
     pub fn applicant_fingerprint(&self) -> String {
         self.body.applicant.fingerprint()
     }

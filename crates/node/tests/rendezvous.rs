@@ -1,4 +1,4 @@
-//! Retrouver un membre par le service de rendez-vous, sans échanger de billet.
+//! Finding a member through the rendezvous service, without exchanging a ticket.
 
 mod support;
 
@@ -73,7 +73,7 @@ fn wait_published(m: &Member) {
         .and_then(|s| s.last_published)
         .is_none()
     {
-        assert!(Instant::now() < deadline, "aucune publication en 10 s");
+        assert!(Instant::now() < deadline, "nothing published within 10 s");
         thread::sleep(Duration::from_millis(50));
     }
 }
@@ -83,7 +83,7 @@ fn a_member_is_found_by_identity_and_files_flow_without_any_ticket() {
     let rt = Runtime::new().unwrap();
     let server = Rendezvous::start(Config::default());
     let (alice, bob) = (member(&rt, &server.url), member(&rt, &server.url));
-    alice.node.found_community("Famille").unwrap();
+    alice.node.found_community("Family").unwrap();
     admit(&alice, &bob);
     wait_published(&alice);
     wait_published(&bob);
@@ -106,14 +106,14 @@ fn a_member_is_found_by_identity_and_files_flow_without_any_ticket() {
         .unwrap();
     bob.node.accept_grant(&grant.token, Some("docs")).unwrap();
 
-    // Bob ne connaît d'Alice que son identité (la clé publique de son membre).
+    // Bob only knows Alice's identity (her member's public key).
     let alice_id = alice.node.identity_info().unwrap().member_id;
     let peer = bob.node.peer_add_member(&alice_id).unwrap();
     assert!(peer.connected);
     assert_eq!(peer.member.as_deref(), Some(alice_id.as_str()));
     assert_eq!(read(&bob.node, "docs", "a.txt").unwrap(), random(50_000, 2));
 
-    // Le jeton `amana-member:…` marche aussi.
+    // The `amana-member:…` token works too.
     let token = alice.node.identity_info().unwrap().member_token;
     bob.node.peer_add_member(&token).unwrap();
 }
@@ -123,17 +123,17 @@ fn the_directory_gives_addresses_but_trust_still_comes_from_the_community() {
     let rt = Runtime::new().unwrap();
     let server = Rendezvous::start(Config::default());
     let (alice, stranger) = (member(&rt, &server.url), member(&rt, &server.url));
-    alice.node.found_community("Famille").unwrap();
+    alice.node.found_community("Family").unwrap();
     wait_published(&alice);
     wait_published(&stranger);
-    // L'étranger est dans l'annuaire, mais pas dans la communauté d'Alice: sa route est trouvée,
-    // la connexion est refusée comme avec un billet.
+    // The stranger is in the directory, but not in Alice's community: their route is found,
+    // and the connection is refused as it would be with a ticket.
     let id = stranger.node.identity_info().unwrap().member_id;
     let err = alice.node.peer_add_member(&id).unwrap_err();
     assert!(matches!(err, NodeError::Network(_)), "{err}");
     assert!(
         alice.node.net_info().unwrap().peers.is_empty(),
-        "rien n'est enregistré"
+        "nothing is recorded"
     );
 }
 
@@ -143,26 +143,26 @@ fn clear_errors_for_unknown_members_bad_input_and_missing_service() {
     let server = Rendezvous::start(Config::default());
     let alice = member(&rt, &server.url);
     wait_published(&alice);
-    // Membre jamais vu.
+    // Member never seen.
     let ghost = amana_identity::MemberSeed::generate().identity().id();
     let err = alice
         .node
         .peer_add_member(&ghost.to_string())
         .unwrap_err()
         .to_string();
-    assert!(err.contains("aucune route récente"), "{err}");
-    // Entrée illisible.
+    assert!(err.contains("no recent route"), "{err}");
+    // Unreadable input.
     let err = alice
         .node
-        .peer_add_member("pas un membre")
+        .peer_add_member("not a member")
         .unwrap_err()
         .to_string();
-    assert!(err.contains("illisible"), "{err}");
-    // Soi-même.
+    assert!(err.contains("unreadable"), "{err}");
+    // Oneself.
     let me = alice.node.identity_info().unwrap().member_id;
     assert!(alice.node.peer_add_member(&me).is_err());
 
-    // Sans service configuré.
+    // Without a configured service.
     let lonely = Member::new(&rt);
     let err = lonely.node.peer_add_member(&me).unwrap_err().to_string();
     assert!(err.contains("--rendezvous"), "{err}");
@@ -180,9 +180,9 @@ fn an_unreachable_service_is_reported_and_never_breaks_the_node() {
         .port();
     let url = format!("http://127.0.0.1:{port}");
     let (alice, bob) = (member(&rt, &url), member(&rt, &url));
-    alice.node.found_community("Famille").unwrap();
+    alice.node.found_community("Family").unwrap();
     admit(&alice, &bob);
-    // Le thread de publication essaie, échoue, et le dit.
+    // The publishing thread tries, fails, and reports it.
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let s = alice.node.net_info().unwrap().rendezvous.unwrap();
@@ -190,10 +190,10 @@ fn an_unreachable_service_is_reported_and_never_breaks_the_node() {
             assert!(s.last_published.is_none());
             break;
         }
-        assert!(Instant::now() < deadline, "l'échec n'est pas signalé");
+        assert!(Instant::now() < deadline, "the failure is not reported");
         thread::sleep(Duration::from_millis(50));
     }
-    // Le reste fonctionne: les billets marchent comme avant.
+    // The rest works: tickets work as before.
     let peer = bob
         .node
         .peer_add(&alice.node.net_info().unwrap().ticket)
@@ -204,8 +204,8 @@ fn an_unreachable_service_is_reported_and_never_breaks_the_node() {
 #[test]
 fn a_private_directory_refuses_outsiders_and_the_node_says_why() {
     let rt = Runtime::new().unwrap();
-    // Liste d'admission vide... sauf Alice: on ne connaît sa clé qu'après création du nœud, donc
-    // on démarre le serveur avec une liste qui ne contient pas le nœud de test.
+    // Empty admission list... except Alice: her key is only known after the node is created, so
+    // the server is started with a list that does not contain the test node.
     let other = amana_identity::MemberSeed::generate().identity().id();
     let server = Rendezvous::start(Config {
         allow: Some(std::collections::HashSet::from([other])),
@@ -216,7 +216,7 @@ fn a_private_directory_refuses_outsiders_and_the_node_says_why() {
     loop {
         let s = alice.node.net_info().unwrap().rendezvous.unwrap();
         if let Some(e) = s.last_error {
-            assert!(e.contains("Forbidden") || e.contains("non admis"), "{e}");
+            assert!(e.contains("Forbidden") || e.contains("not admitted"), "{e}");
             break;
         }
         assert!(Instant::now() < deadline);

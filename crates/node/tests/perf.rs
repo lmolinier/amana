@@ -1,4 +1,4 @@
-//! Mesures de performance (ignorées par défaut): `cargo test --release -p amana-node --test perf
+//! Performance measurements (ignored by default): `cargo test --release -p amana-node --test perf
 //! -- --ignored --nocapture`.
 
 mod support;
@@ -41,7 +41,7 @@ fn scrub_cost_per_chunk_must_not_grow_with_the_store() {
         let s = node.scrub_now().unwrap();
         let took = t.elapsed();
         println!(
-            "scrub de {} chunks: {:.2} s ({:.0} µs/chunk)",
+            "scrub of {} chunks: {:.2} s ({:.0} µs/chunk)",
             s.checked,
             took.as_secs_f64(),
             took.as_micros() as f64 / s.checked as f64
@@ -56,14 +56,14 @@ fn file_throughput() {
     node.create_space("docs").unwrap();
     let data = random(64 << 20, 6);
     let t = Instant::now();
-    node.add_file("docs", "gros.bin", data.as_slice()).unwrap();
+    node.add_file("docs", "big.bin", data.as_slice()).unwrap();
     let add = t.elapsed();
     let t = Instant::now();
-    let back = read(&node, "docs", "gros.bin").unwrap();
+    let back = read(&node, "docs", "big.bin").unwrap();
     let get = t.elapsed();
     assert_eq!(back.len(), data.len());
     println!(
-        "64 Mio: écriture {:.2} s ({:.0} Mio/s), lecture {:.2} s ({:.0} Mio/s)",
+        "64 MiB: write {:.2} s ({:.0} MiB/s), read {:.2} s ({:.0} MiB/s)",
         add.as_secs_f64(),
         64.0 / add.as_secs_f64(),
         get.as_secs_f64(),
@@ -82,7 +82,7 @@ fn store_operations_at_scale() {
         .collect();
     let t = Instant::now();
     let scan = store.scan().unwrap();
-    println!("scan de {} chunks isolés: {:?}", scan.len(), t.elapsed());
+    println!("scan of {} loose chunks: {:?}", scan.len(), t.elapsed());
     let t = Instant::now();
     let (mut after, mut pages) = (None, 0);
     loop {
@@ -94,14 +94,14 @@ fn store_operations_at_scale() {
         }
     }
     println!(
-        "{pages} pages de 500 ids (liste des chunks hébergés): {:?}",
+        "{pages} pages of 500 ids (hosted chunk listing): {:?}",
         t.elapsed()
     );
     let t = Instant::now();
     for id in ids.iter().take(2_000) {
         store.get(id).unwrap();
     }
-    println!("2000 lectures isolées: {:?}", t.elapsed());
+    println!("2000 loose reads: {:?}", t.elapsed());
     store
         .pack(
             &amana_store_fs::PackOptions {
@@ -113,15 +113,15 @@ fn store_operations_at_scale() {
         .unwrap();
     let t = Instant::now();
     let scan = store.scan().unwrap();
-    println!("scan de {} chunks en pack: {:?}", scan.len(), t.elapsed());
+    println!("scan of {} chunks in a pack: {:?}", scan.len(), t.elapsed());
     let t = Instant::now();
     for id in ids.iter().take(2_000) {
         store.get(id).unwrap();
     }
-    println!("2000 lectures en pack: {:?}", t.elapsed());
+    println!("2000 reads in a pack: {:?}", t.elapsed());
     let t = Instant::now();
     for id in ids.iter().take(2_000) {
         store.has(id).unwrap();
     }
-    println!("2000 `has` en pack: {:?}", t.elapsed());
+    println!("2000 `has` in a pack: {:?}", t.elapsed());
 }

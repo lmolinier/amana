@@ -1,7 +1,6 @@
-//! `amana`: la ligne de commande du nœud.
+//! `amana`: the node's command-line interface.
 //!
-//! Codes de sortie: 0 succès, 1 erreur (message sur la sortie d'erreur), 2 usage incorrect,
-//! 3 daemon injoignable.
+//! Exit codes: 0 success, 1 error (message on stderr), 2 incorrect usage, 3 daemon unreachable.
 
 use std::{
     io::{self, IsTerminal, Read},
@@ -20,17 +19,17 @@ use clap::{Args, Parser, Subcommand};
 use serde_json::json;
 
 #[derive(Parser)]
-#[command(name = "amana", version, about = "Ligne de commande du nœud Amana")]
+#[command(name = "amana", version, about = "Amana node command line")]
 struct Cli {
-    /// Répertoire de données (défaut: $AMANA_DATA_DIR ou ~/.amana).
+    /// Data directory (default: $AMANA_DATA_DIR or ~/.amana).
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
 
-    /// Socket du daemon (défaut: <données>/run/amanad.sock).
+    /// Daemon socket (default: <data>/run/amanad.sock).
     #[arg(long, global = true)]
     socket: Option<PathBuf>,
 
-    /// Sortie JSON, pour les scripts.
+    /// JSON output, for scripts.
     #[arg(long, global = true)]
     json: bool,
 
@@ -40,85 +39,85 @@ struct Cli {
 
 #[derive(Args)]
 struct PassphraseArgs {
-    /// Lit la phrase secrète dans ce fichier (première ligne).
+    /// Read the passphrase from this file (first line).
     #[arg(long)]
     passphrase_file: Option<PathBuf>,
-    /// Lit la phrase secrète sur l'entrée standard.
+    /// Read the passphrase from standard input.
     #[arg(long)]
     passphrase_stdin: bool,
-    /// Paramètres de dérivation très faibles. **Tests uniquement.**
+    /// Very weak key-derivation parameters. **Tests only.**
     #[arg(long, hide = true)]
     insecure_fast_kdf: bool,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Crée un nœud et affiche la phrase de récupération (une seule fois).
+    /// Create a node and print the recovery phrase (once).
     Init(PassphraseArgs),
-    /// Recrée un nœud depuis la phrase de récupération de 24 mots.
+    /// Recreate a node from the 24-word recovery phrase.
     Recover {
-        /// Lit la phrase de récupération dans ce fichier (sinon saisie masquée).
+        /// Read the recovery phrase from this file (otherwise hidden prompt).
         #[arg(long)]
         mnemonic_file: Option<PathBuf>,
         #[command(flatten)]
         passphrase: PassphraseArgs,
     },
-    /// État du nœud.
+    /// Node status.
     Status,
-    /// Votre identité publique, et le jeton à donner pour recevoir un partage.
+    /// Your public identity, and the token to hand out to receive a share.
     Whoami,
-    /// Arrête le daemon.
+    /// Stop the daemon.
     Stop,
-    /// Gestion des espaces.
+    /// Manage spaces.
     #[command(subcommand)]
     Space(SpaceCommand),
-    /// Gestion des fichiers.
+    /// Manage files.
     #[command(subcommand)]
     Files(FilesCommand),
-    /// Gestion des communautés.
+    /// Manage communities.
     #[command(subcommand)]
     Community(CommunityCommand),
-    /// Réseau: pairs, synchronisation.
+    /// Network: peers, synchronization.
     #[command(subcommand)]
     Net(NetCommand),
-    /// Ce que ce nœud héberge pour les autres membres.
+    /// What this node hosts for other members.
     Hosting,
-    /// Limites de débit et plages horaires.
+    /// Rate limits and time windows.
     #[command(subcommand)]
     Limits(LimitsCommand),
-    /// Regroupe les petits chunks en fichiers pack (moins d'inodes, moins de place perdue) et
-    /// compacte les packs trop vides. Le daemon le fait seul après chaque vérification.
+    /// Group small chunks into pack files (fewer inodes, less wasted space) and compact packs
+    /// that are too empty. The daemon does this on its own after each integrity check.
     Pack {
-        /// Ne fait que mesurer l'occupation (chunks isolés, chunks en packs, octets morts).
+        /// Only measure usage (loose chunks, packed chunks, dead bytes).
         #[arg(long)]
         stats: bool,
     },
-    /// Rétention: combien de versions garder, et taille maximale du cache de lecture.
+    /// Retention: how many versions to keep, and the maximum read-cache size.
     #[command(subcommand)]
     Retention(RetentionCommand),
-    /// Intégrité du stockage: état de la vérification en tâche de fond (`--now`: la lance et
-    /// attend la fin; elle relit tous les chunks, au rythme du budget disque).
+    /// Storage integrity: state of the background integrity check (`--now`: start it and wait
+    /// for it to finish; it re-reads every chunk, at the pace of the disk budget).
     Verify {
         #[arg(long)]
         now: bool,
     },
-    /// Supprime les chunks orphelins (plus référencés par aucune version de vos espaces).
+    /// Delete orphan chunks (no longer referenced by any version of your spaces).
     Gc {
-        /// Compte ce qui serait supprimé, sans rien supprimer.
+        /// Count what would be deleted, without deleting anything.
         #[arg(long)]
         dry_run: bool,
-        /// Demande aussi aux hébergeurs d'oublier vos chunks orphelins. Risqué si un autre de vos
-        /// appareils crée des espaces que ce nœud ne connaît pas encore.
+        /// Also ask hosts to forget your orphan chunks. Risky if another of your devices creates
+        /// spaces that this node does not know about yet.
         #[arg(long)]
         hosted: bool,
-        /// Ne supprime pas ce qui est arrivé depuis moins de N heures.
+        /// Do not delete what arrived less than N hours ago.
         #[arg(long, default_value_t = 1)]
         grace_hours: u64,
     },
-    /// Vérifie que les hébergeurs de vos espaces détiennent vraiment vos données (défis de
-    /// présence sur un échantillon de chunks), et renvoie ce qui manque.
+    /// Check that the hosts of your spaces really hold your data (presence challenges on a
+    /// sample of chunks), and resend what is missing.
     Audit {
-        /// Chunks défiés par hébergeur et par espace.
+        /// Chunks challenged per host and per space.
         #[arg(long, default_value_t = amana_node::DEFAULT_AUDIT_SAMPLE)]
         sample: usize,
     },
@@ -126,191 +125,191 @@ enum Command {
 
 #[derive(Subcommand)]
 enum RetentionCommand {
-    /// Affiche la politique et, par espace, les versions dont les données sont gardées.
+    /// Show the policy and, per space, the versions whose data is kept.
     Show,
-    /// Règle la politique (`all` retire une limite). Une version est gardée si elle est la
-    /// dernière, parmi les N dernières, OU plus récente que D jours. L'historique (dates et
-    /// signatures) est toujours conservé: seules les données des anciennes versions sont
-    /// libérées par `amana gc` (ou le nettoyage automatique après chaque vérification).
+    /// Set the policy (`all` removes a limit). A version is kept if it is the latest, among the
+    /// last N, OR newer than D days. The history (dates and signatures) is always kept: only
+    /// the data of old versions is released by `amana gc` (or the automatic garbage collection
+    /// after each integrity check).
     Set {
-        /// Garder au moins les N dernières versions (`all`: pas de limite).
+        /// Keep at least the last N versions (`all`: no limit).
         #[arg(long)]
         versions: Option<String>,
-        /// Garder les versions de moins de D jours (`all`: pas de limite).
+        /// Keep versions newer than D days (`all`: no limit).
         #[arg(long)]
         days: Option<String>,
-        /// Taille maximale du cache de lecture, ex. `20G` (`all`: pas de limite).
+        /// Maximum read-cache size, e.g. `20G` (`all`: no limit).
         #[arg(long)]
         cache_max: Option<String>,
     },
-    /// Garde tout, sans plafond de cache (comportement par défaut).
+    /// Keep everything, with no cache cap (default behavior).
     Clear,
 }
 
 #[derive(Subcommand)]
 enum LimitsCommand {
-    /// Affiche les limites en vigueur, les plages et le volume transféré.
+    /// Show the limits in effect, the time windows and the volume transferred.
     Show,
-    /// Fixe les limites par défaut (hors plages). Débits: `500K`, `2M`, `unlimited`, `pause`
-    /// (K, M, G en puissances de 1024, par seconde).
+    /// Set the default limits (outside time windows). Rates: `500K`, `2M`, `unlimited`, `pause`
+    /// (K, M, G are powers of 1024, per second).
     Set {
-        /// Débit disque des tâches de fond (vérification d'intégrité, nettoyage). Défaut: 20M.
+        /// Disk rate of background tasks (integrity check, garbage collection). Default: 20M.
         #[arg(long)]
         disk: Option<String>,
-        /// Débit d'envoi (ce que ce nœud sert et dépose chez les autres).
+        /// Send rate (what this node serves and deposits with others).
         #[arg(long)]
         up: Option<String>,
-        /// Débit de réception.
+        /// Receive rate.
         #[arg(long)]
         down: Option<String>,
     },
-    /// Ajoute une plage horaire (heure locale du nœud). La première plage qui correspond gagne.
+    /// Add a time window (node local time). The first matching window wins.
     Add {
-        /// Nom de la plage.
+        /// Window name.
         name: String,
-        /// Jours où elle commence: `lun-ven`, `sam,dim`, `tous`.
-        #[arg(long, default_value = "tous")]
+        /// Days on which it starts: `mon-fri`, `sat,sun`, `all`.
+        #[arg(long, default_value = "all")]
         days: String,
-        /// Début (HH:MM).
+        /// Start (HH:MM).
         #[arg(long)]
         from: String,
-        /// Fin exclue (HH:MM, jusqu'à 24:00). Avant le début: la plage passe minuit.
+        /// End, exclusive (HH:MM, up to 24:00). Before the start: the window crosses midnight.
         #[arg(long)]
         to: String,
         #[arg(long)]
         up: Option<String>,
         #[arg(long)]
         down: Option<String>,
-        /// Suspend tous les transferts de données pendant la plage.
+        /// Suspend all data transfers during the window.
         #[arg(long, conflicts_with_all = ["up", "down"])]
         pause: bool,
     },
-    /// Supprime une plage par son nom.
+    /// Remove a time window by name.
     Remove { name: String },
-    /// Supprime toutes les limites et plages.
+    /// Remove all limits and time windows.
     Clear,
 }
 
 #[derive(Subcommand)]
 enum NetCommand {
-    /// Identité réseau de ce nœud et billet à donner pour qu'on s'y connecte.
+    /// This node's network identity and the ticket to hand out so others can connect to it.
     Info,
-    /// Ajoute un pair à partir de son billet (`amana-peer:…`, ou `-` pour l'entrée standard), ou
-    /// en le cherchant par son identité dans le service de rendez-vous (`--member`).
+    /// Add a peer from its ticket (`amana-peer:…`, or `-` for standard input), or by looking it
+    /// up by identity in the rendezvous service (`--member`).
     Add {
         #[arg(required_unless_present = "member", conflicts_with = "member")]
         ticket: Option<String>,
-        /// Identité du membre (clé publique hexadécimale ou jeton `amana-member:…`): son nœud est
-        /// cherché dans le service de rendez-vous (le daemon doit avoir été lancé avec
-        /// `--rendezvous`). Pas de billet à échanger.
+        /// Member identity (hexadecimal public key or `amana-member:…` token): its node is looked
+        /// up in the rendezvous service (the daemon must have been started with `--rendezvous`).
+        /// No ticket to exchange.
         #[arg(long)]
         member: Option<String>,
-        /// Se connecter à cette adresse (ip:port) plutôt qu'à celles du billet, répétable. Utile
-        /// derrière une redirection de port.
+        /// Connect to this address (ip:port) instead of the ticket's, repeatable. Useful behind a
+        /// port forward.
         #[arg(long = "via")]
         via: Vec<std::net::SocketAddr>,
     },
-    /// Retire un pair (début de son identifiant d'appareil, 8 caractères au moins).
+    /// Remove a peer (start of its device id, at least 8 characters).
     Remove { peer: String },
-    /// Synchronise maintenant: annuaires, versions des espaces partagés, réplication.
+    /// Synchronize now: rosters, versions of shared spaces, replication.
     Sync,
 }
 
 #[derive(Subcommand)]
 enum SpaceCommand {
-    /// Crée un espace.
+    /// Create a space.
     Create { name: String },
-    /// Liste les espaces.
+    /// List spaces.
     List,
-    /// Partage un espace en lecture avec un membre (jeton `amana-member:…`).
+    /// Share a space read-only with a member (`amana-member:…` token).
     Share {
         space: String,
-        /// Jeton d'identité du destinataire (`-` pour le lire sur l'entrée standard).
+        /// Recipient's identity token (`-` to read it from standard input).
         member: String,
-        /// Donne aussi accès aux versions chiffrées avec d'anciennes clés.
+        /// Also grant access to versions encrypted with old keys.
         #[arg(long)]
         history: bool,
     },
-    /// Accepte un partage reçu (jeton `amana-grant:…`, ou `-` pour l'entrée standard).
+    /// Accept a received share (`amana-grant:…` token, or `-` for standard input).
     Accept {
         grant: String,
-        /// Nom local de l'espace (défaut: déduit du partage).
+        /// Local name of the space (default: derived from the share).
         #[arg(long)]
         name: Option<String>,
     },
-    /// Télécharge une copie locale complète d'un espace partagé (et la resert aux autres).
+    /// Download a full local copy of a shared space (and serve it to others again).
     Pull { space: String },
-    /// Liste les lecteurs d'un espace.
+    /// List the readers of a space.
     Readers { space: String },
-    /// Retire un lecteur et change la clé de l'espace (début de son identifiant: 8 caractères
-    /// au moins). Affiche les nouveaux partages à remettre aux lecteurs restants.
+    /// Remove a reader and rotate the space key (start of its id: at least 8 characters).
+    /// Prints the new shares to hand to the remaining readers.
     Revoke { space: String, member: String },
 }
 
 #[derive(Subcommand)]
 enum FilesCommand {
-    /// Ajoute (ou remplace) un fichier local dans un espace.
+    /// Add (or replace) a local file in a space.
     Add {
         space: String,
-        /// Fichier local à envoyer.
+        /// Local file to upload.
         source: PathBuf,
-        /// Chemin dans l'espace (défaut: nom du fichier).
+        /// Path in the space (default: file name).
         #[arg(long = "as")]
         path: Option<String>,
     },
-    /// Récupère un fichier de l'espace vers un fichier local.
+    /// Fetch a file from the space into a local file.
     Get {
         space: String,
         path: String,
         dest: PathBuf,
-        /// Remplace la destination si elle existe.
+        /// Overwrite the destination if it exists.
         #[arg(long)]
         force: bool,
     },
-    /// Liste un dossier de l'espace.
+    /// List a folder of the space.
     Ls {
         space: String,
         #[arg(default_value = "")]
         path: String,
     },
-    /// Supprime un fichier ou un dossier (l'historique le conserve).
+    /// Delete a file or folder (the history keeps it).
     Rm { space: String, path: String },
-    /// Historique des versions d'un espace.
+    /// Version history of a space.
     History { space: String },
 }
 
 #[derive(Subcommand)]
 enum CommunityCommand {
-    /// Fonde une communauté dont vous êtes l'administrateur.
+    /// Found a community of which you are the administrator.
     Create { name: String },
-    /// Liste les communautés.
+    /// List communities.
     List,
-    /// Crée une invitation à usage unique (administrateurs).
+    /// Create a single-use invitation (administrators).
     Invite {
         community: String,
-        /// Durée de validité, en minutes.
+        /// Validity period, in minutes.
         #[arg(long, default_value_t = 60)]
         minutes: u64,
     },
-    /// Répond à une invitation reçue (jeton `amana-invite:…`, ou `-` pour l'entrée standard).
+    /// Answer a received invitation (`amana-invite:…` token, or `-` for standard input).
     Join { invitation: String },
-    /// Admet un demandeur (jeton `amana-join:…`) après avoir vérifié son empreinte.
+    /// Admit an applicant (`amana-join:…` token) after checking its fingerprint.
     Admit {
         community: String,
         request: String,
-        /// Empreinte annoncée par le demandeur. Sans cette option, elle vous est demandée.
+        /// Fingerprint announced by the applicant. Without this option, you are asked for it.
         #[arg(long)]
         fingerprint: Option<String>,
     },
-    /// Finalise votre adhésion avec le certificat reçu (jeton `amana-welcome:…`).
+    /// Complete your membership with the received certificate (`amana-welcome:…` token).
     Accept { welcome: String },
-    /// Liste les membres d'une communauté.
+    /// List the members of a community.
     Members { community: String },
-    /// Retire un membre (début de son identifiant: 8 caractères au moins).
+    /// Remove a member (start of its id: at least 8 characters).
     Remove { community: String, member: String },
-    /// Exporte l'annuaire pour synchroniser un autre membre.
+    /// Export the roster to synchronize another member.
     Export { community: String },
-    /// Importe l'annuaire reçu d'un autre membre (jeton `amana-roster:…`).
+    /// Import the roster received from another member (`amana-roster:…` token).
     Import { community: String, roster: String },
 }
 
@@ -353,13 +352,13 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(Failure::Message(message)) => {
-            eprintln!("erreur: {message}");
+            eprintln!("error: {message}");
             ExitCode::FAILURE
         }
         Err(Failure::DaemonUnreachable(socket)) => {
             eprintln!(
-                "erreur: le daemon ne répond pas ({}).\n\
-                 Démarrez-le avec: amanad run",
+                "error: the daemon is not responding ({}).\n\
+                 Start it with: amanad run",
                 socket.display()
             );
             ExitCode::from(3)
@@ -378,11 +377,11 @@ impl From<String> for Failure {
     }
 }
 
-// ----- Commandes locales (sans daemon) ------------------------------------------------
+// ----- Local commands (no daemon) -----------------------------------------------------
 
 fn kdf(args: &PassphraseArgs) -> KdfParams {
     if args.insecure_fast_kdf {
-        eprintln!("attention: dérivation de clé affaiblie (--insecure-fast-kdf), tests uniquement");
+        eprintln!("warning: weakened key derivation (--insecure-fast-kdf), tests only");
         KdfParams::INSECURE_FAST
     } else {
         KdfParams::STRONG
@@ -391,7 +390,7 @@ fn kdf(args: &PassphraseArgs) -> KdfParams {
 
 fn init(data_dir: &Path, args: &PassphraseArgs, as_json: bool) -> Result<(), Failure> {
     let source = PassphraseSource::from_flags(args.passphrase_file.clone(), args.passphrase_stdin);
-    let passphrase = read_passphrase(&source, "Choisissez une phrase secrète: ", true)?;
+    let passphrase = read_passphrase(&source, "Choose a passphrase: ", true)?;
     let (node, mnemonic) =
         Node::init(data_dir, &passphrase, kdf(args)).map_err(|e| e.to_string())?;
     let status = node.status();
@@ -406,15 +405,15 @@ fn init(data_dir: &Path, args: &PassphraseArgs, as_json: bool) -> Result<(), Fai
             })
         );
     } else {
-        println!("Nœud créé dans {}", data_dir.display());
-        println!("Identité: {}", status.fingerprint);
+        println!("Node created in {}", data_dir.display());
+        println!("Identity: {}", status.fingerprint);
         println!();
-        println!("PHRASE DE RÉCUPÉRATION (24 mots). Notez-la sur papier et gardez-la hors ligne.");
-        println!("Elle ne sera plus jamais affichée. Qui la détient peut prendre votre identité.");
+        println!("RECOVERY PHRASE (24 words). Write it down on paper and keep it offline.");
+        println!("It will never be shown again. Whoever holds it can take over your identity.");
         println!();
         println!("  {mnemonic}");
         println!();
-        println!("Démarrez ensuite le daemon avec: amanad run");
+        println!("Then start the daemon with: amanad run");
     }
     Ok(())
 }
@@ -427,11 +426,11 @@ fn recover(
 ) -> Result<(), Failure> {
     let mnemonic = match mnemonic_file {
         Some(path) => read_secret_file(path)?,
-        None => rpassword::prompt_password("Phrase de récupération (24 mots): ")
-            .map_err(|e| format!("saisie impossible ({e}); utilisez --mnemonic-file"))?,
+        None => rpassword::prompt_password("Recovery phrase (24 words): ")
+            .map_err(|e| format!("cannot read input ({e}); use --mnemonic-file"))?,
     };
     let source = PassphraseSource::from_flags(args.passphrase_file.clone(), args.passphrase_stdin);
-    let passphrase = read_passphrase(&source, "Nouvelle phrase secrète: ", true)?;
+    let passphrase = read_passphrase(&source, "New passphrase: ", true)?;
     let node = Node::recover(data_dir, mnemonic.trim(), &passphrase, kdf(args))
         .map_err(|e| e.to_string())?;
     let status = node.status();
@@ -442,24 +441,21 @@ fn recover(
             json!({ "member_id": status.member_id, "recovered_spaces": spaces })
         );
     } else {
-        println!("Identité retrouvée: {}", status.fingerprint);
-        println!(
-            "{} espace(s) retrouvé(s) à partir des données locales.",
-            spaces.len()
-        );
-        println!("Démarrez le daemon avec: amanad run");
+        println!("Identity recovered: {}", status.fingerprint);
+        println!("{} space(s) recovered from local data.", spaces.len());
+        println!("Start the daemon with: amanad run");
     }
     Ok(())
 }
 
-// ----- Commandes via le daemon --------------------------------------------------------
+// ----- Commands via the daemon --------------------------------------------------------
 
 fn remote(socket: &Path, command: &Command, as_json: bool) -> Result<(), Failure> {
     let reply = call_ok(socket, &to_request(command))?;
     output(&reply, as_json)
 }
 
-/// Envoie une requête au daemon; une réponse d'erreur devient un échec.
+/// Send a request to the daemon; an error response becomes a failure.
 fn call_ok(socket: &Path, request: &Request) -> Result<Reply, Failure> {
     let response = match control::call(socket, request) {
         Ok(r) => r,
@@ -473,7 +469,7 @@ fn call_ok(socket: &Path, request: &Request) -> Result<Reply, Failure> {
         }
         Err(e) => {
             return Err(Failure::Message(format!(
-                "communication avec le daemon: {e}"
+                "communication with the daemon failed: {e}"
             )))
         }
     };
@@ -495,36 +491,34 @@ fn output(reply: &Reply, as_json: bool) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Un jeton peut être passé en argument, ou lu sur l'entrée standard avec `-`.
+/// A token can be passed as an argument, or read from standard input with `-`.
 fn token_arg(raw: &str) -> String {
     if raw != "-" {
         return raw.to_string();
     }
     let mut input = String::new();
     if let Err(e) = io::stdin().read_to_string(&mut input) {
-        eprintln!("erreur: lecture de l'entrée standard: {e}");
+        eprintln!("error: reading standard input: {e}");
         std::process::exit(1);
     }
     input.trim().to_string()
 }
 
-/// Rétention: chaque sous-commande est un cas d'usage du daemon; la CLI ne fait que lire les
-/// arguments.
+/// Retention: each subcommand is a daemon use case; the CLI only reads the arguments.
 fn retention(socket: &Path, command: &RetentionCommand, as_json: bool) -> Result<(), Failure> {
     use amana_node::{schedule::parse_size, Change};
     let bad = |e: amana_node::NodeError| Failure::Message(e.to_string());
-    let is_all = |t: &str| matches!(t.trim().to_lowercase().as_str(), "all" | "tout" | "none");
-    let count = |text: &Option<String>| -> Result<Change<u32>, Failure> {
-        match text {
-            None => Ok(Change::Keep),
-            Some(t) if is_all(t) => Ok(Change::Clear),
-            Some(t) => t
-                .trim()
-                .parse::<u32>()
-                .map(Change::Set)
-                .map_err(|_| Failure::Message(format!("nombre illisible: « {t} » (ou `all`)"))),
-        }
-    };
+    let is_all = |t: &str| matches!(t.trim().to_lowercase().as_str(), "all" | "none");
+    let count =
+        |text: &Option<String>| -> Result<Change<u32>, Failure> {
+            match text {
+                None => Ok(Change::Keep),
+                Some(t) if is_all(t) => Ok(Change::Clear),
+                Some(t) => t.trim().parse::<u32>().map(Change::Set).map_err(|_| {
+                    Failure::Message(format!("unreadable number: \"{t}\" (or `all`)"))
+                }),
+            }
+        };
     let request = match command {
         RetentionCommand::Show => Request::RetentionGet,
         RetentionCommand::Clear => Request::RetentionSet {
@@ -547,8 +541,8 @@ fn retention(socket: &Path, command: &RetentionCommand, as_json: bool) -> Result
     output(&call_ok(socket, &request)?, as_json)
 }
 
-/// Limites: chaque sous-commande est un cas d'usage du daemon (qui modifie la politique de façon
-/// atomique); la CLI ne fait que lire les arguments.
+/// Limits: each subcommand is a daemon use case (which modifies the policy atomically); the
+/// CLI only reads the arguments.
 fn limits(socket: &Path, command: &LimitsCommand, as_json: bool) -> Result<(), Failure> {
     use amana_node::schedule::{parse_days, parse_rate, parse_time, LimitSpec, RateSpec, Rule};
     let bad = |e: amana_node::NodeError| Failure::Message(e.to_string());
@@ -592,7 +586,7 @@ fn limits(socket: &Path, command: &LimitsCommand, as_json: bool) -> Result<(), F
     output(&call_ok(socket, &request)?, as_json)
 }
 
-/// Admission d'un membre: l'administrateur confirme l'empreinte annoncée par le demandeur.
+/// Admitting a member: the administrator confirms the fingerprint announced by the applicant.
 fn admit(
     socket: &Path,
     community: &str,
@@ -612,27 +606,24 @@ fn admit(
                 },
             )?
             else {
-                return Err(Failure::Message("réponse inattendue du daemon".into()));
+                return Err(Failure::Message("unexpected reply from the daemon".into()));
             };
             if from_stdin || !io::stdin().is_terminal() {
                 return Err(Failure::Message(format!(
-                    "confirmation requise: demandez au demandeur son empreinte par un autre canal, \
-                     puis relancez avec --fingerprint (empreinte de la demande: {})",
+                    "confirmation required: ask the applicant for their fingerprint through another channel, \
+                     then rerun with --fingerprint (fingerprint of the request: {})",
                     info.fingerprint
                 )));
             }
-            eprintln!("Le demandeur doit vous annoncer, par un autre canal (voix, message),");
-            eprintln!("exactement cette empreinte:\n\n  {}\n", info.fingerprint);
-            eprint!("Admettre ce membre dans « {community} » ? [o/N] ");
+            eprintln!("The applicant must tell you, through another channel (voice, message),");
+            eprintln!("exactly this fingerprint:\n\n  {}\n", info.fingerprint);
+            eprint!("Admit this member into \"{community}\"? [y/N] ");
             let mut answer = String::new();
             io::stdin()
                 .read_line(&mut answer)
-                .map_err(|e| format!("lecture de la réponse: {e}"))?;
-            if !matches!(
-                answer.trim().to_lowercase().as_str(),
-                "o" | "oui" | "y" | "yes"
-            ) {
-                return Err(Failure::Message("admission annulée".into()));
+                .map_err(|e| format!("reading the answer: {e}"))?;
+            if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+                return Err(Failure::Message("admission cancelled".into()));
             }
             info.fingerprint
         }
@@ -727,7 +718,7 @@ fn to_request(command: &Command) -> Request {
             ticket: token_arg(ticket),
             via: via.clone(),
         },
-        Command::Net(NetCommand::Add { .. }) => unreachable!("clap exige un billet ou --member"),
+        Command::Net(NetCommand::Add { .. }) => unreachable!("clap requires a ticket or --member"),
         Command::Net(NetCommand::Remove { peer }) => Request::PeerRemove { peer: peer.clone() },
         Command::Net(NetCommand::Sync) => Request::NetSync,
         Command::Space(SpaceCommand::Pull { space }) => Request::SpacePull {
@@ -784,17 +775,17 @@ fn to_request(command: &Command) -> Request {
             }
         }
         Command::Community(CommunityCommand::Admit { .. }) => {
-            unreachable!("l'admission passe par `admit`")
+            unreachable!("admission goes through `admit`")
         }
-        Command::Retention(_) => unreachable!("la rétention passe par `retention`"),
-        Command::Limits(_) => unreachable!("les limites passent par `limits`"),
+        Command::Retention(_) => unreachable!("retention goes through `retention`"),
+        Command::Limits(_) => unreachable!("limits go through `limits`"),
         Command::Init(_) | Command::Recover { .. } => {
-            unreachable!("commandes locales traitées avant")
+            unreachable!("local commands are handled earlier")
         }
     }
 }
 
-/// Le daemon a son propre répertoire courant: on lui donne toujours des chemins absolus.
+/// The daemon has its own working directory: always give it absolute paths.
 fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }

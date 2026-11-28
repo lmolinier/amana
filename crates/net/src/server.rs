@@ -1,7 +1,7 @@
-//! Côté serveur: répond aux requêtes d'un pair authentifié.
+//! Server side: answers the requests of an authenticated peer.
 //!
-//! `handle_request` est une fonction pure au-dessus du [`Backend`]: toute la politique
-//! d'accès et toutes les limites sont ici, testables sans réseau.
+//! `handle_request` is a pure function on top of the [`Backend`]: all the access policy and all
+//! the limits live here, testable without a network.
 
 use crate::{
     wire::{
@@ -12,7 +12,7 @@ use crate::{
 };
 
 fn denied(what: &str) -> Response {
-    Response::error(ErrorKind::NotAuthorized, format!("non autorisé: {what}"))
+    Response::error(ErrorKind::NotAuthorized, format!("not authorized: {what}"))
 }
 
 impl From<BackendError> for Response {
@@ -28,13 +28,13 @@ impl From<BackendError> for Response {
     }
 }
 
-/// Traite une requête d'un pair dont l'accès a été établi à la poignée de main.
+/// Handles a request from a peer whose access was established at the handshake.
 pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Request) -> Response {
     if !backend.revalidate(access) {
-        return denied("l'accès de ce pair a été retiré");
+        return denied("this peer's access has been withdrawn");
     }
     match request {
-        Request::Hello(_) => Response::error(ErrorKind::Invalid, "poignée de main déjà effectuée"),
+        Request::Hello(_) => Response::error(ErrorKind::Invalid, "handshake already done"),
 
         Request::GetChunk {
             id,
@@ -42,7 +42,7 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
             max_len,
         } => {
             if !access.can_read() {
-                return denied("lecture");
+                return denied("read");
             }
             let len = (max_len as usize).min(PART_SIZE);
             backend
@@ -59,10 +59,10 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
 
         Request::HaveChunks { ids } => {
             if !access.can_host() {
-                return denied("hébergement");
+                return denied("hosting");
             }
             if ids.len() > MAX_HAVE_IDS {
-                return Response::error(ErrorKind::TooLarge, "trop d'identifiants");
+                return Response::error(ErrorKind::TooLarge, "too many identifiers");
             }
             backend
                 .have_chunks(&access.member, &ids)
@@ -72,7 +72,7 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
 
         Request::ListHosted { after, limit } => {
             if !access.can_host() {
-                return denied("hébergement");
+                return denied("hosting");
             }
             let limit = (limit as usize).clamp(1, MAX_LIST_IDS);
             backend
@@ -83,10 +83,10 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
 
         Request::DropChunks { ids } => {
             if !access.can_host() {
-                return denied("hébergement");
+                return denied("hosting");
             }
             if ids.len() > MAX_LIST_IDS {
-                return Response::error(ErrorKind::TooLarge, "trop d'identifiants");
+                return Response::error(ErrorKind::TooLarge, "too many identifiers");
             }
             backend
                 .drop_hosted(&access.member, &ids)
@@ -101,10 +101,10 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
             len,
         } => {
             if !access.can_host() {
-                return denied("hébergement");
+                return denied("hosting");
             }
             if len == 0 || len > MAX_PROOF_LEN {
-                return Response::error(ErrorKind::Invalid, "fenêtre de défi invalide");
+                return Response::error(ErrorKind::Invalid, "invalid challenge window");
             }
             backend
                 .prove_chunk(&access.member, &id, &nonce, offset, len)
@@ -119,13 +119,13 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
             bytes,
         } => {
             if !access.can_host() {
-                return denied("hébergement");
+                return denied("hosting");
             }
             if total > MAX_CHUNK_BYTES || bytes.len() > PART_SIZE {
-                return Response::error(ErrorKind::TooLarge, "chunk ou morceau trop volumineux");
+                return Response::error(ErrorKind::TooLarge, "chunk or piece too large");
             }
             if offset.saturating_add(bytes.len() as u64) > total {
-                return Response::error(ErrorKind::Invalid, "morceau hors des limites du chunk");
+                return Response::error(ErrorKind::Invalid, "piece outside the chunk bounds");
             }
             backend
                 .put_chunk_part(&access.member, id, total, offset, &bytes)
@@ -135,7 +135,7 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
 
         Request::HeadTip { space } => {
             if !access.can_host() {
-                return denied("hébergement");
+                return denied("hosting");
             }
             backend
                 .head_tip(&access.member, &space)
@@ -145,7 +145,7 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
 
         Request::GetHeads { space, after_seq } => {
             if !access.can_read() || !backend.may_read_space(access, &space) {
-                return denied("lecture de cet espace");
+                return denied("reading this space");
             }
             backend
                 .heads_after(&space, after_seq, MAX_HEADS_PER_MESSAGE)
@@ -155,18 +155,18 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
 
         Request::PutHeads { heads } => {
             if !access.can_host() {
-                return denied("hébergement");
+                return denied("hosting");
             }
             if heads.is_empty() || heads.len() > MAX_HEADS_PER_MESSAGE {
-                return Response::error(ErrorKind::Invalid, "nombre de versions invalide");
+                return Response::error(ErrorKind::Invalid, "invalid number of versions");
             }
             for head in &heads {
                 if head.verify().is_err() {
-                    return Response::error(ErrorKind::Invalid, "signature de version invalide");
+                    return Response::error(ErrorKind::Invalid, "invalid version signature");
                 }
-                // On n'héberge que les espaces de celui qui nous les confie.
+                // We only host the spaces of whoever entrusts them to us.
                 if head.body.author != access.member {
-                    return denied("hébergement d'un espace qui n'est pas le vôtre");
+                    return denied("hosting a space that is not yours");
                 }
             }
             backend
@@ -177,7 +177,7 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
 
         Request::GetRoster { community } => {
             if !access.shares_community(&community) {
-                return denied("annuaire d'une communauté qui n'est pas commune");
+                return denied("roster of a community that is not shared");
             }
             backend
                 .roster(&community)
@@ -187,10 +187,10 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
 
         Request::PushRoster { community, updates } => {
             if !access.shares_community(&community) {
-                return denied("annuaire d'une communauté qui n'est pas commune");
+                return denied("roster of a community that is not shared");
             }
             if updates.len() > MAX_ROSTER_UPDATES {
-                return Response::error(ErrorKind::TooLarge, "trop de mises à jour");
+                return Response::error(ErrorKind::TooLarge, "too many updates");
             }
             backend
                 .apply_roster(&community, updates)
@@ -200,7 +200,7 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
 
         Request::HostingStatus => {
             if !access.can_host() {
-                return denied("hébergement");
+                return denied("hosting");
             }
             let (used, quota) = backend.hosting_status(&access.member);
             Response::Hosting { used, quota }

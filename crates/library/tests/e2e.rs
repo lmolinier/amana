@@ -1,4 +1,4 @@
-//! Scénarios complets: identités, espaces, fichiers, partage, rotation, corruption.
+//! End-to-end scenarios: identities, spaces, files, sharing, rotation, corruption.
 
 use std::sync::Arc;
 
@@ -26,7 +26,7 @@ fn world() -> World {
         chunks.clone(),
         heads.clone(),
         clock.clone(),
-        // Petits chunks pour obtenir plusieurs blocs avec peu de données.
+        // Small chunks to get several blocks from little data.
         ChunkingConfig::new(1024, 4096, 16384).unwrap(),
     );
     World {
@@ -41,7 +41,7 @@ fn person() -> MemberIdentity {
     MemberSeed::generate().identity()
 }
 
-/// Données pseudo-aléatoires reproductibles (xorshift), pour un découpage réaliste.
+/// Reproducible pseudo-random data (xorshift), for realistic chunking.
 fn data(len: usize, seed: u64) -> Vec<u8> {
     let mut state = seed | 1;
     (0..len)
@@ -69,11 +69,11 @@ fn add_then_read_roundtrip_across_many_chunks() {
 
     let info = w
         .library
-        .add_file(&space, &alice, "photos/2026/ete.jpg", content.as_slice())
+        .add_file(&space, &alice, "photos/2026/summer.jpg", content.as_slice())
         .unwrap();
     assert_eq!(info.size, 300_000);
     assert!(info.chunk_count > 10, "{} chunks", info.chunk_count);
-    assert_eq!(read(&w, &space, "photos/2026/ete.jpg").unwrap(), content);
+    assert_eq!(read(&w, &space, "photos/2026/summer.jpg").unwrap(), content);
 }
 
 #[test]
@@ -83,15 +83,15 @@ fn empty_and_tiny_files() {
     let space = Space::create(&alice);
     let info = w
         .library
-        .add_file(&space, &alice, "vide.txt", &b""[..])
+        .add_file(&space, &alice, "empty.txt", &b""[..])
         .unwrap();
     assert_eq!((info.size, info.chunk_count), (0, 0));
-    assert!(read(&w, &space, "vide.txt").unwrap().is_empty());
+    assert!(read(&w, &space, "empty.txt").unwrap().is_empty());
 
     w.library
-        .add_file(&space, &alice, "petit.txt", &b"x"[..])
+        .add_file(&space, &alice, "small.txt", &b"x"[..])
         .unwrap();
-    assert_eq!(read(&w, &space, "petit.txt").unwrap(), b"x");
+    assert_eq!(read(&w, &space, "small.txt").unwrap(), b"x");
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn listing_and_stat() {
         Err(LibraryError::NotADirectory(_))
     ));
     assert!(matches!(
-        w.library.list(&space, "absent"),
+        w.library.list(&space, "missing"),
         Err(LibraryError::NotFound(_))
     ));
     assert_eq!(w.library.stat(&space, "docs/b.txt").unwrap().size, 3);
@@ -150,7 +150,7 @@ fn every_write_creates_a_version_and_old_versions_stay_readable() {
         .unwrap();
     w.clock.advance(60);
     w.library
-        .add_file(&space, &alice, "autre.txt", &b"x"[..])
+        .add_file(&space, &alice, "other.txt", &b"x"[..])
         .unwrap();
 
     let history = w.library.history(&space).unwrap();
@@ -167,10 +167,10 @@ fn every_write_creates_a_version_and_old_versions_stay_readable() {
         .read_file_at(&space, &history[0].version, "note.txt", &mut old)
         .unwrap();
     assert_eq!(old, b"version 1");
-    // À la première version, l'autre fichier n'existait pas encore.
+    // At the first version, the other file did not exist yet.
     assert!(matches!(
         w.library
-            .read_file_at(&space, &history[0].version, "autre.txt", &mut Vec::new()),
+            .read_file_at(&space, &history[0].version, "other.txt", &mut Vec::new()),
         Err(LibraryError::NotFound(_))
     ));
 }
@@ -184,36 +184,33 @@ fn a_small_edit_only_stores_the_changed_chunks() {
 
     let first = w
         .library
-        .add_file(&space, &alice, "gros.bin", content.as_slice())
+        .add_file(&space, &alice, "big.bin", content.as_slice())
         .unwrap();
     assert!(first.chunk_count >= 20, "{} chunks", first.chunk_count);
 
-    // Ré-ajouter exactement le même contenu: aucun nouveau chunk de données.
+    // Re-adding exactly the same content: no new data chunk.
     let before = w.chunks.len();
     w.library
-        .add_file(&space, &alice, "gros.bin", content.as_slice())
+        .add_file(&space, &alice, "big.bin", content.as_slice())
         .unwrap();
     assert_eq!(
         w.chunks.len() - before,
         1,
-        "seul le dossier racine est réécrit"
+        "only the root folder is rewritten"
     );
 
-    // Modifier quelques octets au milieu: un à trois chunks de données seulement.
+    // Modify a few bytes in the middle: only one to three data chunks.
     for b in &mut content[100_000..100_010] {
         *b ^= 0xFF;
     }
     let before = w.chunks.len();
     let edited = w
         .library
-        .add_file(&space, &alice, "gros.bin", content.as_slice())
+        .add_file(&space, &alice, "big.bin", content.as_slice())
         .unwrap();
     let created = w.chunks.len() - before;
-    assert!(
-        created <= 4,
-        "{created} nouveaux objets pour 10 octets modifiés"
-    );
-    assert_eq!(read(&w, &space, "gros.bin").unwrap(), content);
+    assert!(created <= 4, "{created} new objects for 10 modified bytes");
+    assert_eq!(read(&w, &space, "big.bin").unwrap(), content);
     assert_ne!(edited.content_hash, first.content_hash);
 }
 
@@ -223,30 +220,30 @@ fn removal_hides_the_file_but_history_keeps_it() {
     let alice = person();
     let space = Space::create(&alice);
     w.library
-        .add_file(&space, &alice, "dossier/a.txt", &b"a"[..])
+        .add_file(&space, &alice, "folder/a.txt", &b"a"[..])
         .unwrap();
     w.library
-        .add_file(&space, &alice, "dossier/b.txt", &b"b"[..])
+        .add_file(&space, &alice, "folder/b.txt", &b"b"[..])
         .unwrap();
 
-    w.library.remove(&space, &alice, "dossier/a.txt").unwrap();
+    w.library.remove(&space, &alice, "folder/a.txt").unwrap();
     assert!(matches!(
-        read(&w, &space, "dossier/a.txt"),
+        read(&w, &space, "folder/a.txt"),
         Err(LibraryError::NotFound(_))
     ));
-    assert_eq!(read(&w, &space, "dossier/b.txt").unwrap(), b"b");
+    assert_eq!(read(&w, &space, "folder/b.txt").unwrap(), b"b");
     let first = w.library.history(&space).unwrap()[0].version;
     let mut old = Vec::new();
     w.library
-        .read_file_at(&space, &first, "dossier/a.txt", &mut old)
+        .read_file_at(&space, &first, "folder/a.txt", &mut old)
         .unwrap();
     assert_eq!(old, b"a");
 
-    // Supprimer un dossier entier.
-    w.library.remove(&space, &alice, "dossier").unwrap();
+    // Remove a whole folder.
+    w.library.remove(&space, &alice, "folder").unwrap();
     assert!(w.library.list(&space, "").unwrap().is_empty());
     assert!(matches!(
-        w.library.remove(&space, &alice, "dossier"),
+        w.library.remove(&space, &alice, "folder"),
         Err(LibraryError::NotFound(_))
     ));
 }
@@ -264,7 +261,7 @@ fn path_conflicts_are_reported() {
         .unwrap();
 
     assert!(matches!(
-        w.library.add_file(&space, &alice, "f.txt/sous", &b"x"[..]),
+        w.library.add_file(&space, &alice, "f.txt/sub", &b"x"[..]),
         Err(LibraryError::NotADirectory(_))
     ));
     assert!(matches!(
@@ -281,7 +278,7 @@ fn path_conflicts_are_reported() {
         );
     }
     assert!(matches!(
-        read(&w, &space, "absent.txt"),
+        read(&w, &space, "missing.txt"),
         Err(LibraryError::NotFound(_))
     ));
     assert!(matches!(
@@ -297,7 +294,7 @@ fn a_reader_with_a_grant_reads_but_cannot_write() {
     let mut space = Space::create(&alice);
     let content = data(50_000, 3);
     w.library
-        .add_file(&space, &alice, "partage/photo.jpg", content.as_slice())
+        .add_file(&space, &alice, "shared/photo.jpg", content.as_slice())
         .unwrap();
 
     let grant = space
@@ -309,18 +306,18 @@ fn a_reader_with_a_grant_reads_but_cannot_write() {
         )
         .unwrap();
     let bobs = Space::from_grant(&grant, &bob).unwrap();
-    assert_eq!(read(&w, &bobs, "partage/photo.jpg").unwrap(), content);
-    assert_eq!(w.library.list(&bobs, "partage").unwrap().len(), 1);
+    assert_eq!(read(&w, &bobs, "shared/photo.jpg").unwrap(), content);
+    assert_eq!(w.library.list(&bobs, "shared").unwrap().len(), 1);
     assert!(matches!(
-        w.library.add_file(&bobs, &bob, "intrus.txt", &b"x"[..]),
+        w.library.add_file(&bobs, &bob, "intruder.txt", &b"x"[..]),
         Err(LibraryError::NotOwner)
     ));
     assert!(matches!(
-        w.library.remove(&bobs, &bob, "partage/photo.jpg"),
+        w.library.remove(&bobs, &bob, "shared/photo.jpg"),
         Err(LibraryError::NotOwner)
     ));
 
-    // Eve ne peut pas ouvrir le partage de Bob.
+    // Eve cannot open Bob's grant.
     assert!(Space::from_grant(&grant, &eve).is_err());
 }
 
@@ -329,30 +326,30 @@ fn a_storage_host_without_keys_cannot_read_anything() {
     let w = world();
     let alice = person();
     let space = Space::create(&alice);
-    let secret = b"ceci est confidentiel: numero de securite sociale 1 23 45".to_vec();
+    let secret = b"this is confidential: social security number 1 23 45".to_vec();
     w.library
-        .add_file(&space, &alice, "prive/secret.txt", secret.as_slice())
+        .add_file(&space, &alice, "private/secret.txt", secret.as_slice())
         .unwrap();
 
-    // L'hébergeur voit tous les chunks et tous les heads, mais aucune clé.
+    // The host sees all chunks and all heads, but no key.
     for id in w.chunks.ids().unwrap() {
         let bytes = w.chunks.get(&id).unwrap();
         assert!(
             !bytes
                 .windows(10)
                 .any(|win| secret.windows(10).any(|s| s == win)),
-            "du clair apparaît dans un chunk"
+            "plaintext appears in a chunk"
         );
         assert!(
             !String::from_utf8_lossy(&bytes).contains("secret.txt"),
-            "un nom de fichier apparaît dans un chunk"
+            "a file name appears in a chunk"
         );
     }
-    // Un intrus qui connaît l'identifiant de l'espace mais pas l'identité d'Alice ne lit
-    // rien: ses clés dérivées sont différentes et le propriétaire des heads ne correspond pas.
+    // An intruder who knows the space identifier but not Alice's identity reads nothing:
+    // their derived keys are different and the heads' owner does not match.
     let intruder = Space::recover(&person(), space.id(), Epoch::FIRST);
     assert!(w.library.list(&intruder, "").is_err());
-    assert!(read(&w, &intruder, "prive/secret.txt").is_err());
+    assert!(read(&w, &intruder, "private/secret.txt").is_err());
 }
 
 #[test]
@@ -361,12 +358,12 @@ fn forged_heads_are_rejected_on_read() {
     let (alice, mallory) = (person(), person());
     let space = Space::create(&alice);
     w.library
-        .add_file(&space, &alice, "a.txt", &b"vrai"[..])
+        .add_file(&space, &alice, "a.txt", &b"true"[..])
         .unwrap();
 
-    // Mallory contrôle l'hébergeur de heads et publie un head signé par elle.
+    // Mallory controls the head host and publishes a head signed by her.
     let latest = w.heads.latest(&space.id()).unwrap().unwrap();
-    let fake_root = ChunkId::of(b"racine truquee");
+    let fake_root = ChunkId::of(b"forged root");
     let forged = Head::sign(
         &mallory,
         HeadBody {
@@ -402,7 +399,7 @@ fn a_corrupted_chunk_is_detected() {
         .add_file(&space, &alice, "f.bin", content.as_slice())
         .unwrap();
 
-    // On altère un des chunks de données.
+    // Tamper with one of the data chunks.
     let victim = w
         .chunks
         .ids()
@@ -430,7 +427,7 @@ fn revoking_a_reader_protects_new_data_after_resealing() {
     let t = |s| Timestamp::from_secs(s);
 
     w.library
-        .add_file(&space, &alice, "docs/ancien.txt", &b"avant"[..])
+        .add_file(&space, &alice, "docs/old.txt", &b"before"[..])
         .unwrap();
     let v1 = w.library.history(&space).unwrap()[0].version;
 
@@ -447,9 +444,9 @@ fn revoking_a_reader_protects_new_data_after_resealing() {
         .unwrap();
     let mut bobs = Space::from_grant(&g_bob, &bob).unwrap();
     let mut carols = Space::from_grant(&g_carol, &carol).unwrap();
-    assert_eq!(read(&w, &bobs, "docs/ancien.txt").unwrap(), b"avant");
+    assert_eq!(read(&w, &bobs, "docs/old.txt").unwrap(), b"before");
 
-    // Alice retire Bob, ré-encrypte l'arbre, puis publie du nouveau contenu.
+    // Alice removes Bob, re-encrypts the tree, then publishes new content.
     let rotation = space.revoke_reader(&alice, bob.id()).unwrap();
     assert_eq!(
         rotation
@@ -461,10 +458,10 @@ fn revoking_a_reader_protects_new_data_after_resealing() {
     );
     w.library.reseal_tree(&space, &alice).unwrap();
     w.library
-        .add_file(&space, &alice, "docs/nouveau.txt", &b"apres"[..])
+        .add_file(&space, &alice, "docs/new.txt", &b"after"[..])
         .unwrap();
 
-    // Carol reçoit la nouvelle clé et lit tout, y compris les anciens fichiers.
+    // Carol receives the new key and reads everything, including the old files.
     let g_carol2 = space
         .grant_to(
             &alice,
@@ -474,25 +471,25 @@ fn revoking_a_reader_protects_new_data_after_resealing() {
         )
         .unwrap();
     carols.apply_grant(&g_carol2, &carol).unwrap();
-    assert_eq!(read(&w, &carols, "docs/nouveau.txt").unwrap(), b"apres");
-    assert_eq!(read(&w, &carols, "docs/ancien.txt").unwrap(), b"avant");
+    assert_eq!(read(&w, &carols, "docs/new.txt").unwrap(), b"after");
+    assert_eq!(read(&w, &carols, "docs/old.txt").unwrap(), b"before");
 
-    // Bob garde sa clé d'époque 0: il ne lit plus la version courante.
+    // Bob keeps his epoch 0 key: he can no longer read the current version.
     assert!(matches!(
-        read(&w, &bobs, "docs/nouveau.txt"),
+        read(&w, &bobs, "docs/new.txt"),
         Err(LibraryError::MissingKey(e)) if e.as_u32() == 1
     ));
     assert!(matches!(
-        read(&w, &bobs, "docs/ancien.txt"),
+        read(&w, &bobs, "docs/old.txt"),
         Err(LibraryError::MissingKey(_))
     ));
-    // Il lit encore la version qu'il avait déjà le droit de voir.
+    // He can still read the version he was already allowed to see.
     let mut old = Vec::new();
     w.library
-        .read_file_at(&bobs, &v1, "docs/ancien.txt", &mut old)
+        .read_file_at(&bobs, &v1, "docs/old.txt", &mut old)
         .unwrap();
-    assert_eq!(old, b"avant");
-    // Et une demande de nouveau partage à son nom n'aboutit pas.
+    assert_eq!(old, b"before");
+    // And a new grant request in his name does not succeed.
     assert!(bobs.apply_grant(&g_carol2, &bob).is_err());
 }
 
@@ -504,10 +501,10 @@ fn a_new_reader_can_be_given_the_full_history() {
     let t = |s| Timestamp::from_secs(s);
 
     w.library
-        .add_file(&space, &alice, "a.txt", &b"epoque 0"[..])
+        .add_file(&space, &alice, "a.txt", &b"epoch 0"[..])
         .unwrap();
     let v1 = w.library.history(&space).unwrap()[0].version;
-    // Rotation sans lecteur à retirer: on en ajoute un fictif pour pouvoir le retirer.
+    // Rotation with no reader to remove: add a dummy one so it can be removed.
     let tmp = person();
     space
         .grant_to(&alice, &tmp.public(), HistoryAccess::CurrentOnly, t(1_001))
@@ -524,14 +521,14 @@ fn a_new_reader_can_be_given_the_full_history() {
     let a = Space::from_grant(&current_only, &dave).unwrap();
     let b = Space::from_grant(&full, &dave).unwrap();
 
-    assert_eq!(read(&w, &a, "a.txt").unwrap(), b"epoque 0");
+    assert_eq!(read(&w, &a, "a.txt").unwrap(), b"epoch 0");
     assert!(w
         .library
         .read_file_at(&a, &v1, "a.txt", &mut Vec::new())
         .is_err());
     let mut old = Vec::new();
     w.library.read_file_at(&b, &v1, "a.txt", &mut old).unwrap();
-    assert_eq!(old, b"epoque 0");
+    assert_eq!(old, b"epoch 0");
 }
 
 #[test]
@@ -541,7 +538,7 @@ fn identity_recovered_from_the_mnemonic_recovers_the_owned_space() {
     let alice = seed.identity();
     let mut space = Space::create(&alice);
     w.library
-        .add_file(&space, &alice, "souvenirs/mamie.jpg", &data(20_000, 9)[..])
+        .add_file(&space, &alice, "memories/grandma.jpg", &data(20_000, 9)[..])
         .unwrap();
     let helper = person();
     space
@@ -555,27 +552,32 @@ fn identity_recovered_from_the_mnemonic_recovers_the_owned_space() {
     space.revoke_reader(&alice, helper.id()).unwrap();
     w.library.reseal_tree(&space, &alice).unwrap();
     w.library
-        .add_file(&space, &alice, "souvenirs/papi.jpg", &data(20_000, 10)[..])
+        .add_file(
+            &space,
+            &alice,
+            "memories/grandpa.jpg",
+            &data(20_000, 10)[..],
+        )
         .unwrap();
 
-    // Le NAS est perdu. Alice ne garde que ses 24 mots; les chunks et les heads se
-    // retrouvent chez les membres de la communauté.
+    // The NAS is lost. Alice only keeps her 24 words; the chunks and heads can be found
+    // at the community's members.
     let phrase = seed.to_mnemonic();
     let alice_again = MemberSeed::from_mnemonic(&phrase).unwrap().identity();
     let latest = w.heads.latest(&space.id()).unwrap().unwrap();
     let recovered = Space::recover(&alice_again, latest.body.space, latest.body.epoch);
 
     assert_eq!(
-        read(&w, &recovered, "souvenirs/mamie.jpg").unwrap(),
+        read(&w, &recovered, "memories/grandma.jpg").unwrap(),
         data(20_000, 9)
     );
     assert_eq!(
-        read(&w, &recovered, "souvenirs/papi.jpg").unwrap(),
+        read(&w, &recovered, "memories/grandpa.jpg").unwrap(),
         data(20_000, 10)
     );
-    // Et elle peut de nouveau écrire.
+    // And she can write again.
     w.library
-        .add_file(&recovered, &alice_again, "retour.txt", &b"revenue"[..])
+        .add_file(&recovered, &alice_again, "back.txt", &b"returned"[..])
         .unwrap();
 }
 
@@ -635,16 +637,14 @@ fn works_on_a_real_filesystem_and_survives_reopening() {
             ChunkingConfig::new(1024, 4096, 16384).unwrap(),
         );
         library
-            .add_file(&space, &alice, "disque/gros.bin", content.as_slice())
+            .add_file(&space, &alice, "disk/big.bin", content.as_slice())
             .unwrap();
     }
-    // Nouvelle instance sur le même répertoire.
+    // New instance on the same directory.
     let store = Arc::new(FsChunkStore::open(dir.path()).unwrap());
     let library = Library::new(store, heads, clock, ChunkingConfig::default());
     let mut out = Vec::new();
-    library
-        .read_file(&space, "disque/gros.bin", &mut out)
-        .unwrap();
+    library.read_file(&space, "disk/big.bin", &mut out).unwrap();
     assert_eq!(out, content);
 }
 
@@ -667,24 +667,24 @@ fn reachable_chunks_cover_the_latest_version_or_the_whole_history() {
         *b ^= 0xFF;
     }
     w.library
-        .add_file(&space, &alice, "dossier/f.bin", v1.as_slice())
+        .add_file(&space, &alice, "folder/f.bin", v1.as_slice())
         .unwrap();
-    let first = w.library.file_chunks(&space, "dossier/f.bin").unwrap();
+    let first = w.library.file_chunks(&space, "folder/f.bin").unwrap();
     w.library
-        .add_file(&space, &alice, "dossier/f.bin", v2.as_slice())
+        .add_file(&space, &alice, "folder/f.bin", v2.as_slice())
         .unwrap();
-    let second = w.library.file_chunks(&space, "dossier/f.bin").unwrap();
+    let second = w.library.file_chunks(&space, "folder/f.bin").unwrap();
     assert_ne!(first, second);
 
     let latest = w.library.reachable_chunks(&space, false).unwrap();
     let everything = w.library.reachable_chunks(&space, true).unwrap();
-    // Sans doublon, et tout est réellement présent dans le stockage.
+    // No duplicates, and everything is actually present in storage.
     let unique: std::collections::HashSet<_> = everything.iter().collect();
     assert_eq!(unique.len(), everything.len());
     for id in &everything {
         assert!(w.chunks.has(id).unwrap());
     }
-    // La dernière version contient ses chunks et ses dossiers, mais pas les chunks remplacés.
+    // The latest version contains its chunks and folders, but not the replaced chunks.
     for id in &second {
         assert!(latest.contains(id));
     }
@@ -694,11 +694,11 @@ fn reachable_chunks_cover_the_latest_version_or_the_whole_history() {
         assert!(!latest.contains(id));
         assert!(
             everything.contains(id),
-            "l'historique doit conserver les anciens chunks"
+            "the history must keep the old chunks"
         );
     }
     assert!(everything.len() > latest.len());
-    // 2 dossiers (racine, « dossier ») par version + chunks de données.
+    // 2 folders (root, "folder") per version + data chunks.
     assert_eq!(latest.len(), 2 + second.len());
     assert!(w
         .library
@@ -713,7 +713,7 @@ fn file_chunks_reports_errors_like_the_other_reads() {
     let alice = person();
     let space = Space::create(&alice);
     assert!(matches!(
-        w.library.file_chunks(&space, "absent"),
+        w.library.file_chunks(&space, "missing"),
         Err(LibraryError::NotFound(_))
     ));
     w.library
@@ -726,8 +726,8 @@ fn file_chunks_reports_errors_like_the_other_reads() {
     assert!(w.library.file_chunks(&space, "../x").is_err());
 }
 
-/// Débit du noyau seul (découpage, chiffrement, hash) sur un stockage en mémoire: sépare le coût
-/// du CPU de celui du disque.
+/// Throughput of the core alone (chunking, encryption, hash) on in-memory storage: separates
+/// the CPU cost from the disk cost.
 /// `cargo test --release -p amana-library --test e2e -- --ignored --nocapture cpu_throughput`
 #[test]
 #[ignore]
@@ -744,22 +744,22 @@ fn cpu_throughput_without_disk() {
     let bytes = data(64 << 20, 6);
     let t = std::time::Instant::now();
     library
-        .add_file(&space, &owner, "gros.bin", bytes.as_slice())
+        .add_file(&space, &owner, "big.bin", bytes.as_slice())
         .unwrap();
     let add = t.elapsed();
     let t = std::time::Instant::now();
     let mut out = Vec::new();
-    library.read_file(&space, "gros.bin", &mut out).unwrap();
+    library.read_file(&space, "big.bin", &mut out).unwrap();
     let get = t.elapsed();
     assert_eq!(out.len(), bytes.len());
     println!(
-        "64 Mio en mémoire: écriture {:.0} Mio/s, lecture {:.0} Mio/s",
+        "64 MiB in memory: write {:.0} MiB/s, read {:.0} MiB/s",
         64.0 / add.as_secs_f64(),
         64.0 / get.as_secs_f64()
     );
 }
 
-/// Débit des primitives, une par une, pour savoir où va le temps.
+/// Throughput of the primitives, one by one, to see where the time goes.
 #[test]
 #[ignore]
 fn primitive_throughput() {
@@ -769,7 +769,7 @@ fn primitive_throughput() {
     let t = std::time::Instant::now();
     let h = Hash::of(&data);
     println!(
-        "BLAKE3 de 64 Mio: {:.0} Mio/s ({})",
+        "BLAKE3 of 64 MiB: {:.0} MiB/s ({})",
         mib / t.elapsed().as_secs_f64(),
         h.short()
     );
@@ -781,21 +781,18 @@ fn primitive_throughput() {
         .map(|c| aead::seal(&key, c, b"x"))
         .collect();
     println!(
-        "chiffrement XChaCha20-Poly1305: {:.0} Mio/s",
+        "XChaCha20-Poly1305 encryption: {:.0} MiB/s",
         mib / t.elapsed().as_secs_f64()
     );
     let t = std::time::Instant::now();
     for s in &sealed {
         aead::open(&key, s, b"x").unwrap();
     }
-    println!(
-        "déchiffrement: {:.0} Mio/s",
-        mib / t.elapsed().as_secs_f64()
-    );
+    println!("decryption: {:.0} MiB/s", mib / t.elapsed().as_secs_f64());
     let t = std::time::Instant::now();
     let n = fastcdc::v2020::FastCDC::new(&data, 256 << 10, 1 << 20, 4 << 20).count();
     println!(
-        "FastCDC: {:.0} Mio/s ({n} chunks)",
+        "FastCDC: {:.0} MiB/s ({n} chunks)",
         mib / t.elapsed().as_secs_f64()
     );
 }

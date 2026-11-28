@@ -1,13 +1,13 @@
-//! Le **nœud**: assemble identité, communautés, bibliothèque et stockage sur disque.
+//! The **node**: assembles identity, communities, library and on-disk storage.
 //!
-//! Ce crate est la couche « application + adaptateurs persistants » côté NAS:
+//! This crate is the "application + persistent adapters" layer on the NAS side:
 //!
-//! - [`vault`]: la graine du membre, chiffrée par une phrase secrète (Argon2id).
-//! - [`Node`]: façade sur laquelle s'appuient la CLI et le daemon. L'état local (espaces,
-//!   communautés) est chiffré au repos avec une clé dérivée de la graine.
-//! - [`FsHeadStore`]: versions signées des espaces, sur disque, avec publication exclusive.
-//! - [`control`]: protocole de contrôle local (JSON, une requête par ligne) et serveur sur
-//!   socket Unix.
+//! - [`vault`]: the member's seed, encrypted with a passphrase (Argon2id).
+//! - [`Node`]: facade used by the CLI and the daemon. Local state (spaces,
+//!   communities) is encrypted at rest with a key derived from the seed.
+//! - [`FsHeadStore`]: signed space versions on disk, with exclusive publication.
+//! - [`control`]: local control protocol (JSON, one request per line) and server on a
+//!   Unix socket.
 
 mod audit;
 mod budget;

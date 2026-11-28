@@ -5,10 +5,10 @@ use crate::LibraryError;
 const MAX_COMPONENT_BYTES: usize = 255;
 const MAX_DEPTH: usize = 64;
 
-/// Chemin normalisé à l'intérieur d'un espace: `photos/2026/ete.jpg`.
+/// Normalized path inside a space: `photos/2026/summer.jpg`.
 ///
-/// Le chemin vide désigne la racine. Les composants vides, `.` et `..`, les
-/// caractères de contrôle et les composants trop longs sont refusés.
+/// The empty path denotes the root. Empty components, `.` and `..`, control
+/// characters and overly long components are rejected.
 #[derive(Clone, PartialEq, Eq, Hash, Default)]
 pub struct SpacePath(Vec<String>);
 
@@ -24,17 +24,17 @@ impl SpacePath {
         }
         let components: Vec<String> = trimmed.split('/').map(str::to_owned).collect();
         if components.len() > MAX_DEPTH {
-            return Err(LibraryError::InvalidPath("trop profond".into()));
+            return Err(LibraryError::InvalidPath("too deep".into()));
         }
         for c in &components {
             if c.is_empty() || c == "." || c == ".." {
                 return Err(LibraryError::InvalidPath(format!(
-                    "composant interdit dans « {raw} »"
+                    "forbidden component in '{raw}'"
                 )));
             }
             if c.len() > MAX_COMPONENT_BYTES || c.chars().any(char::is_control) {
                 return Err(LibraryError::InvalidPath(format!(
-                    "composant invalide dans « {raw} »"
+                    "invalid component in '{raw}'"
                 )));
             }
         }
@@ -53,11 +53,11 @@ impl SpacePath {
         self.0.last().map(String::as_str)
     }
 
-    /// Refuse la racine, pour les opérations qui visent une entrée précise.
+    /// Rejects the root, for operations that target a specific entry.
     pub(crate) fn require_entry(&self, raw: &str) -> Result<(), LibraryError> {
         if self.is_root() {
             Err(LibraryError::InvalidPath(format!(
-                "« {raw} » désigne la racine"
+                "'{raw}' denotes the root"
             )))
         } else {
             Ok(())
@@ -91,10 +91,7 @@ mod tests {
     #[test]
     fn rejects_dangerous_components() {
         for bad in ["a//b", "a/./b", "../x", "a/..", "a/\0b", "a/\nb"] {
-            assert!(
-                SpacePath::parse(bad).is_err(),
-                "{bad:?} devrait être refusé"
-            );
+            assert!(SpacePath::parse(bad).is_err(), "{bad:?} should be rejected");
         }
         assert!(SpacePath::parse(&"x".repeat(256)).is_err());
         assert!(SpacePath::parse(&vec!["d"; 65].join("/")).is_err());
@@ -102,8 +99,8 @@ mod tests {
 
     #[test]
     fn accepts_unicode_names() {
-        let p = SpacePath::parse("photos/été 2026/café.jpg").unwrap();
-        assert_eq!(p.file_name(), Some("café.jpg"));
+        let p = SpacePath::parse("photos/夏 2026/кофе.jpg").unwrap();
+        assert_eq!(p.file_name(), Some("кофе.jpg"));
         assert_eq!(p.components().len(), 3);
     }
 }

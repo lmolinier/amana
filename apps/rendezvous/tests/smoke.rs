@@ -1,4 +1,4 @@
-//! Le vrai binaire `rendezvous`.
+//! The real `rendezvous` binary.
 
 use std::{
     io::{BufRead, BufReader},
@@ -28,16 +28,16 @@ impl Running {
         let mut url = None;
         for line in lines.by_ref().take(5) {
             let line = line.unwrap();
-            if let Some(u) = line.strip_prefix("Rendez-vous à l'écoute sur ") {
+            if let Some(u) = line.strip_prefix("Rendezvous listening on ") {
                 url = Some(u.trim().to_string());
                 break;
             }
         }
-        // On laisse le tuyau de stderr ouvert (sinon le serveur recevrait SIGPIPE en journalisant).
+        // Keep the stderr pipe open (otherwise the server would get SIGPIPE while logging).
         std::mem::forget(lines);
         Self {
             child,
-            url: url.expect("le serveur n'a pas annoncé son adresse"),
+            url: url.expect("the server did not announce its address"),
         }
     }
 }
@@ -99,11 +99,7 @@ fn a_private_server_reads_its_allowlist_and_rejects_a_broken_one() {
     let dir = tempfile::tempdir().unwrap();
     let alice = MemberSeed::generate().identity();
     let allow = dir.path().join("allow.txt");
-    std::fs::write(
-        &allow,
-        format!("# famille\n{}  # Alice\n\n", hex_of(&alice)),
-    )
-    .unwrap();
+    std::fs::write(&allow, format!("# family\n{}  # Alice\n\n", hex_of(&alice))).unwrap();
     let server = Running::start(&[
         "--listen",
         "127.0.0.1:0",
@@ -112,7 +108,7 @@ fn a_private_server_reads_its_allowlist_and_rejects_a_broken_one() {
         "--allow-file",
         allow.to_str().unwrap(),
     ]);
-    // Alice est admise, un inconnu non.
+    // Alice is admitted, a stranger is not.
     let now = SystemClock.now();
     let route = |m: &amana_identity::MemberIdentity| {
         let d = DeviceIdentity::generate();
@@ -130,9 +126,9 @@ fn a_private_server_reads_its_allowlist_and_rejects_a_broken_one() {
         .publish(&outsider, vec![route(&outsider)], now)
         .is_err());
 
-    // Un fichier illisible fait échouer le démarrage avec un message clair.
+    // An unreadable file makes startup fail with a clear message.
     let broken = dir.path().join("broken.txt");
-    std::fs::write(&broken, "ceci n'est pas une clé\n").unwrap();
+    std::fs::write(&broken, "this is not a key\n").unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_rendezvous"))
         .args([
             "--listen",
@@ -147,11 +143,11 @@ fn a_private_server_reads_its_allowlist_and_rejects_a_broken_one() {
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("broken.txt:1") && err.contains("illisible"),
+        err.contains("broken.txt:1") && err.contains("unreadable"),
         "{err}"
     );
 
-    // Une adresse d'écoute impossible aussi.
+    // An impossible listen address too.
     let out = Command::new(env!("CARGO_BIN_EXE_rendezvous"))
         .args(["--listen", "256.0.0.1:1"])
         .output()

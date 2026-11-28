@@ -9,16 +9,16 @@ use amana_shared_kernel::canonical;
 
 use amana_store_fs::private::{create_new_private, create_private_dir};
 
-/// Stockage des heads sur disque: un fichier par version.
+/// On-disk head storage: one file per version.
 ///
 /// ```text
-/// racine/<id de l'espace en hex>/00000000000000000000.head
+/// root/<space id in hex>/00000000000000000000.head
 ///                               /00000000000000000001.head …
 /// ```
 ///
-/// L'ajout est **exclusif et atomique**: le head est d'abord écrit dans un fichier
-/// temporaire, puis publié par un lien physique vers son nom final. Si deux écrivains
-/// visent le même numéro, un seul réussit et l'autre reçoit `Conflict`.
+/// Appending is **exclusive and atomic**: the head is first written to a temporary
+/// file, then published through a hard link to its final name. If two writers
+/// target the same number, only one succeeds and the other gets `Conflict`.
 #[derive(Debug, Clone)]
 pub struct FsHeadStore {
     root: PathBuf,
@@ -31,7 +31,7 @@ impl FsHeadStore {
         Ok(Self { root })
     }
 
-    /// Espaces dont on possède au moins un head.
+    /// Spaces for which at least one head is held.
     pub fn list_spaces(&self) -> io::Result<Vec<SpaceId>> {
         let mut out = Vec::new();
         for entry in fs::read_dir(&self.root)? {
@@ -58,7 +58,7 @@ impl FsHeadStore {
         dir.join(format!("{seq:020}.head"))
     }
 
-    /// Numéros présents, triés.
+    /// Sequence numbers present, sorted.
     fn sequence_numbers(dir: &Path) -> Result<Vec<u64>, HeadStoreError> {
         let entries = match fs::read_dir(dir) {
             Ok(e) => e,
@@ -84,12 +84,12 @@ impl FsHeadStore {
     fn read_head(dir: &Path, seq: u64) -> Result<Head, HeadStoreError> {
         let bytes = fs::read(Self::head_path(dir, seq)).map_err(backend)?;
         let head: Head = canonical::decode(&bytes)
-            .map_err(|_| HeadStoreError::Backend(format!("head {seq} illisible")))?;
+            .map_err(|_| HeadStoreError::Backend(format!("head {seq} unreadable")))?;
         head.verify()
-            .map_err(|_| HeadStoreError::Backend(format!("head {seq}: signature invalide")))?;
+            .map_err(|_| HeadStoreError::Backend(format!("head {seq}: invalid signature")))?;
         if head.body.seq != seq {
             return Err(HeadStoreError::Backend(format!(
-                "head {seq}: numéro incohérent"
+                "head {seq}: inconsistent number"
             )));
         }
         Ok(head)
@@ -129,7 +129,7 @@ impl HeadStore for FsHeadStore {
         }
 
         let bytes = canonical::encode(head)
-            .map_err(|_| HeadStoreError::Backend("sérialisation impossible".into()))?;
+            .map_err(|_| HeadStoreError::Backend("serialization failed".into()))?;
         let tmp = dir.join(format!(".tmp-{}", hex::encode(random_bytes::<8>())));
         let write = || -> io::Result<()> {
             use std::io::Write;
@@ -142,7 +142,7 @@ impl HeadStore for FsHeadStore {
             backend(e)
         })?;
 
-        // Publication exclusive: échoue si un autre écrivain a pris ce numéro entre-temps.
+        // Exclusive publication: fails if another writer took this number in the meantime.
         let published = fs::hard_link(&tmp, Self::head_path(&dir, head.body.seq));
         let _ = fs::remove_file(&tmp);
         match published {
@@ -229,7 +229,7 @@ mod tests {
         let h0 = head(&alice, space, 0, None, b"r0");
         store.append(&h0).unwrap();
         assert!(matches!(
-            store.append(&head(&alice, space, 0, None, b"autre")),
+            store.append(&head(&alice, space, 0, None, b"other")),
             Err(HeadStoreError::Conflict)
         ));
         assert!(matches!(
@@ -237,7 +237,7 @@ mod tests {
             Err(HeadStoreError::Conflict)
         ));
         assert!(matches!(
-            store.append(&head(&alice, space, 1, Some(Hash::of(b"faux")), b"x")),
+            store.append(&head(&alice, space, 1, Some(Hash::of(b"fake")), b"x")),
             Err(HeadStoreError::Conflict)
         ));
     }
@@ -290,7 +290,7 @@ mod tests {
         let space = Space::create(&alice).id();
         let h0 = head(&alice, space, 0, None, b"r0");
         store.append(&h0).unwrap();
-        let _ = store.append(&h0); // refusé
+        let _ = store.append(&h0); // refused
         let names: Vec<_> = fs::read_dir(store.space_dir(&space))
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())

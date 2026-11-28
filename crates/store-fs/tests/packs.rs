@@ -1,4 +1,4 @@
-//! Fichiers pack: regroupement, relecture, suppression, compactage, résistance aux pannes.
+//! Pack files: grouping, re-reading, deletion, compaction, crash resilience.
 
 use std::{
     fs,
@@ -77,7 +77,7 @@ fn small_chunks_move_into_packs_and_stay_fully_usable() {
     assert_eq!(
         before.loose_bytes + before.packed_bytes,
         after.loose_bytes + after.packed_bytes,
-        "mêmes octets de chunks"
+        "same chunk bytes"
     );
     assert_eq!(store.total_bytes().unwrap(), before.loose_bytes);
 
@@ -116,7 +116,7 @@ fn recent_and_large_chunks_are_left_alone() {
     let store = FsChunkStore::open(dir.path()).unwrap();
     fill(&store, 40, 1_000);
     let r = store.pack(&PackOptions::default(), all).unwrap();
-    assert_eq!(r.chunks_packed, 0, "tous sont récents");
+    assert_eq!(r.chunks_packed, 0, "all are recent");
     let r = store
         .pack(
             &PackOptions {
@@ -126,14 +126,14 @@ fn recent_and_large_chunks_are_left_alone() {
             all,
         )
         .unwrap();
-    assert_eq!(r.chunks_packed, 0, "tous sont plus gros que le seuil");
+    assert_eq!(r.chunks_packed, 0, "all are larger than the threshold");
     let few = tempfile::tempdir().unwrap();
     let s = FsChunkStore::open(few.path()).unwrap();
     fill(&s, 5, 100);
     assert_eq!(
         s.pack(&opts(), all).unwrap().packs_written,
         0,
-        "trop peu pour un pack"
+        "too few for a pack"
     );
 }
 
@@ -153,22 +153,22 @@ fn packs_survive_reopening_and_a_lost_or_stale_index() {
             assert_eq!(&store.get(id).unwrap(), b, "{label}");
         }
     };
-    check("réouverture");
+    check("reopening");
 
     let pack = pack_files(dir.path()).remove(0);
     let idx = pack.with_extension("idx");
     assert!(idx.exists());
     fs::remove_file(&idx).unwrap();
-    check("index perdu");
-    assert!(idx.exists(), "l'index est réécrit");
+    check("lost index");
+    assert!(idx.exists(), "the index is rewritten");
     let mut junk = fs::read(&idx).unwrap();
     for b in junk.iter_mut().skip(12 + 32).take(8) {
         *b = 0xff;
     }
     fs::write(&idx, junk).unwrap();
-    check("index incohérent");
-    fs::write(&idx, b"n'importe quoi").unwrap();
-    check("index illisible");
+    check("inconsistent index");
+    fs::write(&idx, b"anything at all").unwrap();
+    check("unreadable index");
 }
 
 #[test]
@@ -195,7 +195,7 @@ fn a_truncated_pack_keeps_the_complete_records_only() {
     for (id, b) in &data {
         match store.get(id) {
             Ok(got) => {
-                assert_eq!(&got, b, "jamais d'octets faux");
+                assert_eq!(&got, b, "never wrong bytes");
                 ok += 1;
             }
             Err(StorageError::NotFound(_)) => gone += 1,
@@ -229,17 +229,17 @@ fn a_flipped_bit_inside_a_pack_is_detected_and_never_returned() {
                 good += 1;
                 assert_eq!(&store.get(id).unwrap(), b);
             }
-            Integrity::Missing => panic!("un chunk ne disparaît pas"),
+            Integrity::Missing => panic!("a chunk does not vanish"),
         }
     }
     assert_eq!((bad, good), (1, 29));
-    assert_eq!(store.scan().unwrap().len(), 30, "il reste listé");
+    assert_eq!(store.scan().unwrap().len(), 30, "it stays listed");
     let victim = data
         .iter()
         .find(|(id, _)| store.verify(id).unwrap() == Integrity::Corrupted)
         .unwrap();
     assert!(store.delete(&victim.0).unwrap());
-    assert!(store.put(victim.0, &victim.1).unwrap(), "re-déposé, isolé");
+    assert!(store.put(victim.0, &victim.1).unwrap(), "re-stored, loose");
     assert_eq!(store.get(&victim.0).unwrap(), victim.1);
 }
 
@@ -256,7 +256,7 @@ fn deleting_packed_chunks_persists_after_a_flush_and_space_returns_on_compaction
         for (id, _) in &data[..60] {
             assert!(store.delete(id).unwrap());
             assert!(!store.has(id).unwrap());
-            assert!(!store.delete(id).unwrap(), "déjà supprimé");
+            assert!(!store.delete(id).unwrap(), "already deleted");
         }
         let s = store.stats().unwrap();
         assert_eq!((s.packed_chunks, s.pack_files), (20, 1));
@@ -267,7 +267,7 @@ fn deleting_packed_chunks_persists_after_a_flush_and_space_returns_on_compaction
     assert_eq!(
         store.stats().unwrap().packed_chunks,
         20,
-        "suppressions persistées"
+        "deletions persisted"
     );
     for (id, _) in &data[..60] {
         assert!(!store.has(id).unwrap());
@@ -309,7 +309,7 @@ fn readers_never_fail_while_packing_and_compacting_run() {
                         }
                         let got = store
                             .get(id)
-                            .expect("un chunk existant doit toujours se lire");
+                            .expect("an existing chunk must always be readable");
                         assert_eq!(&got, b);
                         reads += 1;
                     }
@@ -334,7 +334,7 @@ fn readers_survive_compaction_of_the_pack_they_are_reading() {
     let store = FsChunkStore::open(dir.path()).unwrap();
     let data = Arc::new(fill(&store, 400, 2_000));
     store.pack(&opts(), all).unwrap();
-    // Les 300 premiers sont supprimés pendant que d'autres threads lisent les 100 derniers.
+    // The first 300 are deleted while other threads read the last 100.
     let keep: Vec<_> = data[300..].to_vec();
     let stop = Arc::new(AtomicBool::new(false));
     let readers: Vec<_> = (0..3)
@@ -343,7 +343,7 @@ fn readers_survive_compaction_of_the_pack_they_are_reading() {
             std::thread::spawn(move || {
                 while !stop.load(Ordering::SeqCst) {
                     for (id, b) in &keep {
-                        assert_eq!(&store.get(id).expect("lisible pendant le compactage"), b);
+                        assert_eq!(&store.get(id).expect("readable during compaction"), b);
                     }
                 }
             })
@@ -399,18 +399,14 @@ fn a_crash_between_packing_and_cleanup_leaves_no_duplicates() {
     fs::create_dir_all(&loose).unwrap();
     fs::write(loose.join(&hex), &b0).unwrap();
 
-    assert_eq!(
-        store.ids().unwrap().len(),
-        30,
-        "pas de doublon dans la liste"
-    );
+    assert_eq!(store.ids().unwrap().len(), 30, "no duplicate in the list");
     assert_eq!(store.get(&id0).unwrap(), b0);
     assert!(store.delete(&id0).unwrap());
-    assert!(!store.has(&id0).unwrap(), "supprimé des deux endroits");
+    assert!(!store.has(&id0).unwrap(), "deleted from both places");
     assert_eq!(store.ids().unwrap().len(), 29);
 }
 
-/// Espace réellement alloué (blocs) et nombre de fichiers sous `dir`.
+/// Actually allocated space (blocks) and number of files under `dir`.
 #[cfg(unix)]
 fn allocated(dir: &Path) -> (u64, usize) {
     use std::os::unix::fs::MetadataExt;
@@ -436,7 +432,7 @@ fn allocated(dir: &Path) -> (u64, usize) {
 fn packing_saves_disk_space_and_files_for_small_chunks() {
     let dir = tempfile::tempdir().unwrap();
     let store = FsChunkStore::open(dir.path()).unwrap();
-    // Des petits chunks de 1 à 9 Kio: typiques de dossiers et de petits fichiers.
+    // Small chunks of 1 to 9 KiB: typical of folders and small files.
     let mut logical = 0u64;
     for i in 0..1_500u64 {
         let b = bytes(2 * i + 2, 1_000 + (i as usize * 7919) % 8_000);
@@ -447,7 +443,7 @@ fn packing_saves_disk_space_and_files_for_small_chunks() {
     store.pack(&opts(), all).unwrap();
     let (packed_bytes, packed_files) = allocated(dir.path());
     println!(
-        "1500 chunks ({} Kio utiles): {} fichiers / {} Kio alloués → {} fichiers / {} Kio alloués",
+        "1500 chunks ({} KiB useful): {} files / {} KiB allocated -> {} files / {} KiB allocated",
         logical / 1024,
         loose_files,
         loose_bytes / 1024,
@@ -456,15 +452,15 @@ fn packing_saves_disk_space_and_files_for_small_chunks() {
     );
     assert!(
         loose_files >= 1_500 && packed_files < 100,
-        "{loose_files} → {packed_files}"
+        "{loose_files} -> {packed_files}"
     );
     assert!(
         (packed_bytes as f64) < loose_bytes as f64 * 0.8,
-        "{loose_bytes} → {packed_bytes}"
+        "{loose_bytes} -> {packed_bytes}"
     );
     assert!(
         packed_bytes < logical + logical / 5,
-        "peu de surcoût: {packed_bytes} vs {logical}"
+        "little overhead: {packed_bytes} vs {logical}"
     );
 }
 
@@ -487,10 +483,10 @@ fn ids_after_pages_through_isolated_and_packed_chunks_in_order() {
     let dir = tempfile::tempdir().unwrap();
     let store = FsChunkStore::open(dir.path()).unwrap();
     let first = fill(&store, 120, 1_500);
-    store.pack(&opts(), all).unwrap(); // les 120 premiers passent en pack
+    store.pack(&opts(), all).unwrap(); // the first 120 go into a pack
     let second: Vec<_> = (200..300u64)
         .map(|i| store.put_bytes(&bytes(2 * i + 2, 2_000)).unwrap())
-        .collect(); // 100 isolés
+        .collect(); // 100 loose
     let mut expected: Vec<ChunkId> = first
         .iter()
         .map(|(id, _)| *id)
@@ -502,16 +498,16 @@ fn ids_after_pages_through_isolated_and_packed_chunks_in_order() {
     assert_eq!((st.packed_chunks, st.loose_chunks), (120, 100));
 
     for page in [1usize, 7, 50, 219, 220, 1000] {
-        assert_eq!(all_pages(&store, page), expected, "page de {page}");
+        assert_eq!(all_pages(&store, page), expected, "page of {page}");
     }
-    // Après un identifiant présent ou absent: strictement après.
+    // After an identifier that is present or absent: strictly after.
     let mid = expected[100];
     let (ids, more) = store.ids_after(Some(&mid), 5).unwrap();
     assert_eq!(ids, expected[101..106].to_vec());
     assert!(more);
     let (ids, more) = store.ids_after(Some(&expected[219]), 5).unwrap();
     assert!(ids.is_empty() && !more);
-    let absent = ChunkId::of(b"jamais stocke");
+    let absent = ChunkId::of(b"never stored");
     let (ids, _) = store.ids_after(Some(&absent), 1000).unwrap();
     assert_eq!(
         ids,
@@ -521,16 +517,16 @@ fn ids_after_pages_through_isolated_and_packed_chunks_in_order() {
             .filter(|i| *i > absent)
             .collect::<Vec<_>>()
     );
-    // Même liste que `ids()`.
+    // Same list as `ids()`.
     assert_eq!(store.ids().unwrap(), expected);
-    // Un chunk à la fois isolé et en pack n'apparaît qu'une fois.
+    // A chunk that is both loose and in a pack appears only once.
     let (id0, b0) = first[0].clone();
     let hex = id0.to_string();
     let loose = dir.path().join(&hex[0..2]).join(&hex[2..4]);
     fs::create_dir_all(&loose).unwrap();
     fs::write(loose.join(&hex), &b0).unwrap();
     assert_eq!(all_pages(&store, 13), expected);
-    // Magasin vide.
+    // Empty store.
     let empty = tempfile::tempdir().unwrap();
     let e = FsChunkStore::open(empty.path()).unwrap();
     assert_eq!(e.ids_after(None, 10).unwrap(), (vec![], false));

@@ -1,4 +1,4 @@
-//! Limites de débit et pauses, sur de vraies connexions.
+//! Rate limits and pauses, over real connections.
 
 mod common;
 
@@ -53,47 +53,47 @@ fn assert_between(took: Duration, lo: f64, hi: f64, what: &str) {
     let s = took.as_secs_f64();
     assert!(
         (lo..=hi).contains(&s),
-        "{what}: {s:.2} s (attendu {lo}–{hi} s)"
+        "{what}: {s:.2} s (expected {lo}-{hi} s)"
     );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn upload_limit_slows_what_a_node_serves() {
     let d = duo().await;
-    d.net_a.bandwidth().set(limited(Some(MIB as u64), None)); // Alice envoie à 1 Mio/s
+    d.net_a.bandwidth().set(limited(Some(MIB as u64), None)); // Alice sends at 1 MiB/s
     let data = blob(3 * MIB, 1);
     let id = d.alice.chunks.put_bytes(&data).unwrap();
     let t = Instant::now();
     let got = d.bob_to_alice.get_chunk(&id).await.unwrap().unwrap();
     assert_eq!(got, data);
-    assert_between(t.elapsed(), 2.4, 5.0, "3 Mio à 1 Mio/s montant");
+    assert_between(t.elapsed(), 2.4, 5.0, "3 MiB at 1 MiB/s upstream");
     d.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn download_limit_slows_what_a_node_receives() {
     let d = duo().await;
-    d.net_b.bandwidth().set(limited(None, Some(MIB as u64))); // Bob reçoit à 1 Mio/s
+    d.net_b.bandwidth().set(limited(None, Some(MIB as u64))); // Bob receives at 1 MiB/s
     let data = blob(3 * MIB, 2);
     let id = d.alice.chunks.put_bytes(&data).unwrap();
     let t = Instant::now();
     assert_eq!(d.bob_to_alice.get_chunk(&id).await.unwrap().unwrap(), data);
-    assert_between(t.elapsed(), 2.4, 5.0, "3 Mio à 1 Mio/s descendant");
+    assert_between(t.elapsed(), 2.4, 5.0, "3 MiB at 1 MiB/s downstream");
     d.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn limits_apply_to_uploads_in_both_roles() {
     let d = duo().await;
-    // Bob dépose chez Alice: limité par l'envoi de Bob…
+    // Bob uploads to Alice: limited by Bob's sending...
     d.net_b.bandwidth().set(limited(Some(MIB as u64), None));
     let up = blob(3 * MIB, 3);
     let id = ChunkId::of(&up);
     let t = Instant::now();
     d.bob_to_alice.put_chunk(id, &up).await.unwrap();
-    assert_between(t.elapsed(), 2.4, 5.0, "dépôt à 1 Mio/s");
+    assert_between(t.elapsed(), 2.4, 5.0, "upload at 1 MiB/s");
     d.net_b.bandwidth().set(Limits::UNLIMITED);
-    // …ou par la réception d'Alice.
+    // ...or by Alice's receiving.
     let up2 = blob(3 * MIB, 4);
     d.net_a.bandwidth().set(limited(None, Some(MIB as u64)));
     let t = Instant::now();
@@ -101,7 +101,7 @@ async fn limits_apply_to_uploads_in_both_roles() {
         .put_chunk(ChunkId::of(&up2), &up2)
         .await
         .unwrap();
-    assert_between(t.elapsed(), 2.4, 5.0, "dépôt reçu à 1 Mio/s");
+    assert_between(t.elapsed(), 2.4, 5.0, "received upload at 1 MiB/s");
     assert_eq!(d.alice.chunks.get(&id).unwrap(), up);
     d.shutdown().await;
 }
@@ -124,8 +124,8 @@ async fn limit_is_shared_by_all_connections() {
     let (x, y) = tokio::join!(pb.get_chunk(&id), pc.get_chunk(&id));
     assert_eq!(x.unwrap().unwrap(), data);
     assert_eq!(y.unwrap().unwrap(), data);
-    // 3 Mio au total pour 1 Mio/s partagé: ~2,75 s, pas 1,5 s.
-    assert_between(t.elapsed(), 2.3, 5.5, "deux clients, 1 Mio/s au total");
+    // 3 MiB in total for 1 MiB/s shared: ~2.75 s, not 1.5 s.
+    assert_between(t.elapsed(), 2.3, 5.5, "two clients, 1 MiB/s in total");
     for n in [net_a, net_b, net_c] {
         n.shutdown().await;
     }
@@ -134,7 +134,7 @@ async fn limit_is_shared_by_all_connections() {
 #[tokio::test(flavor = "multi_thread")]
 async fn limit_change_applies_to_a_transfer_in_progress() {
     let d = duo().await;
-    d.net_b.bandwidth().set(limited(None, Some(256 * 1024))); // 4 Mio: ~16 s
+    d.net_b.bandwidth().set(limited(None, Some(256 * 1024))); // 4 MiB: ~16 s
     let data = blob(4 * MIB, 6);
     let id = d.alice.chunks.put_bytes(&data).unwrap();
     let bandwidth = d.net_b.bandwidth().clone();
@@ -144,14 +144,14 @@ async fn limit_change_applies_to_a_transfer_in_progress() {
         bandwidth.set(Limits::UNLIMITED);
     });
     assert_eq!(d.bob_to_alice.get_chunk(&id).await.unwrap().unwrap(), data);
-    assert_between(t.elapsed(), 1.5, 8.0, "limite levée en cours de route");
+    assert_between(t.elapsed(), 1.5, 8.0, "limit lifted mid-transfer");
     d.shutdown().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn control_messages_are_not_throttled() {
     let d = duo().await;
-    d.net_a.bandwidth().set(limited(Some(1024), Some(1024))); // 1 Kio/s: quasi rien
+    d.net_a.bandwidth().set(limited(Some(1024), Some(1024))); // 1 KiB/s: next to nothing
     let t = Instant::now();
     for _ in 0..20 {
         d.bob_to_alice.have_chunks(&[]).await.unwrap();
@@ -166,7 +166,7 @@ async fn paused_directions_refuse_data_and_resume() {
     let data = blob(MIB, 7);
     let id = d.alice.chunks.put_bytes(&data).unwrap();
 
-    // Alice n'envoie plus: elle répond « occupée », mais reste joignable.
+    // Alice no longer sends: she answers "busy", but remains reachable.
     d.net_a.bandwidth().set(Limits {
         up: Rate::Paused,
         down: Rate::Unlimited,
@@ -185,9 +185,9 @@ async fn paused_directions_refuse_data_and_resume() {
     d.bob_to_alice
         .have_chunks(&[id])
         .await
-        .expect("les messages de contrôle passent encore");
+        .expect("control messages still go through");
 
-    // Alice ne reçoit plus.
+    // Alice no longer receives.
     d.net_a.bandwidth().set(Limits {
         up: Rate::Unlimited,
         down: Rate::Paused,
@@ -210,10 +210,10 @@ async fn paused_directions_refuse_data_and_resume() {
     );
     assert!(
         d.bob_to_alice.get_chunk(&id).await.unwrap().is_some(),
-        "l'envoi reste permis"
+        "sending is still allowed"
     );
 
-    // Bob suspend son propre envoi: refus local, sans toucher le réseau.
+    // Bob suspends his own sending: local refusal, without touching the network.
     d.net_b.bandwidth().set(Limits {
         up: Rate::Paused,
         down: Rate::Paused,
@@ -231,7 +231,7 @@ async fn paused_directions_refuse_data_and_resume() {
         "{err:?}"
     );
 
-    // Tout reprend.
+    // Everything resumes.
     d.net_b.bandwidth().set(Limits::UNLIMITED);
     assert_eq!(d.bob_to_alice.get_chunk(&id).await.unwrap().unwrap(), data);
     d.bob_to_alice

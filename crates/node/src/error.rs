@@ -4,27 +4,27 @@ use amana_library::LibraryError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum NodeError {
-    #[error("phrase secrète incorrecte, ou coffre corrompu")]
+    #[error("wrong passphrase, or corrupted vault")]
     WrongPassphrase,
-    #[error("ce répertoire contient déjà un nœud")]
+    #[error("this directory already contains a node")]
     AlreadyInitialized,
-    #[error("aucun nœud dans ce répertoire (lancez `amana init`)")]
+    #[error("no node in this directory (run `amana init`)")]
     NotInitialized,
-    #[error("le nœud est déjà utilisé par un autre processus")]
+    #[error("the node is already in use by another process")]
     Locked,
-    #[error("espace inconnu: {0}")]
+    #[error("unknown space: {0}")]
     NoSuchSpace(String),
-    #[error("un espace porte déjà ce nom: {0}")]
+    #[error("a space with this name already exists: {0}")]
     SpaceExists(String),
-    #[error("communauté inconnue: {0}")]
+    #[error("unknown community: {0}")]
     NoSuchCommunity(String),
-    #[error("une communauté porte déjà ce nom: {0}")]
+    #[error("a community with this name already exists: {0}")]
     CommunityExists(String),
-    #[error("valeur invalide: {0}")]
+    #[error("invalid value: {0}")]
     Invalid(String),
-    #[error("données locales corrompues: {0}")]
+    #[error("corrupted local data: {0}")]
     Corrupted(String),
-    #[error("réseau: {0}")]
+    #[error("network: {0}")]
     Network(String),
     #[error(transparent)]
     Library(#[from] LibraryError),
@@ -32,12 +32,12 @@ pub enum NodeError {
     Community(#[from] CommunityError),
     #[error(transparent)]
     Identity(#[from] IdentityError),
-    #[error("erreur d'entrée-sortie: {0}")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
 
 impl NodeError {
-    /// Code stable pour les clients (CLI, interface web).
+    /// Stable code for clients (CLI, web interface).
     pub fn code(&self) -> &'static str {
         match self {
             NodeError::WrongPassphrase => "wrong_passphrase",
@@ -62,7 +62,7 @@ impl NodeError {
 mod tests {
     use super::*;
 
-    /// Les codes sont un contrat avec les clients: on les fige, et chaque erreur a un message.
+    /// The codes are a contract with clients: they are frozen, and every error has a message.
     #[test]
     fn error_codes_are_stable_and_every_error_is_explained() {
         let cases: Vec<(NodeError, &str)> = vec![
@@ -83,7 +83,7 @@ mod tests {
                 NodeError::Library(LibraryError::InvalidPath("x".into())),
                 "invalid",
             ),
-            (NodeError::Io(std::io::Error::other("disque")), "internal"),
+            (NodeError::Io(std::io::Error::other("disk")), "internal"),
         ];
         for (error, code) in cases {
             assert_eq!(error.code(), code, "{error}");

@@ -1,17 +1,17 @@
-# Caddy termine le TLS (certificats Let's Encrypt automatiques) pour le service de rendez-vous, et
-# obtient aussi le certificat du relais (que le relais relit lui-même).
+# Caddy terminates TLS (automatic Let's Encrypt certificates) for the rendezvous service, and
+# also obtains the relay's certificate (which the relay re-reads itself).
 {
 	email {$ACME_EMAIL}
 }
 
 {$RENDEZVOUS_DOMAIN} {
 	encode zstd gzip
-	# Le service ne lit l'adresse du client que dans X-Forwarded-For, que Caddy renseigne.
+	# The service reads the client address only from X-Forwarded-For, which Caddy fills in.
 	reverse_proxy rendezvous:8080
 }
 
 {$RELAY_DOMAIN} {
-	# Ici, Caddy ne sert qu'à obtenir et renouveler le certificat. Le relais écoute lui-même sur
-	# 8443 (TCP) et 7842 (UDP).
-	respond "Relais Amana: https://{$RELAY_DOMAIN}:8443" 200
+	# Here, Caddy is only used to obtain and renew the certificate. The relay itself listens on
+	# 8443 (TCP) and 7842 (UDP).
+	respond "Amana relay: https://{$RELAY_DOMAIN}:8443" 200
 }

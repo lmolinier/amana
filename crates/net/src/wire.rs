@@ -1,15 +1,15 @@
-//! Format des messages: une requête par flux, un message par sens, précédé de sa longueur.
+//! Message format: one request per stream, one message per direction, prefixed by its length.
 //!
-//! Deux protections, pour les mauvais réseaux comme pour les pairs malveillants:
+//! Two protections, for bad networks as well as malicious peers:
 //!
-//! - **La taille est bornée avant d'allouer**: un pair ne peut pas nous faire réserver plus de
-//!   mémoire que la limite de la trame.
-//! - **Les délais mesurent la stagnation, pas la durée.** Un transfert lent mais vivant ne doit
-//!   pas échouer; un transfert immobile doit échouer vite. Chaque lecture ou écriture est donc
-//!   bornée par un délai d'*absence de progrès* (`stall`), pas par un délai total.
+//! - **Size is bounded before allocating**: a peer cannot make us reserve more memory than the
+//!   frame limit.
+//! - **Timeouts measure stagnation, not duration.** A slow but alive transfer must not fail; a
+//!   stalled transfer must fail fast. Each read or write is therefore bounded by a timeout on
+//!   *lack of progress* (`stall`), not by a total timeout.
 //!
-//! Les gros objets (chunks de plusieurs Mio) circulent **par morceaux reprenables**: en cas de
-//! coupure, on repart de l'octet où l'on s'est arrêté plutôt que de zéro.
+//! Large objects (multi-MiB chunks) travel **in resumable pieces**: after an interruption, we
+//! restart from the byte where we stopped rather than from zero.
 
 use std::time::Duration;
 
@@ -25,57 +25,57 @@ use tokio::{
 
 use crate::{Hello, NetError};
 
-/// Protocole applicatif négocié par ALPN pendant la connexion.
+/// Application protocol negotiated via ALPN during the connection.
 pub const ALPN: &[u8] = b"amana/1";
 pub const PROTOCOL_VERSION: u16 = 4;
 
-/// Trame maximale entre pairs authentifiés (un morceau de chunk + marge).
+/// Maximum frame between authenticated peers (one chunk piece + margin).
 pub const MAX_FRAME: usize = 4 * 1024 * 1024;
-/// Trame maximale avant authentification.
+/// Maximum frame before authentication.
 pub const MAX_HELLO_FRAME: usize = 256 * 1024;
-/// Taille d'un morceau de chunk. Petit: une coupure ne coûte qu'un morceau, et un lien lent
-/// progresse visiblement.
+/// Size of a chunk piece. Small: an interruption costs only one piece, and a slow link visibly
+/// makes progress.
 pub const PART_SIZE: usize = 512 * 1024;
-/// Taille maximale d'un chunk accepté (au-delà, refus: aucun chunk légitime n'est aussi gros).
+/// Maximum size of an accepted chunk (beyond it, refuse: no legitimate chunk is that big).
 pub const MAX_CHUNK_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_HAVE_IDS: usize = 4096;
-/// Identifiants par page de `ListHosted`, et par message `DropChunks`.
+/// Identifiers per `ListHosted` page, and per `DropChunks` message.
 pub const MAX_LIST_IDS: usize = 4096;
-/// Fenêtre maximale d'un défi de présence.
+/// Maximum window of a presence challenge.
 pub const MAX_PROOF_LEN: u32 = 256 * 1024;
 pub const MAX_HEADS_PER_MESSAGE: usize = 512;
 pub const MAX_ROSTER_UPDATES: usize = 10_000;
 
-/// Octets lus ou écrits entre deux vérifications de progression.
+/// Bytes read or written between two progress checks.
 const IO_SLICE: usize = 32 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Request {
-    /// Premier message d'une connexion, sur le premier flux.
+    /// First message of a connection, on the first stream.
     Hello(Hello),
-    /// Un morceau d'un chunk: octets `[offset, offset + max_len)`.
+    /// A piece of a chunk: bytes `[offset, offset + max_len)`.
     GetChunk {
         id: ChunkId,
         offset: u64,
         max_len: u32,
     },
-    /// Lesquels de ces chunks le pair héberge-t-il **pour nous** ? (Hôtes seulement.)
+    /// Which of these chunks does the peer host **for us**? (Hosts only.)
     HaveChunks {
         ids: Vec<ChunkId>,
     },
-    /// Un morceau d'un chunk à héberger. `offset` doit être l'endroit où en est l'hébergeur:
-    /// s'il en est ailleurs (reprise après une coupure), il répond où reprendre.
+    /// A piece of a chunk to host. `offset` must be where the host currently is: if it is
+    /// elsewhere (resuming after an interruption), it answers where to resume.
     PutChunk {
         id: ChunkId,
         total: u64,
         offset: u64,
         bytes: Vec<u8>,
     },
-    /// Dernière version de cet espace que le pair héberge **pour nous**. (Hôtes seulement.)
+    /// Latest version of this space that the peer hosts **for us**. (Hosts only.)
     HeadTip {
         space: SpaceId,
     },
-    /// Versions d'un espace de numéro strictement supérieur à `after_seq` (toutes si `None`).
+    /// Versions of a space with a number strictly greater than `after_seq` (all if `None`).
     GetHeads {
         space: SpaceId,
         after_seq: Option<u64>,
@@ -91,20 +91,20 @@ pub enum Request {
         updates: Vec<CommunityUpdate>,
     },
     HostingStatus,
-    /// Page des chunks que le pair héberge **pour nous**, par identifiant croissant, à partir de
-    /// `after` (exclu). (Hôtes seulement.)
+    /// Page of the chunks the peer hosts **for us**, by increasing identifier, starting after
+    /// `after` (exclusive). (Hosts only.)
     ListHosted {
         after: Option<ChunkId>,
         limit: u32,
     },
-    /// Demande à l'hébergeur d'oublier ces chunks, hébergés **pour nous** (ils ne sont plus
-    /// référencés par aucune de nos versions). Un chunk qu'il n'a pas est ignoré. (Hôtes seulement.)
+    /// Asks the host to forget these chunks, hosted **for us** (no longer referenced by any of
+    /// our versions). A chunk it does not have is ignored. (Hosts only.)
     DropChunks {
         ids: Vec<ChunkId>,
     },
-    /// Défi de présence: prouver qu'on détient **maintenant** les octets `[offset, offset+len)` de
-    /// ce chunk hébergé pour nous. La preuve dépend de `nonce` (tiré au hasard à chaque défi):
-    /// elle ne peut ni être précalculée ni rejouée. (Hôtes seulement.)
+    /// Presence challenge: prove that you hold **right now** the bytes `[offset, offset+len)` of
+    /// this chunk hosted for us. The proof depends on `nonce` (drawn at random for each
+    /// challenge): it can be neither precomputed nor replayed. (Hosts only.)
     Challenge {
         id: ChunkId,
         nonce: [u8; 32],
@@ -121,11 +121,11 @@ pub enum ErrorKind {
     Conflict,
     TooLarge,
     Internal,
-    /// Transferts suspendus (limite de débit à zéro ou plage horaire fermée): réessayer plus tard.
+    /// Transfers suspended (rate limit at zero or time window closed): retry later.
     Busy,
 }
 
-/// Un morceau de chunk et la taille totale du chunk.
+/// A chunk piece and the chunk's total size.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ChunkPart {
     pub total: u64,
@@ -133,33 +133,33 @@ pub struct ChunkPart {
     pub bytes: Vec<u8>,
 }
 
-/// Où en est un dépôt de chunk chez l'hébergeur.
+/// Progress of a chunk upload at the host.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PutProgress {
-    /// Prochain octet attendu par l'hébergeur.
+    /// Next byte expected by the host.
     pub next_offset: u64,
-    /// Le chunk est complet, vérifié et hébergé.
+    /// The chunk is complete, verified and hosted.
     pub complete: bool,
-    /// Il n'était pas hébergé avant ce dépôt (seulement significatif si `complete`).
+    /// It was not hosted before this upload (only meaningful if `complete`).
     pub newly: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Response {
     Hello(Hello),
-    /// Le morceau demandé, ou `None` si le pair n'a pas ce chunk.
+    /// The requested piece, or `None` if the peer does not have this chunk.
     Chunk(Option<ChunkPart>),
     Have(Vec<bool>),
     Put(PutProgress),
     Stored,
-    /// Réponse à un défi: la preuve, ou `None` si le chunk n'est pas (ou plus) hébergé intact.
+    /// Answer to a challenge: the proof, or `None` if the chunk is not (or no longer) hosted intact.
     Proof(Option<Hash>),
-    /// Une page d'identifiants hébergés; `more` s'il en reste après le dernier.
+    /// A page of hosted identifiers; `more` if any remain after the last.
     HostedList {
         ids: Vec<ChunkId>,
         more: bool,
     },
-    /// Nombre de chunks effectivement supprimés.
+    /// Number of chunks actually removed.
     Dropped(usize),
     Tip(Option<(u64, Hash)>),
     Heads(Vec<Head>),
@@ -187,8 +187,8 @@ impl Response {
     }
 }
 
-/// Écrit une trame. Chaque tranche doit passer en moins de `stall`: un pair qui ne lit plus
-/// (ou un lien coupé) fait échouer l'écriture au lieu de la bloquer indéfiniment.
+/// Writes a frame. Each slice must go through in less than `stall`: a peer that stops reading
+/// (or a severed link) makes the write fail instead of blocking it indefinitely.
 pub async fn write_frame<W, T>(writer: &mut W, value: &T, stall: Duration) -> Result<(), NetError>
 where
     W: AsyncWrite + Unpin,
@@ -213,7 +213,7 @@ where
     Ok(())
 }
 
-/// Lit une trame de `max` octets au plus. Chaque tranche doit arriver en moins de `stall`.
+/// Reads a frame of at most `max` bytes. Each slice must arrive in less than `stall`.
 pub async fn read_frame<R, T>(reader: &mut R, max: usize, stall: Duration) -> Result<T, NetError>
 where
     R: AsyncRead + Unpin,
@@ -282,7 +282,7 @@ mod tests {
     #[tokio::test]
     async fn oversized_frames_are_refused_before_allocation() {
         let (mut a, mut b) = tokio::io::duplex(64);
-        // Un pair annonce 3 Gio: on refuse sans lire ni allouer.
+        // A peer announces 3 GiB: we refuse without reading or allocating.
         a.write_all(&(3_000_000_000u32).to_be_bytes())
             .await
             .unwrap();
@@ -290,7 +290,7 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, NetError::TooLarge), "{err}");
-        // La limite d'avant authentification est plus stricte.
+        // The pre-authentication limit is stricter.
         let (mut a, mut b) = tokio::io::duplex(64);
         a.write_all(&((MAX_HELLO_FRAME + 1) as u32).to_be_bytes())
             .await
@@ -313,7 +313,7 @@ mod tests {
         let (mut a, mut b) = tokio::io::duplex(64);
         a.write_all(&100u32.to_be_bytes()).await.unwrap();
         a.write_all(&[1, 2, 3]).await.unwrap();
-        drop(a); // flux coupé en plein message
+        drop(a); // stream cut mid-message
         assert!(read_frame::<_, Request>(&mut b, MAX_FRAME, STALL)
             .await
             .is_err());
@@ -332,8 +332,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_trickling_peer_is_not_a_stalled_peer() {
-        // Le délai mesure l'absence de progrès, pas la durée: 12 tranches espacées de 120 ms
-        // (1,4 s au total) passent avec un délai de stagnation de 400 ms.
+        // The timeout measures lack of progress, not duration: 12 slices spaced 120 ms apart
+        // (1.4 s in total) pass with a stall timeout of 400 ms.
         let (mut a, mut b) = tokio::io::duplex(1 << 20);
         let payload = Response::Chunk(Some(ChunkPart {
             total: 400_000,
@@ -353,7 +353,7 @@ mod tests {
         let started = std::time::Instant::now();
         let got: Response = read_frame(&mut b, MAX_FRAME, Duration::from_millis(400))
             .await
-            .expect("un flux lent mais continu ne doit pas échouer");
+            .expect("a slow but continuous stream must not fail");
         writer.await.unwrap();
         assert!(started.elapsed() > Duration::from_millis(1000));
         assert!(matches!(got, Response::Chunk(Some(_))));
@@ -363,7 +363,7 @@ mod tests {
     async fn a_peer_that_stops_midway_times_out() {
         let (mut a, mut b) = tokio::io::duplex(1 << 16);
         a.write_all(&1000u32.to_be_bytes()).await.unwrap();
-        a.write_all(&[0u8; 100]).await.unwrap(); // puis plus rien, connexion ouverte
+        a.write_all(&[0u8; 100]).await.unwrap(); // then nothing more, connection left open
         let err = read_frame::<_, Request>(&mut b, MAX_FRAME, Duration::from_millis(300))
             .await
             .unwrap_err();

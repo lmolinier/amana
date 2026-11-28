@@ -1,7 +1,7 @@
-//! Plusieurs nœuds qui s'invitent et se partagent des espaces par jetons.
+//! Several nodes inviting each other and sharing spaces through tokens.
 //!
-//! Sans réseau, la réplication est simulée en copiant `chunks/` et `heads/` d'un nœud vers
-//! un autre: ce sont exactement les objets qu'un pair hébergerait.
+//! Without a network, replication is simulated by copying `chunks/` and `heads/` from one node
+//! to another: these are exactly the objects a peer would host.
 
 use std::{fs, path::Path};
 
@@ -54,7 +54,7 @@ impl Person {
     }
 }
 
-/// Simule la réplication: `to` reçoit les chunks et les versions de `from`.
+/// Simulates replication: `to` receives the chunks and versions of `from`.
 fn replicate(from: &Person, to: &Person) {
     for sub in ["chunks", "heads"] {
         copy_tree(&from.dir.path().join(sub), &to.dir.path().join(sub));
@@ -78,58 +78,58 @@ fn copy_tree(src: &Path, dst: &Path) {
     }
 }
 
-/// Alice fonde « Famille » et y admet `joiner` (avec confirmation de l'empreinte).
+/// Alice founds "Family" and admits `joiner` (with fingerprint confirmation).
 fn join_family(alice: &Person, joiner: &Person) {
-    let invite = alice.node().community_invite("Famille", 3600).unwrap();
+    let invite = alice.node().community_invite("Family", 3600).unwrap();
     let started = joiner.node().community_join(&invite.token).unwrap();
     let welcome = alice
         .node()
-        .community_admit("Famille", &started.token, &joiner.fingerprint())
+        .community_admit("Family", &started.token, &joiner.fingerprint())
         .unwrap();
     joiner.node().community_accept(&welcome.token).unwrap();
 }
 
-// ----- Communauté -----------------------------------------------------------------------
+// ----- Community -----------------------------------------------------------------------
 
 #[test]
 fn a_member_is_invited_admitted_and_accepted() {
     let (alice, bob) = (Person::new(), Person::new());
-    alice.node().found_community("Famille").unwrap();
+    alice.node().found_community("Family").unwrap();
 
-    let invite = alice.node().community_invite("Famille", 3600).unwrap();
+    let invite = alice.node().community_invite("Family", 3600).unwrap();
     assert!(invite.token.starts_with("amana-invite:"));
 
     let started = bob.node().community_join(&invite.token).unwrap();
     assert!(started.token.starts_with("amana-join:"));
-    assert_eq!(started.community, "Famille");
+    assert_eq!(started.community, "Family");
     assert_eq!(started.fingerprint, bob.fingerprint());
 
-    // L'administrateur voit l'empreinte à vérifier, puis admet.
+    // The administrator sees the fingerprint to verify, then admits.
     let info = alice.node().community_inspect_join(&started.token).unwrap();
     assert_eq!(info.fingerprint, bob.fingerprint());
-    assert_eq!(info.community.as_deref(), Some("Famille"));
+    assert_eq!(info.community.as_deref(), Some("Family"));
 
-    // Une empreinte différente (intermédiaire qui a substitué sa clé) bloque l'admission.
+    // A different fingerprint (an intermediary that substituted its key) blocks the admission.
     let eve = Person::new();
     let err = alice
         .node()
-        .community_admit("Famille", &started.token, &eve.fingerprint())
+        .community_admit("Family", &started.token, &eve.fingerprint())
         .unwrap_err();
     assert!(matches!(err, NodeError::Invalid(_)), "{err}");
-    assert_eq!(alice.node().community_members("Famille").unwrap().len(), 1);
+    assert_eq!(alice.node().community_members("Family").unwrap().len(), 1);
 
-    // La casse et les espaces de l'empreinte n'ont pas d'importance.
+    // Case and spaces in the fingerprint do not matter.
     let spaced = bob.fingerprint().to_uppercase().replace(' ', "  ");
     let welcome = alice
         .node()
-        .community_admit("Famille", &started.token, &spaced)
+        .community_admit("Family", &started.token, &spaced)
         .unwrap();
     let summary = bob.node().community_accept(&welcome.token).unwrap();
-    assert_eq!((summary.name.as_str(), summary.members), ("Famille", 2));
+    assert_eq!((summary.name.as_str(), summary.members), ("Family", 2));
     assert_eq!(summary.my_role, "member");
 
     for person in [&alice, &bob] {
-        let members = person.node().community_members("Famille").unwrap();
+        let members = person.node().community_members("Family").unwrap();
         assert_eq!(members.len(), 2);
         assert_eq!(members.iter().filter(|m| m.is_me).count(), 1);
         assert_eq!(members.iter().filter(|m| m.role == "admin").count(), 1);
@@ -139,44 +139,44 @@ fn a_member_is_invited_admitted_and_accepted() {
 #[test]
 fn an_invitation_is_single_use_and_cannot_be_replayed() {
     let (alice, bob, carol) = (Person::new(), Person::new(), Person::new());
-    alice.node().found_community("Famille").unwrap();
-    let invite = alice.node().community_invite("Famille", 3600).unwrap();
+    alice.node().found_community("Family").unwrap();
+    let invite = alice.node().community_invite("Family", 3600).unwrap();
 
     let bob_request = bob.node().community_join(&invite.token).unwrap();
     let carol_request = carol.node().community_join(&invite.token).unwrap();
     alice
         .node()
-        .community_admit("Famille", &bob_request.token, &bob.fingerprint())
+        .community_admit("Family", &bob_request.token, &bob.fingerprint())
         .unwrap();
-    // Même invitation, deuxième personne: refusée.
+    // Same invitation, second person: rejected.
     let err = alice
         .node()
-        .community_admit("Famille", &carol_request.token, &carol.fingerprint())
+        .community_admit("Family", &carol_request.token, &carol.fingerprint())
         .unwrap_err();
     assert!(
         matches!(err, NodeError::Community(CommunityError::UnknownInvitation)),
         "{err}"
     );
-    // Rejouer la demande de Bob: déjà consommée.
+    // Replaying Bob's request: already consumed.
     assert!(alice
         .node()
-        .community_admit("Famille", &bob_request.token, &bob.fingerprint())
+        .community_admit("Family", &bob_request.token, &bob.fingerprint())
         .is_err());
 }
 
 #[test]
 fn invitations_have_bounded_lifetimes() {
     let alice = Person::new();
-    alice.node().found_community("Famille").unwrap();
+    alice.node().found_community("Family").unwrap();
     for ttl in [0, 59, 31 * 24 * 3600] {
         assert!(matches!(
-            alice.node().community_invite("Famille", ttl),
+            alice.node().community_invite("Family", ttl),
             Err(NodeError::Invalid(_))
         ));
     }
-    assert!(alice.node().community_invite("Famille", 60).is_ok());
+    assert!(alice.node().community_invite("Family", 60).is_ok());
     assert!(matches!(
-        alice.node().community_invite("Inconnue", 3600),
+        alice.node().community_invite("Unknown", 3600),
         Err(NodeError::NoSuchCommunity(_))
     ));
 }
@@ -184,9 +184,9 @@ fn invitations_have_bounded_lifetimes() {
 #[test]
 fn only_administrators_invite() {
     let (alice, bob) = (Person::new(), Person::new());
-    alice.node().found_community("Famille").unwrap();
+    alice.node().found_community("Family").unwrap();
     join_family(&alice, &bob);
-    let err = bob.node().community_invite("Famille", 3600).unwrap_err();
+    let err = bob.node().community_invite("Family", 3600).unwrap_err();
     assert!(
         matches!(err, NodeError::Community(CommunityError::NotAdmin)),
         "{err}"
@@ -196,37 +196,37 @@ fn only_administrators_invite() {
 #[test]
 fn a_pending_join_survives_a_restart() {
     let (alice, mut bob) = (Person::new(), Person::new());
-    alice.node().found_community("Famille").unwrap();
-    let invite = alice.node().community_invite("Famille", 3600).unwrap();
+    alice.node().found_community("Family").unwrap();
+    let invite = alice.node().community_invite("Family", 3600).unwrap();
     let started = bob.node().community_join(&invite.token).unwrap();
     let welcome = alice
         .node()
-        .community_admit("Famille", &started.token, &bob.fingerprint())
+        .community_admit("Family", &started.token, &bob.fingerprint())
         .unwrap();
 
     bob.restart();
     assert!(bob.node().communities().is_empty());
     bob.node().community_accept(&welcome.token).unwrap();
     bob.restart();
-    assert_eq!(bob.node().communities()[0].name, "Famille");
+    assert_eq!(bob.node().communities()[0].name, "Family");
 }
 
 #[test]
 fn accepting_without_having_joined_is_refused() {
     let (alice, bob, carol) = (Person::new(), Person::new(), Person::new());
-    alice.node().found_community("Famille").unwrap();
-    let invite = alice.node().community_invite("Famille", 3600).unwrap();
+    alice.node().found_community("Family").unwrap();
+    let invite = alice.node().community_invite("Family", 3600).unwrap();
     let started = bob.node().community_join(&invite.token).unwrap();
     let welcome = alice
         .node()
-        .community_admit("Famille", &started.token, &bob.fingerprint())
+        .community_admit("Family", &started.token, &bob.fingerprint())
         .unwrap();
-    // Carol n'a jamais rejoint: le certificat de Bob ne lui sert à rien.
+    // Carol never joined: Bob's certificate is useless to her.
     assert!(matches!(
         carol.node().community_accept(&welcome.token),
         Err(NodeError::Invalid(_))
     ));
-    // Et Bob ne peut pas rejoindre deux fois.
+    // And Bob cannot join twice.
     bob.node().community_accept(&welcome.token).unwrap();
     assert!(matches!(
         bob.node().community_join(&invite.token),
@@ -237,26 +237,26 @@ fn accepting_without_having_joined_is_refused() {
 #[test]
 fn removal_is_propagated_by_roster_tokens() {
     let (alice, bob) = (Person::new(), Person::new());
-    alice.node().found_community("Famille").unwrap();
+    alice.node().found_community("Family").unwrap();
     join_family(&alice, &bob);
 
     let removal = alice
         .node()
-        .community_remove("Famille", &bob.id()[..8])
+        .community_remove("Family", &bob.id()[..8])
         .unwrap();
-    assert_eq!(alice.node().community_members("Famille").unwrap().len(), 1);
+    assert_eq!(alice.node().community_members("Family").unwrap().len(), 1);
 
-    // Bob importe la mise à jour: il se voit révoqué.
+    // Bob imports the update: he sees himself revoked.
     let report = bob
         .node()
-        .community_import("Famille", &removal.token)
+        .community_import("Family", &removal.token)
         .unwrap();
     assert_eq!((report.applied, report.rejected), (1, 0));
     assert_eq!(bob.node().communities()[0].my_role, "revoked");
-    // Importer deux fois ne change rien.
+    // Importing twice changes nothing.
     let again = bob
         .node()
-        .community_import("Famille", &removal.token)
+        .community_import("Family", &removal.token)
         .unwrap();
     assert_eq!(again.applied, 0);
 }
@@ -264,21 +264,21 @@ fn removal_is_propagated_by_roster_tokens() {
 #[test]
 fn removal_arguments_are_validated() {
     let (alice, bob) = (Person::new(), Person::new());
-    alice.node().found_community("Famille").unwrap();
+    alice.node().found_community("Family").unwrap();
     join_family(&alice, &bob);
     for bad in ["", "abc", "zzzzzzzz", "00000000"] {
         assert!(
             matches!(
-                alice.node().community_remove("Famille", bad),
+                alice.node().community_remove("Family", bad),
                 Err(NodeError::Invalid(_))
             ),
             "{bad:?}"
         );
     }
-    // Le fondateur ne peut pas être retiré.
+    // The founder cannot be removed.
     let err = alice
         .node()
-        .community_remove("Famille", &alice.id()[..8])
+        .community_remove("Family", &alice.id()[..8])
         .unwrap_err();
     assert!(
         matches!(
@@ -292,46 +292,46 @@ fn removal_arguments_are_validated() {
 #[test]
 fn rosters_synchronize_and_foreign_ones_are_rejected() {
     let (alice, bob, zoe) = (Person::new(), Person::new(), Person::new());
-    alice.node().found_community("Famille").unwrap();
+    alice.node().found_community("Family").unwrap();
     join_family(&alice, &bob);
-    zoe.node().found_community("Famille").unwrap();
+    zoe.node().found_community("Family").unwrap();
 
-    // L'annuaire d'Alice contient Bob; celui de Zoé (autre communauté) est refusé.
-    let export = alice.node().community_export("Famille").unwrap();
+    // Alice's roster contains Bob; Zoe's (another community) is rejected.
+    let export = alice.node().community_export("Family").unwrap();
     let report = bob
         .node()
-        .community_import("Famille", &export.token)
+        .community_import("Family", &export.token)
         .unwrap();
     assert_eq!(report.rejected, 0);
-    let foreign = zoe.node().community_export("Famille").unwrap();
+    let foreign = zoe.node().community_export("Family").unwrap();
     let report = bob
         .node()
-        .community_import("Famille", &foreign.token)
+        .community_import("Family", &foreign.token)
         .unwrap();
     assert_eq!((report.applied, report.rejected), (0, 1));
-    assert_eq!(bob.node().community_members("Famille").unwrap().len(), 2);
+    assert_eq!(bob.node().community_members("Family").unwrap().len(), 2);
 }
 
 #[test]
 fn tokens_of_the_wrong_kind_or_garbage_are_refused_clearly() {
     let (alice, bob) = (Person::new(), Person::new());
-    alice.node().found_community("Famille").unwrap();
-    let invite = alice.node().community_invite("Famille", 3600).unwrap();
+    alice.node().found_community("Family").unwrap();
+    let invite = alice.node().community_invite("Family", 3600).unwrap();
 
     let err = bob.node().community_accept(&invite.token).unwrap_err();
-    assert!(err.to_string().contains("une invitation"), "{err}");
-    for bad in ["", "n'importe quoi", "amana-invite:", "amana-invite:AAAA"] {
+    assert!(err.to_string().contains("an invitation"), "{err}");
+    for bad in ["", "anything", "amana-invite:", "amana-invite:AAAA"] {
         assert!(bob.node().community_join(bad).is_err(), "{bad:?}");
         assert!(bob.node().accept_grant(bad, None).is_err(), "{bad:?}");
         assert!(alice.node().community_inspect_join(bad).is_err(), "{bad:?}");
     }
-    // Une invitation tronquée (copie incomplète) est refusée sans effet.
+    // A truncated invitation (incomplete copy) is rejected with no effect.
     let truncated = &invite.token[..invite.token.len() - 20];
     assert!(bob.node().community_join(truncated).is_err());
     assert!(bob.node().communities().is_empty());
 }
 
-// ----- Partage d'espaces ----------------------------------------------------------------
+// ----- Space sharing ----------------------------------------------------------------
 
 #[test]
 fn a_space_is_shared_read_only() {
@@ -339,7 +339,7 @@ fn a_space_is_shared_read_only() {
     alice.node().create_space("photos").unwrap();
     alice
         .node()
-        .add_file("photos", "2026/ete.jpg", &b"soleil"[..])
+        .add_file("photos", "2026/summer.jpg", &b"sun"[..])
         .unwrap();
 
     let share = alice
@@ -356,24 +356,25 @@ fn a_space_is_shared_read_only() {
         .unwrap();
     assert!(!space.owned);
     replicate(&alice, &bob);
-    assert_eq!(bob.read("photos-alice", "2026/ete.jpg").unwrap(), b"soleil");
+    assert_eq!(bob.read("photos-alice", "2026/summer.jpg").unwrap(), b"sun");
     assert_eq!(bob.node().list("photos-alice", "2026").unwrap().len(), 1);
 
-    // Lecture seule.
+    // Read-only.
     assert!(matches!(
-        bob.node().add_file("photos-alice", "intrus.txt", &b"x"[..]),
+        bob.node()
+            .add_file("photos-alice", "intruder.txt", &b"x"[..]),
         Err(NodeError::Library(LibraryError::NotOwner))
     ));
     assert!(matches!(
-        bob.node().remove("photos-alice", "2026/ete.jpg"),
+        bob.node().remove("photos-alice", "2026/summer.jpg"),
         Err(NodeError::Library(LibraryError::NotOwner))
     ));
-    // Le partage n'est utile qu'à son destinataire.
+    // The share is only useful to its recipient.
     assert!(matches!(
         carol.node().accept_grant(&share.token, None),
         Err(NodeError::Library(LibraryError::GrantNotForYou))
     ));
-    // Pas de partage avec soi-même, ni d'identité qui n'en est pas une.
+    // No sharing with oneself, nor with something that is not an identity.
     assert!(alice
         .node()
         .share_space("photos", &alice.member_token(), false)
@@ -382,7 +383,7 @@ fn a_space_is_shared_read_only() {
         .node()
         .share_space("photos", "amana-member:AAAA", false)
         .is_err());
-    // Un espace reçu n'est pas à nous: on ne peut pas le repartager.
+    // A received space is not ours: it cannot be re-shared.
     assert!(matches!(
         bob.node()
             .share_space("photos-alice", &carol.member_token(), false),
@@ -401,7 +402,7 @@ fn accepting_the_same_grant_again_updates_instead_of_duplicating() {
     let first = bob.node().accept_grant(&share.token, Some("a")).unwrap();
     let second = bob
         .node()
-        .accept_grant(&share.token, Some("autre-nom"))
+        .accept_grant(&share.token, Some("other-name"))
         .unwrap();
     assert_eq!(first.name, second.name);
     assert_eq!(bob.node().spaces().len(), 1);
@@ -413,7 +414,7 @@ fn a_revoked_reader_loses_access_to_what_follows_and_the_others_keep_it() {
     alice.node().create_space("photos").unwrap();
     alice
         .node()
-        .add_file("photos", "avant.txt", &b"avant la rotation"[..])
+        .add_file("photos", "before.txt", &b"before the rotation"[..])
         .unwrap();
     for reader in [&bob, &carol] {
         let share = alice
@@ -428,11 +429,11 @@ fn a_revoked_reader_loses_access_to_what_follows_and_the_others_keep_it() {
     replicate(&alice, &bob);
     replicate(&alice, &carol);
     assert_eq!(
-        bob.read("photos", "avant.txt").unwrap(),
-        b"avant la rotation"
+        bob.read("photos", "before.txt").unwrap(),
+        b"before the rotation"
     );
 
-    // Alice retire Bob. Carol reçoit un nouveau partage; Bob rien.
+    // Alice removes Bob. Carol receives a new share; Bob gets nothing.
     assert!(matches!(
         alice.node().revoke_reader("photos", "zzzzzzzz"),
         Err(NodeError::Invalid(_))
@@ -449,24 +450,24 @@ fn a_revoked_reader_loses_access_to_what_follows_and_the_others_keep_it() {
 
     alice
         .node()
-        .add_file("photos", "apres.txt", &b"apres la rotation"[..])
+        .add_file("photos", "after.txt", &b"after the rotation"[..])
         .unwrap();
     replicate(&alice, &bob);
     replicate(&alice, &carol);
 
     carol.node().accept_grant(&regrants[0].token, None).unwrap();
     assert_eq!(
-        carol.read("photos", "apres.txt").unwrap(),
-        b"apres la rotation"
+        carol.read("photos", "after.txt").unwrap(),
+        b"after the rotation"
     );
     assert_eq!(
-        carol.read("photos", "avant.txt").unwrap(),
-        b"avant la rotation"
+        carol.read("photos", "before.txt").unwrap(),
+        b"before the rotation"
     );
     assert_eq!(carol.node().spaces()[0].epoch, 1);
 
-    // Bob ne lit plus la version courante, ni la nouvelle ni l'ancienne.
-    for path in ["apres.txt", "avant.txt"] {
+    // Bob can no longer read the current version, neither the new nor the old content.
+    for path in ["after.txt", "before.txt"] {
         assert!(
             matches!(
                 bob.read("photos", path),
@@ -484,28 +485,30 @@ fn sharing_survives_restarts_on_both_sides() {
     alice.node().create_space("photos").unwrap();
     alice
         .node()
-        .add_file("photos", "a.txt", &b"contenu"[..])
+        .add_file("photos", "a.txt", &b"content"[..])
         .unwrap();
     let share = alice
         .node()
         .share_space("photos", &bob.member_token(), false)
         .unwrap();
-    bob.node().accept_grant(&share.token, Some("recu")).unwrap();
+    bob.node()
+        .accept_grant(&share.token, Some("received"))
+        .unwrap();
     replicate(&alice, &bob);
 
     alice.restart();
     bob.restart();
     assert_eq!(alice.node().space_readers("photos").unwrap().len(), 1);
-    assert_eq!(bob.read("recu", "a.txt").unwrap(), b"contenu");
-    // Alice peut ensuite retirer Bob: ses lecteurs ont bien été mémorisés.
+    assert_eq!(bob.read("received", "a.txt").unwrap(), b"content");
+    // Alice can then remove Bob: her readers were persisted.
     assert!(alice.node().revoke_reader("photos", &bob.id()[..8]).is_ok());
 }
 
 #[test]
 fn nothing_secret_leaks_into_logs_or_errors() {
     let (alice, bob) = (Person::new(), Person::new());
-    alice.node().found_community("Famille").unwrap();
-    let invite = alice.node().community_invite("Famille", 3600).unwrap();
+    alice.node().found_community("Family").unwrap();
+    let invite = alice.node().community_invite("Family", 3600).unwrap();
     let body = invite.token.split_once(':').unwrap().1.to_string();
     let err = bob
         .node()
@@ -514,6 +517,6 @@ fn nothing_secret_leaks_into_logs_or_errors() {
         .to_string();
     assert!(
         !err.contains(&body[..40]),
-        "le jeton ne doit pas être répété dans l'erreur"
+        "the token must not be repeated in the error"
     );
 }

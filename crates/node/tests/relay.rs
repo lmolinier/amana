@@ -1,4 +1,4 @@
-//! Des nœuds complets reliés uniquement par un relais (aucun chemin direct possible).
+//! Full nodes connected only through a relay (no direct path possible).
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
@@ -59,13 +59,13 @@ fn nodes_without_direct_path_sync_through_the_relay() {
         Some(format!("{url}/").as_str())
     );
 
-    alice.node.found_community("Famille").unwrap();
-    let invite = alice.node.community_invite("Famille", 3600).unwrap();
+    alice.node.found_community("Family").unwrap();
+    let invite = alice.node.community_invite("Family", 3600).unwrap();
     let started = bob.node.community_join(&invite.token).unwrap();
     let fingerprint = bob.node.identity_info().unwrap().fingerprint;
     let welcome = alice
         .node
-        .community_admit("Famille", &started.token, &fingerprint)
+        .community_admit("Family", &started.token, &fingerprint)
         .unwrap();
     bob.node.community_accept(&welcome.token).unwrap();
 
@@ -75,7 +75,7 @@ fn nodes_without_direct_path_sync_through_the_relay() {
         .collect();
     alice
         .node
-        .add_file("docs", "gros.bin", file.as_slice())
+        .add_file("docs", "big.bin", file.as_slice())
         .unwrap();
     let grant = alice
         .node
@@ -87,19 +87,19 @@ fn nodes_without_direct_path_sync_through_the_relay() {
         .unwrap();
     bob.node.accept_grant(&grant.token, Some("docs")).unwrap();
 
-    // Bob ajoute Alice par son billet: adresse IPv4 inatteignable depuis IPv6, relais seul.
+    // Bob adds Alice by her ticket: IPv4 address unreachable from IPv6, relay only.
     let peer = bob
         .node
         .peer_add(&alice.node.net_info().unwrap().ticket)
         .unwrap();
-    assert_eq!(peer.path.as_deref(), Some("relais"));
+    assert_eq!(peer.path.as_deref(), Some("relay"));
 
     bob.node.pull_space("docs").unwrap();
     let mut out = Vec::new();
-    bob.node.read_file("docs", "gros.bin", &mut out).unwrap();
+    bob.node.read_file("docs", "big.bin", &mut out).unwrap();
     assert_eq!(out, file);
     let info = bob.node.net_info().unwrap();
-    assert_eq!(info.peers[0].path.as_deref(), Some("relais"));
+    assert_eq!(info.peers[0].path.as_deref(), Some("relay"));
 
     drop((alice, bob));
     rt.block_on(relay.shutdown()).unwrap();

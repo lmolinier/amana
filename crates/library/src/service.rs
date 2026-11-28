@@ -1,7 +1,7 @@
-//! Couche application de Library: les cas d'usage (ajouter, lire, lister, supprimer…).
+//! Application layer of Library: the use cases (add, read, list, remove...).
 //!
-//! `Library` orchestre le domaine (espaces, manifests, heads) à travers des ports
-//! (`ChunkStore`, `HeadStore`, `Clock`). Il ne contient aucune entrée-sortie propre.
+//! `Library` orchestrates the domain (spaces, manifests, heads) through ports
+//! (`ChunkStore`, `HeadStore`, `Clock`). It performs no I/O of its own.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -25,7 +25,7 @@ use crate::{
 const KIND_DIRECTORY: &[u8] = b"amana/v1/directory";
 const CHUNK_AAD: &[u8] = b"amana/v1/chunk";
 
-/// Paramètres du découpage par contenu (FastCDC).
+/// Parameters for content-defined chunking (FastCDC).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChunkingConfig {
     min: usize,
@@ -49,7 +49,7 @@ impl ChunkingConfig {
 }
 
 impl Default for ChunkingConfig {
-    /// 256 Kio minimum, 1 Mio en moyenne, 4 Mio maximum.
+    /// 256 KiB minimum, 1 MiB average, 4 MiB maximum.
     fn default() -> Self {
         Self {
             min: 256 * 1024,
@@ -59,7 +59,7 @@ impl Default for ChunkingConfig {
     }
 }
 
-/// Résumé d'un fichier.
+/// Summary of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileInfo {
     pub size: u64,
@@ -74,27 +74,27 @@ pub enum EntryKind {
     Directory,
 }
 
-/// Entrée listée dans un dossier.
+/// Entry listed in a folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryInfo {
     pub name: String,
     pub kind: EntryKind,
-    /// Taille, pour un fichier.
+    /// Size, for a file.
     pub size: Option<u64>,
     pub modified: Option<Timestamp>,
 }
 
-/// Une version de l'espace, telle que l'historique la présente.
+/// A version of the space, as the history presents it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeadInfo {
-    /// Identifiant de la version (à passer à `read_file_at`).
+    /// Identifier of the version (to pass to `read_file_at`).
     pub version: Hash,
     pub seq: u64,
     pub timestamp: Timestamp,
     pub author: MemberId,
 }
 
-/// Service applicatif de la bibliothèque.
+/// Application service of the library.
 pub struct Library {
     chunks: Arc<dyn ChunkStore>,
     heads: Arc<dyn HeadStore>,
@@ -117,12 +117,12 @@ impl Library {
         }
     }
 
-    // ----- Écriture -------------------------------------------------------------------
+    // ----- Writing -------------------------------------------------------------------
 
-    /// Ajoute ou remplace un fichier. Publie une nouvelle version de l'espace.
+    /// Adds or replaces a file. Publishes a new version of the space.
     ///
-    /// Les blocs identiques à ceux de la version précédente du même fichier ne sont ni
-    /// rechiffrés ni renvoyés: une petite modification coûte un ou deux chunks.
+    /// Blocks identical to those of the previous version of the same file are neither
+    /// re-encrypted nor re-sent: a small change costs one or two chunks.
     pub fn add_file(
         &self,
         space: &Space,
@@ -151,8 +151,8 @@ impl Library {
         Ok(info)
     }
 
-    /// Supprime un fichier ou un dossier (avec son contenu). L'ancienne version reste
-    /// lisible dans l'historique. Les chunks ne sont pas supprimés (nettoyage ultérieur).
+    /// Removes a file or a folder (with its contents). The old version remains readable
+    /// in the history. Chunks are not deleted (later garbage collection).
     pub fn remove(
         &self,
         space: &Space,
@@ -170,12 +170,12 @@ impl Library {
         self.commit(space, author, Some(&latest), new_root)
     }
 
-    /// Re-chiffre tous les dossiers avec la clé courante et publie une nouvelle version.
+    /// Re-encrypts all folders with the current key and publishes a new version.
     ///
-    /// À appeler après [`Space::revoke_reader`]. Les dossiers contiennent les clés des
-    /// chunks: tant qu'ils restent chiffrés avec l'ancienne époque, un lecteur retiré
-    /// (ou un nouveau lecteur sans l'historique) ne s'y retrouve pas. Coût proportionnel au
-    /// nombre de dossiers, pas à la taille des données.
+    /// To be called after [`Space::revoke_reader`]. Folders contain the chunk keys: as long
+    /// as they remain encrypted with the old epoch, a removed reader (or a new reader
+    /// without the history) cannot make sense of them. Cost is proportional to the number of
+    /// folders, not to the size of the data.
     pub fn reseal_tree(&self, space: &Space, author: &MemberIdentity) -> Result<(), LibraryError> {
         ensure_owner(space, author)?;
         let Some(latest) = self.latest_verified(space)? else {
@@ -195,9 +195,9 @@ impl Library {
         self.store_dir(space, &dir)
     }
 
-    // ----- Lecture --------------------------------------------------------------------
+    // ----- Reading --------------------------------------------------------------------
 
-    /// Écrit le contenu d'un fichier (dernière version) dans `out`.
+    /// Writes the content of a file (latest version) to `out`.
     pub fn read_file(
         &self,
         space: &Space,
@@ -210,7 +210,7 @@ impl Library {
         self.read_at_root(space, &head.body.root, path, out)
     }
 
-    /// Écrit le contenu d'un fichier tel qu'il était à une version donnée.
+    /// Writes the content of a file as it was at a given version.
     pub fn read_file_at(
         &self,
         space: &Space,
@@ -226,7 +226,7 @@ impl Library {
         self.read_at_root(space, &head.body.root, path, out)
     }
 
-    /// Liste un dossier (`""` pour la racine). Un espace encore vide est un dossier vide.
+    /// Lists a folder (`""` for the root). A still-empty space is an empty folder.
     pub fn list(&self, space: &Space, path: &str) -> Result<Vec<EntryInfo>, LibraryError> {
         let parsed = SpacePath::parse(path)?;
         let Some(head) = self.latest_verified(space)? else {
@@ -264,7 +264,7 @@ impl Library {
             .collect())
     }
 
-    /// Informations sur un fichier, sans le lire.
+    /// Information about a file, without reading it.
     pub fn stat(&self, space: &Space, path: &str) -> Result<FileInfo, LibraryError> {
         let parsed = SpacePath::parse(path)?;
         parsed.require_entry(path)?;
@@ -277,7 +277,7 @@ impl Library {
         }
     }
 
-    /// Chunks d'un fichier (dernière version), dans l'ordre. Sert à les précharger en parallèle.
+    /// Chunks of a file (latest version), in order. Used to prefetch them in parallel.
     pub fn file_chunks(&self, space: &Space, path: &str) -> Result<Vec<ChunkId>, LibraryError> {
         let parsed = SpacePath::parse(path)?;
         parsed.require_entry(path)?;
@@ -290,12 +290,12 @@ impl Library {
         }
     }
 
-    /// Tous les objets (dossiers et chunks de données) atteignables depuis la dernière version,
-    /// ou depuis **toutes** les versions (`all_versions`), sans doublon.
+    /// All objects (folders and data chunks) reachable from the latest version, or from
+    /// **all** versions (`all_versions`), without duplicates.
     ///
-    /// C'est ce que l'on réplique chez un hébergeur ou que l'on télécharge pour garder une copie
-    /// locale. Les versions dont les dossiers sont chiffrés avec une époque de clé que l'on ne
-    /// possède pas sont comptées par leur seul dossier racine.
+    /// This is what gets replicated to a host or downloaded to keep a local copy. Versions
+    /// whose folders are encrypted with a key epoch we do not hold are counted by their root
+    /// folder alone.
     pub fn reachable_chunks(
         &self,
         space: &Space,
@@ -304,9 +304,9 @@ impl Library {
         self.reachable_inner(space, all_versions, false)
     }
 
-    /// Comme [`Library::reachable_chunks`], mais un dossier absent du stockage est traité comme une
-    /// feuille au lieu d'être une erreur. Pour un espace lu à la demande, dont le cache local est
-    /// incomplet par nature.
+    /// Like [`Library::reachable_chunks`], but a folder missing from storage is treated as a
+    /// leaf instead of an error. For a space read on demand, whose local cache is incomplete
+    /// by nature.
     pub fn reachable_chunks_lenient(
         &self,
         space: &Space,
@@ -329,8 +329,8 @@ impl Library {
         self.reachable_chunks_of(space, &heads, lenient)
     }
 
-    /// Chunks atteignables depuis ces versions-là seulement (par exemple celles que la politique
-    /// de rétention conserve). Voir [`Library::reachable_chunks_lenient`] pour `lenient`.
+    /// Chunks reachable from those versions only (for example those the retention policy
+    /// keeps). See [`Library::reachable_chunks_lenient`] for `lenient`.
     pub fn reachable_chunks_of(
         &self,
         space: &Space,
@@ -379,7 +379,7 @@ impl Library {
         Ok(())
     }
 
-    /// Historique des versions, de la plus ancienne à la plus récente.
+    /// Version history, from oldest to newest.
     pub fn history(&self, space: &Space) -> Result<Vec<HeadInfo>, LibraryError> {
         let mut out = Vec::new();
         for head in self.heads.history(&space.id())? {
@@ -394,7 +394,7 @@ impl Library {
         Ok(out)
     }
 
-    // ----- Détails: fichiers ----------------------------------------------------------
+    // ----- Details: files ----------------------------------------------------------
 
     fn ingest(
         &self,
@@ -479,14 +479,14 @@ impl Library {
             written += plain.len() as u64;
         }
         if written != record.size || hasher.finalize() != record.content_hash {
-            return Err(LibraryError::Corrupted(format!("fichier {path}")));
+            return Err(LibraryError::Corrupted(format!("file {path}")));
         }
         Ok(file_info(&record))
     }
 
-    // ----- Détails: arbre de dossiers -------------------------------------------------
+    // ----- Details: folder tree -------------------------------------------------
 
-    /// Retrouve un nœud depuis un dossier racine.
+    /// Finds a node starting from a root folder.
     fn lookup(
         &self,
         space: &Space,
@@ -517,8 +517,8 @@ impl Library {
         Ok(Node::Dir(dir_id))
     }
 
-    /// Copie sur écriture: remplace (`Some`) ou retire (`None`) le nœud au bout du chemin,
-    /// réécrit les dossiers traversés, et renvoie le nouvel identifiant du dossier de départ.
+    /// Copy-on-write: replaces (`Some`) or removes (`None`) the node at the end of the path,
+    /// rewrites the folders traversed, and returns the new identifier of the starting folder.
     fn set_node(
         &self,
         space: &Space,
@@ -532,7 +532,7 @@ impl Library {
         };
         let (name, rest) = components
             .split_first()
-            .expect("set_node reçoit au moins un composant");
+            .expect("set_node receives at least one component");
 
         if rest.is_empty() {
             match node {
@@ -575,7 +575,7 @@ impl Library {
         Ok(id)
     }
 
-    // ----- Détails: heads -------------------------------------------------------------
+    // ----- Details: heads -------------------------------------------------------------
 
     fn verify_head(&self, space: &Space, head: &Head) -> Result<(), LibraryError> {
         if head.body.space != space.id() {

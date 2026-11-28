@@ -1,8 +1,8 @@
-//! Adaptateur **système de fichiers** du port [`amana_storage::ChunkStore`].
+//! **Filesystem** adapter for the [`amana_storage::ChunkStore`] port.
 //!
-//! Un fichier par chunk rangé par préfixe du hash, plus des **packs** pour les petits chunks.
-//! Tout ce qui touche au disque est ici: le domaine (`library`, `community`…) ne dépend que du
-//! port, jamais de cet adaptateur. Seul le nœud (`amana-node`) le câble.
+//! One file per chunk, filed by hash prefix, plus **packs** for small chunks.
+//! Everything that touches the disk is here: the domain (`library`, `community`...) only depends
+//! on the port, never on this adapter. Only the node (`amana-node`) wires it up.
 
 mod fs;
 mod pack;

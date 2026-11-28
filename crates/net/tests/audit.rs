@@ -1,5 +1,4 @@
-//! Défis de présence: un hébergeur prouve qu'il détient les octets, et seulement pour le
-//! propriétaire concerné.
+//! Presence challenges: a host proves it holds the bytes, and only for the owner concerned.
 
 mod common;
 
@@ -32,19 +31,19 @@ async fn a_host_proves_it_holds_the_bytes() {
             offset,
             &data[offset as usize..][..len as usize],
         );
-        assert_eq!(proof, Some(expected), "fenêtre {offset}+{len}");
+        assert_eq!(proof, Some(expected), "window {offset}+{len}");
     }
 
-    // Un nonce neuf donne une autre preuve: une réponse ancienne ne sert à rien.
+    // A fresh nonce gives a different proof: an old answer is useless.
     let first = peer.challenge(id, [1; 32], 0, 4096).await.unwrap();
     let second = peer.challenge(id, [2; 32], 0, 4096).await.unwrap();
     assert!(first.is_some() && first != second);
 
-    // Un chunk que l'hébergeur n'a pas: pas de preuve.
-    let absent = ChunkId::of(b"jamais envoye");
+    // A chunk the host does not have: no proof.
+    let absent = ChunkId::of(b"never sent");
     assert_eq!(peer.challenge(absent, [1; 32], 0, 16).await.unwrap(), None);
 
-    // Fenêtres invalides: refusées.
+    // Invalid windows: rejected.
     for (offset, len) in [(0u64, 0u32), (999_999, 2), (u64::MAX, 16), (0, 262_145)] {
         let err = peer.challenge(id, [1; 32], offset, len).await.unwrap_err();
         assert!(
@@ -77,7 +76,7 @@ async fn a_host_cannot_be_challenged_about_another_members_data() {
     let id = ChunkId::of(&data);
     pa.put_chunk(id, &data).await.unwrap();
     assert!(pa.challenge(id, [1; 32], 0, 100).await.unwrap().is_some());
-    // Carol ne peut pas apprendre si Alice y a déposé ce chunk, ni en tirer une preuve.
+    // Carol cannot learn whether Alice stored this chunk there, nor derive a proof from it.
     assert_eq!(pc.challenge(id, [1; 32], 0, 100).await.unwrap(), None);
     for n in [net_h, net_a, net_c] {
         n.shutdown().await;
@@ -98,7 +97,7 @@ async fn a_host_that_lost_the_bytes_cannot_answer() {
         .await
         .unwrap()
         .is_some());
-    host.chunks.delete(&id).unwrap(); // disque perdu côté hébergeur
+    host.chunks.delete(&id).unwrap(); // disk lost on the host side
     assert_eq!(peer.challenge(id, [9; 32], 0, 1000).await.unwrap(), None);
     let _ = challenge_window(0, 0.0);
     net_h.shutdown().await;
@@ -129,7 +128,7 @@ async fn hosted_chunks_can_be_listed_and_dropped_by_their_owner_only() {
         .unwrap();
     ids.sort();
 
-    // Pagination: triée, complète, sans les chunks des autres.
+    // Pagination: sorted, complete, without other members' chunks.
     let mut seen = Vec::new();
     let mut after = None;
     loop {
@@ -143,13 +142,13 @@ async fn hosted_chunks_can_be_listed_and_dropped_by_their_owner_only() {
     }
     assert_eq!(seen, ids);
 
-    // Carol ne peut pas supprimer ce qui est hébergé pour Alice.
+    // Carol cannot delete what is hosted for Alice.
     assert_eq!(pc.drop_chunks(ids.clone()).await.unwrap(), 0);
     assert_eq!(pa.list_hosted(None, 100).await.unwrap().0.len(), 25);
 
-    // Alice supprime une partie; ce qui n'existe pas est ignoré.
+    // Alice deletes some; what does not exist is ignored.
     let mut to_drop = ids[..10].to_vec();
-    to_drop.push(ChunkId::of(b"inconnu"));
+    to_drop.push(ChunkId::of(b"unknown"));
     assert_eq!(pa.drop_chunks(to_drop).await.unwrap(), 10);
     assert_eq!(
         pa.list_hosted(None, 100).await.unwrap().0,
@@ -157,7 +156,7 @@ async fn hosted_chunks_can_be_listed_and_dropped_by_their_owner_only() {
     );
     assert_eq!(pa.have_chunks(&ids[..3]).await.unwrap(), vec![false; 3]);
 
-    // Les chunks de Carol sont intacts, et les messages démesurés sont refusés.
+    // Carol's chunks are intact, and oversized messages are rejected.
     assert_eq!(pc.list_hosted(None, 100).await.unwrap().0.len(), 1);
     let flood = vec![ChunkId::of(b"x"); 5000];
     assert!(pa.drop_chunks(flood).await.is_err());

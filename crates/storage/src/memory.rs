@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Mutex};
 
 use crate::{ChunkId, ChunkStore, StorageError};
 
-/// Stockage en mémoire, pour les tests et les démonstrations.
+/// In-memory storage, for tests and demos.
 #[derive(Debug, Default)]
 pub struct MemoryChunkStore {
     chunks: Mutex<HashMap<ChunkId, Vec<u8>>>,
@@ -21,14 +21,14 @@ impl MemoryChunkStore {
         self.len() == 0
     }
 
-    /// Remplace brutalement le contenu d'un chunk (tests de corruption uniquement).
+    /// Brutally replaces a chunk's contents (corruption tests only).
     #[cfg(any(test, feature = "test-util"))]
     pub fn corrupt(&self, id: &ChunkId, bytes: Vec<u8>) {
         self.lock().insert(*id, bytes);
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<ChunkId, Vec<u8>>> {
-        self.chunks.lock().expect("verrou du stockage empoisonné")
+        self.chunks.lock().expect("storage lock poisoned")
     }
 }
 
@@ -77,8 +77,8 @@ mod tests {
     #[test]
     fn corruption_is_detected_on_read() {
         let store = MemoryChunkStore::new();
-        let id = store.put_bytes(b"bon").unwrap();
-        store.corrupt(&id, b"mauvais".to_vec());
+        let id = store.put_bytes(b"good").unwrap();
+        store.corrupt(&id, b"bad".to_vec());
         assert!(matches!(store.get(&id), Err(StorageError::Corrupted(_))));
     }
 }

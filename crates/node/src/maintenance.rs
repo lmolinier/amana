@@ -1,18 +1,18 @@
-//! Entretien du stockage: vérification d'intégrité en tâche de fond (scrub) et nettoyage des chunks
-//! orphelins (GC).
+//! Storage maintenance: background integrity check (scrub) and garbage collection of orphan
+//! chunks (GC).
 //!
-//! Principes:
+//! Principles:
 //!
-//! - **Les ressources sont bornées.** Toute lecture de fichier « paie » sa taille au budget disque
-//!   (`DiskBudget`, 20 Mio/s par défaut, réglable ou en pause); un seul thread travaille; il
-//!   s'efface devant le trafic réseau en cours. Le hash coûte autant que la lecture: borner les
-//!   octets lus borne aussi le CPU.
-//! - **Reprenable.** Le curseur est enregistré (`state/maintenance.json`): un redémarrage reprend
-//!   la passe où elle en était au lieu de tout relire.
-//! - **Réparer, pas seulement signaler.** Un chunk local altéré est supprimé puis récupéré chez
-//!   un pair; un chunk hébergé altéré est supprimé, son propriétaire le renverra (audit).
-//! - **Le nettoyage n'efface jamais dans le doute.** Si un seul de nos espaces ne peut pas être
-//!   parcouru en local, on abandonne sans rien supprimer.
+//! - **Resources are bounded.** Every file read "pays" its size to the disk budget
+//!   (`DiskBudget`, 20 MiB/s by default, adjustable or paused); a single thread works; it
+//!   yields to ongoing network traffic. Hashing costs as much as reading: bounding the
+//!   bytes read also bounds the CPU.
+//! - **Resumable.** The cursor is saved (`state/maintenance.json`): a restart resumes
+//!   the pass where it left off instead of re-reading everything.
+//! - **Repair, not just report.** A tampered local chunk is deleted then fetched from
+//!   a peer; a tampered hosted chunk is deleted, its owner will send it again (audit).
+//! - **Garbage collection never deletes when in doubt.** If even one of our spaces cannot be
+//!   traversed locally, we give up without deleting anything.
 
 use std::{
     collections::HashSet,
@@ -40,13 +40,13 @@ use crate::{
 };
 
 pub(crate) const MAINTENANCE_FILE: &str = "maintenance.json";
-/// Chunks vérifiés entre deux enregistrements du curseur.
+/// Chunks verified between two cursor saves.
 const STEP_CHUNKS: usize = 200;
-/// Octets de trafic réseau, entre deux pas, au-delà desquels la vérification cède la place.
+/// Bytes of network traffic, between two steps, beyond which the check yields.
 const FOREGROUND_BYTES: u64 = 256 * 1024;
 const FOREGROUND_YIELD: Duration = Duration::from_secs(1);
 const MAX_UNREPAIRED: usize = 1000;
-/// Grâce par défaut avant de supprimer un chunk orphelin.
+/// Default grace period before deleting an orphan chunk.
 pub const DEFAULT_GC_GRACE: Duration = Duration::from_secs(3600);
 
 fn now_secs() -> u64 {
@@ -56,28 +56,28 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Où en est la vérification d'intégrité.
+/// Progress of the integrity check.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScrubStatus {
     pub in_progress: bool,
-    /// Début de la passe en cours ou de la dernière passe (secondes Unix).
+    /// Start of the current pass or of the last pass (Unix seconds).
     pub cycle_started: Option<u64>,
-    /// Fin de la dernière passe complète.
+    /// End of the last complete pass.
     pub last_completed: Option<u64>,
-    /// Chunks relus et octets lus pendant cette passe.
+    /// Chunks re-read and bytes read during this pass.
     pub checked: u64,
     pub bytes: u64,
-    /// Chunks dont le hash ne correspondait plus à leur nom.
+    /// Chunks whose hash no longer matched their name.
     pub corrupt: u64,
-    /// Chunks locaux abîmés ou absents puis récupérés chez un pair.
+    /// Local chunks damaged or missing, then fetched from a peer.
     pub repaired: u64,
-    /// Chunks hébergés pour les autres, abîmés et supprimés (leur propriétaire les renverra).
+    /// Chunks hosted for others, damaged and deleted (their owner will send them again).
     pub hosted_dropped: u64,
-    /// Chunks de nos espaces qui manquaient en local (fichier disparu).
+    /// Chunks of our spaces that were missing locally (file gone).
     pub missing_reachable: u64,
-    /// Chunks locaux perdus que personne n'a pu nous rendre: **à traiter**.
+    /// Lost local chunks that nobody could return to us: **to be handled**.
     pub unrepaired: Vec<String>,
-    /// Erreur rencontrée en parcourant nos espaces (dossier introuvable nulle part).
+    /// Error encountered while traversing our spaces (folder not found anywhere).
     pub presence_error: Option<String>,
 }
 
@@ -94,22 +94,22 @@ pub(crate) struct MaintenanceFile {
     last_gc: Option<GcReport>,
 }
 
-/// État affiché par `amana verify`.
+/// State displayed by `amana verify`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MaintenanceStatus {
     pub scrub: ScrubStatus,
-    /// Débit disque des tâches de fond.
+    /// Disk rate of background tasks.
     pub disk_rate: RateSpec,
-    /// Octets lus par les tâches de fond depuis le démarrage.
+    /// Bytes read by background tasks since startup.
     pub disk_bytes: u64,
     pub last_gc: Option<GcReport>,
 }
 
-/// Réglages de l'entretien automatique.
+/// Settings for automatic maintenance.
 #[derive(Clone, Debug)]
 pub struct MaintenanceOptions {
-    /// Délai entre deux passes complètes de vérification (`ZERO`: pas de vérification
-    /// automatique).
+    /// Delay between two complete integrity-check passes (`ZERO`: no automatic
+    /// check).
     pub scrub_interval: Duration,
 }
 
@@ -123,11 +123,11 @@ impl Default for MaintenanceOptions {
 
 #[derive(Clone, Debug)]
 pub struct GcOptions {
-    /// Compter sans rien supprimer.
+    /// Count without deleting anything.
     pub dry_run: bool,
-    /// Ne pas supprimer ce qui est arrivé depuis moins longtemps que cela.
+    /// Do not delete what arrived more recently than this.
     pub grace: Duration,
-    /// Demander aussi aux hébergeurs d'oublier ce qui n'est plus référencé par nos espaces.
+    /// Also ask hosts to forget what is no longer referenced by our spaces.
     pub hosted: bool,
 }
 
@@ -154,16 +154,16 @@ pub struct HostGc {
 pub struct GcReport {
     pub dry_run: bool,
     pub at: u64,
-    /// Chunks locaux référencés par au moins une version d'un de nos espaces.
+    /// Local chunks referenced by at least one version of one of our spaces.
     pub referenced: usize,
     pub local_orphans: usize,
     pub local_bytes: u64,
-    /// Orphelins trop récents pour être supprimés (délai de grâce).
+    /// Orphans too recent to be deleted (grace period).
     pub skipped_recent: usize,
-    /// Cache de lecture (chunks d'espaces d'autres membres) avant éviction, en octets.
+    /// Read cache (chunks of other members' spaces) before eviction, in bytes.
     #[serde(default)]
     pub cache_bytes: u64,
-    /// Chunks de cache évincés pour respecter la taille maximale, et leur taille.
+    /// Cache chunks evicted to respect the maximum size, and their size.
     #[serde(default)]
     pub cache_evicted: usize,
     #[serde(default)]
@@ -171,7 +171,7 @@ pub struct GcReport {
     pub hosts: Vec<HostGc>,
 }
 
-/// Ce qu'une passe de regroupement en packs a fait (stockage local et hébergé confondus).
+/// What a pack-grouping pass did (local and hosted storage combined).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackSummary {
     pub chunks_packed: usize,
@@ -193,7 +193,7 @@ impl PackSummary {
     }
 }
 
-/// Occupation d'un stockage: chunks isolés et chunks en packs.
+/// Occupancy of a storage: standalone chunks and chunks in packs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StorageSummary {
     pub loose_chunks: usize,
@@ -201,7 +201,7 @@ pub struct StorageSummary {
     pub packed_chunks: usize,
     pub packed_bytes: u64,
     pub pack_files: usize,
-    /// Octets morts dans les packs, rendus au disque par le prochain compactage.
+    /// Dead bytes in packs, returned to the disk by the next compaction.
     pub dead_bytes: u64,
 }
 
@@ -218,7 +218,7 @@ impl StorageSummary {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PackInfo {
-    /// Ce que cette passe a fait (rien si `stats_only`).
+    /// What this pass did (nothing if `stats_only`).
     pub done: PackSummary,
     pub stats_only: bool,
     pub local: StorageSummary,
@@ -230,12 +230,12 @@ enum Target {
     Hosted(Arc<Hosted>),
 }
 
-/// Une passe de vérification en cours: les stockages à parcourir et la position dans le courant.
+/// An integrity-check pass in progress: the storages to traverse and the position in the current one.
 struct ScrubPlan {
     targets: Vec<(String, Target)>,
     next_target: usize,
     current: Option<CurrentStore>,
-    /// Curseur enregistré d'une passe interrompue (pour reprendre après un redémarrage).
+    /// Saved cursor of an interrupted pass (to resume after a restart).
     resume: Option<Cursor>,
 }
 
@@ -253,7 +253,7 @@ enum Step {
 }
 
 impl Node {
-    // ----- Persistance ----------------------------------------------------------------
+    // ----- Persistence ----------------------------------------------------------------
 
     pub(crate) fn load_maintenance(dir: &Path) -> MaintenanceFile {
         fs::read(dir.join("state").join(MAINTENANCE_FILE))
@@ -268,15 +268,15 @@ impl Node {
         }
     }
 
-    /// Précision de la date de dernière utilisation des chunks (5 min par défaut). Les tests la
-    /// ramènent à zéro.
+    /// Precision of the last-use date of chunks (5 min by default). Tests
+    /// bring it down to zero.
     #[doc(hidden)]
     pub fn set_use_granularity(&self, granularity: Duration) {
         self.local_chunks.set_touch_granularity(granularity);
     }
 
     pub fn maintenance_status(&self) -> MaintenanceStatus {
-        let file = self.maint.lock().expect("verrou de l'entretien");
+        let file = self.maint.lock().expect("maintenance lock");
         MaintenanceStatus {
             scrub: file.scrub.clone(),
             disk_rate: self.budget.rate(),
@@ -285,14 +285,14 @@ impl Node {
         }
     }
 
-    /// Débit disque issu de la politique (défaut: 20 Mio/s).
+    /// Disk rate derived from the policy (default: 20 MiB/s).
     pub(crate) fn disk_rate_from(policy: &crate::schedule::BandwidthPolicy) -> RateSpec {
         policy.disk.unwrap_or(RateSpec::Limited {
             bytes_per_sec: DEFAULT_DISK_RATE,
         })
     }
 
-    // ----- Vérification d'intégrité ---------------------------------------------------
+    // ----- Integrity check ------------------------------------------------------------
 
     fn targets(&self) -> Vec<(String, Target)> {
         let mut out = vec![("local".to_string(), Target::Local)];
@@ -308,7 +308,7 @@ impl Node {
 
     fn scrub_begin(&self) {
         {
-            let mut file = self.maint.lock().expect("verrou de l'entretien");
+            let mut file = self.maint.lock().expect("maintenance lock");
             let (last_completed, unrepaired) = (
                 file.scrub.last_completed,
                 std::mem::take(&mut file.scrub.unrepaired),
@@ -328,19 +328,19 @@ impl Node {
     }
 
     fn scrub_finish(&self) {
-        let mut file = self.maint.lock().expect("verrou de l'entretien");
+        let mut file = self.maint.lock().expect("maintenance lock");
         file.scrub.in_progress = false;
         file.scrub.last_completed = Some(now_secs());
         file.cursor = None;
         self.save_maintenance(&file);
     }
 
-    /// Tente de nouveau de récupérer les chunks que l'on n'avait pas pu rendre.
+    /// Tries again to fetch the chunks that could not be returned earlier.
     fn retry_unrepaired(&self) {
         let pending: Vec<String> = self
             .maint
             .lock()
-            .expect("verrou de l'entretien")
+            .expect("maintenance lock")
             .scrub
             .unrepaired
             .clone();
@@ -350,7 +350,7 @@ impl Node {
             };
             let was_present = self.local_chunks.has(&id).unwrap_or(false);
             if was_present || self.repair_local(&id) {
-                let mut file = self.maint.lock().expect("verrou de l'entretien");
+                let mut file = self.maint.lock().expect("maintenance lock");
                 file.scrub.unrepaired.retain(|h| *h != hex);
                 if !was_present {
                     file.scrub.repaired += 1;
@@ -359,14 +359,14 @@ impl Node {
         }
     }
 
-    /// Récupère un chunk local chez un pair et le range.
+    /// Fetches a local chunk from a peer and stores it.
     fn repair_local(&self, id: &ChunkId) -> bool {
         self.fetch_chunk_remote_pub(id)
             .is_some_and(|bytes| self.local_chunks.put(*id, &bytes).is_ok())
     }
 
-    /// Les chunks de nos espaces sont-ils tous là ? (Sans relire leur contenu.) Ce qui manque est
-    /// récupéré chez un hébergeur.
+    /// Are all the chunks of our spaces there? (Without re-reading their content.) Whatever is missing is
+    /// fetched from a host.
     fn presence_check(&self) {
         let me = self.identity.id();
         let owned: Vec<_> = self
@@ -397,18 +397,18 @@ impl Node {
                 }
                 Err(e) => {
                     error = Some(format!(
-                        "espace {}: {e}",
+                        "space {}: {e}",
                         space.id().to_string()[..8].to_owned()
                     ))
                 }
             }
         }
-        // Les dossiers manquants sont récupérés au fil du parcours (le stockage va les chercher
-        // chez les pairs): on les compte aussi.
+        // Missing folders are fetched along the traversal (the storage goes to get them
+        // from peers): we count them too.
         let dirs = self.net_store.fetched() - fetched_before;
         missing += dirs;
         repaired += dirs;
-        let mut file = self.maint.lock().expect("verrou de l'entretien");
+        let mut file = self.maint.lock().expect("maintenance lock");
         file.scrub.missing_reachable += missing;
         file.scrub.repaired += repaired;
         for hex in unrepaired {
@@ -423,7 +423,7 @@ impl Node {
         self.save_maintenance(&file);
     }
 
-    /// Le réseau est-il en train de servir un transfert ? Alors la vérification cède la place.
+    /// Is the network currently serving a transfer? Then the check yields.
     fn foreground_busy(&self, last_seen: &mut u64) -> bool {
         let Some(net) = self.net() else { return false };
         let b = net.network.bandwidth();
@@ -433,26 +433,21 @@ impl Node {
         busy
     }
 
-    /// Prépare une passe: la liste des stockages, et où reprendre (curseur enregistré).
+    /// Prepares a pass: the list of storages, and where to resume (saved cursor).
     fn scrub_plan(&self) -> ScrubPlan {
         ScrubPlan {
             targets: self.targets(),
             next_target: 0,
             current: None,
-            resume: self
-                .maint
-                .lock()
-                .expect("verrou de l'entretien")
-                .cursor
-                .clone(),
+            resume: self.maint.lock().expect("maintenance lock").cursor.clone(),
         }
     }
 
-    /// Vérifie au plus `max_chunks` chunks, là où la passe en est.
+    /// Verifies at most `max_chunks` chunks, from where the pass currently is.
     ///
-    /// La liste des chunks d'un stockage n'est lue qu'**une fois** (quand la passe y entre) et
-    /// gardée dans `plan` entre deux pas: relire le répertoire à chaque pas rendrait la passe
-    /// quadratique. La mémoire gardée est celle du plus gros stockage (~56 octets par chunk).
+    /// The list of a storage's chunks is read only **once** (when the pass enters it) and
+    /// kept in `plan` between steps: re-reading the directory at each step would make the pass
+    /// quadratic. The memory kept is that of the largest storage (~56 bytes per chunk).
     fn scrub_step(&self, plan: &mut ScrubPlan, max_chunks: usize, stop: &AtomicBool) -> Step {
         let mut remaining = max_chunks;
         let mut traffic = 0u64;
@@ -484,7 +479,7 @@ impl Node {
                     position: start,
                 });
             }
-            let current = plan.current.as_mut().expect("magasin courant");
+            let current = plan.current.as_mut().expect("current store");
             let (key, target) = &plan.targets[current.index];
             while let Some(info) = current.infos.get(current.position).copied() {
                 if remaining == 0 {
@@ -539,7 +534,7 @@ impl Node {
                     std::thread::sleep(FOREGROUND_YIELD);
                 }
             }
-            // Ce stockage est terminé: on passe au suivant.
+            // This storage is finished: move on to the next one.
             plan.current = None;
             plan.resume = None;
         }
@@ -549,7 +544,7 @@ impl Node {
                 h.chunks.flush();
             }
         }
-        let mut file = self.maint.lock().expect("verrou de l'entretien");
+        let mut file = self.maint.lock().expect("maintenance lock");
         let s = &mut file.scrub;
         s.checked += delta.checked;
         s.bytes += delta.bytes;
@@ -568,12 +563,12 @@ impl Node {
         result
     }
 
-    /// Vérifie maintenant tout le stockage (local et hébergé), jusqu'au bout, au rythme du budget
-    /// disque. Bloquant.
+    /// Verifies the whole storage now (local and hosted), to the end, at the pace of the disk
+    /// budget. Blocking.
     pub fn scrub_now(&self) -> Result<ScrubStatus, NodeError> {
         if Handle::try_current().is_ok() {
             return Err(NodeError::Invalid(
-                "vérification impossible depuis le runtime réseau".into(),
+                "check impossible from the network runtime".into(),
             ));
         }
         let stop = AtomicBool::new(false);
@@ -585,7 +580,7 @@ impl Node {
                 Step::Finished => break,
                 Step::Paused => {
                     return Err(NodeError::Invalid(
-                        "les tâches de fond sont en pause (amana limits set --disk …)".into(),
+                        "background tasks are paused (amana limits set --disk …)".into(),
                     ))
                 }
                 Step::Stopped => break,
@@ -595,15 +590,15 @@ impl Node {
         Ok(self.maintenance_status().scrub)
     }
 
-    /// Avance la vérification d'au plus `max_chunks` chunks (la commence si besoin). `true` quand
-    /// la passe est terminée. Sert aux tests de reprise.
+    /// Advances the check by at most `max_chunks` chunks (starting it if needed). `true` when
+    /// the pass is finished. Used by resume tests.
     #[doc(hidden)]
     pub fn scrub_partial(&self, max_chunks: usize) -> Result<bool, NodeError> {
         let stop = AtomicBool::new(false);
         if !self
             .maint
             .lock()
-            .expect("verrou de l'entretien")
+            .expect("maintenance lock")
             .scrub
             .in_progress
         {
@@ -616,13 +611,13 @@ impl Node {
                 Ok(true)
             }
             Step::More => Ok(false),
-            Step::Paused => Err(NodeError::Invalid("tâches de fond en pause".into())),
+            Step::Paused => Err(NodeError::Invalid("background tasks paused".into())),
             Step::Stopped => Ok(false),
         }
     }
 
     fn scrub_due(&self, interval: Duration) -> bool {
-        let file = self.maint.lock().expect("verrou de l'entretien");
+        let file = self.maint.lock().expect("maintenance lock");
         if file.scrub.in_progress {
             return true;
         }
@@ -632,13 +627,13 @@ impl Node {
         }
     }
 
-    /// Lance la vérification automatique en tâche de fond (un seul thread).
+    /// Starts the automatic check as a background task (a single thread).
     pub fn start_maintenance(self: &Arc<Self>, options: MaintenanceOptions) -> std::io::Result<()> {
         if options.scrub_interval.is_zero() {
             return Ok(());
         }
         let (tx, rx) = mpsc::channel::<()>();
-        *self.maint_tx.lock().expect("verrou de l'entretien") = Some(tx);
+        *self.maint_tx.lock().expect("maintenance lock") = Some(tx);
         let stop = self.maint_stop.clone();
         stop.store(false, Ordering::SeqCst);
         let weak: Weak<Node> = Arc::downgrade(self);
@@ -646,7 +641,7 @@ impl Node {
             .name("amana-maintenance".into())
             .spawn(move || {
                 let idle = Duration::from_secs(30);
-                // La passe en cours (liste des chunks lue une fois, gardée entre les pas).
+                // The current pass (chunk list read once, kept between steps).
                 let mut plan: Option<ScrubPlan> = None;
                 loop {
                     if stop.load(Ordering::SeqCst) {
@@ -663,7 +658,7 @@ impl Node {
                         }
                         continue;
                     }
-                    let begun = node.maint.lock().expect("verrou").scrub.in_progress;
+                    let begun = node.maint.lock().expect("lock").scrub.in_progress;
                     if !begun {
                         node.scrub_begin();
                         plan = None;
@@ -678,14 +673,14 @@ impl Node {
                         Step::Finished => {
                             plan = None;
                             node.scrub_finish();
-                            // Regroupement des petits chunks (une fois la passe terminée).
+                            // Grouping of small chunks (once the pass is finished).
                             if let Err(e) = node.pack_now(false) {
-                                tracing::debug!("regroupement en packs: {e}");
+                                tracing::debug!("pack grouping: {e}");
                             }
-                            // Rétention et plafond du cache: appliqués après chaque passe.
+                            // Retention and cache cap: applied after each pass.
                             if node.retention_policy().is_active() {
                                 if let Err(e) = node.gc_now(GcOptions::default()) {
-                                    tracing::debug!("nettoyage automatique: {e}");
+                                    tracing::debug!("automatic garbage collection: {e}");
                                 }
                             }
                         }
@@ -707,22 +702,21 @@ impl Node {
 
     pub fn stop_maintenance(&self) {
         self.maint_stop.store(true, Ordering::SeqCst);
-        self.maint_tx.lock().expect("verrou de l'entretien").take();
+        self.maint_tx.lock().expect("maintenance lock").take();
     }
 
-    // ----- Regroupement en packs -------------------------------------------------------
+    // ----- Pack grouping --------------------------------------------------------------
 
-    /// Regroupe les petits chunks en packs (stockage local et hébergé), compacte les packs trop
-    /// morts, au rythme du budget disque. Avec `stats_only`, ne fait que mesurer.
+    /// Groups small chunks into packs (local and hosted storage), compacts packs that are too
+    /// dead, at the pace of the disk budget. With `stats_only`, only measures.
     pub fn pack_now(&self, stats_only: bool) -> Result<PackInfo, NodeError> {
         let stop = AtomicBool::new(false);
         let mut info = PackInfo {
             stats_only,
             ..PackInfo::default()
         };
-        let storage_err = |e: amana_storage::StorageError| {
-            NodeError::Corrupted(format!("stockage de chunks: {e}"))
-        };
+        let storage_err =
+            |e: amana_storage::StorageError| NodeError::Corrupted(format!("chunk storage: {e}"));
         if !stats_only {
             let options = PackOptions::default();
             let mut stores: Vec<FsChunkStore> = vec![(*self.local_chunks).clone()];
@@ -733,7 +727,7 @@ impl Node {
                     .map(|(_, h)| h.chunks.clone()),
             );
             for store in stores {
-                // Le budget disque paie chaque lecture; en pause, la passe s'arrête là.
+                // The disk budget pays for each read; when paused, the pass stops there.
                 let report = store
                     .pack(&options, |bytes| self.budget.acquire(bytes, &stop).is_ok())
                     .map_err(storage_err)?;
@@ -749,22 +743,22 @@ impl Node {
         Ok(info)
     }
 
-    // ----- Nettoyage des orphelins ----------------------------------------------------
+    // ----- Orphan garbage collection --------------------------------------------------
 
-    /// Supprime les chunks locaux que plus aucune version d'aucun de nos espaces ne référence.
+    /// Deletes the local chunks that no version of any of our spaces references anymore.
     ///
-    /// Garde-fous: l'**ensemble des espaces** doit pouvoir être parcouru en local (un seul échec
-    /// abandonne tout, sans rien supprimer); les écritures sont suspendues pendant le calcul;
-    /// un chunk récent n'est jamais supprimé (`grace`).
+    /// Safeguards: the **set of spaces** must be traversable locally (a single failure
+    /// abandons everything, without deleting anything); writes are suspended during the computation;
+    /// a recent chunk is never deleted (`grace`).
     pub fn gc_now(&self, options: GcOptions) -> Result<GcReport, NodeError> {
         if Handle::try_current().is_ok() {
             return Err(NodeError::Invalid(
-                "nettoyage impossible depuis le runtime réseau".into(),
+                "garbage collection impossible from the network runtime".into(),
             ));
         }
-        // Les hébergeurs sont interrogés AVANT le calcul des références: ainsi un chunk qu'ils
-        // nous listent et qui n'est pas référencé *après* ne peut pas venir d'une écriture
-        // arrivée entre-temps.
+        // Hosts are queried BEFORE the references are computed: that way a chunk they
+        // list for us that is not referenced *afterwards* cannot come from a write
+        // that happened in the meantime.
         let listings = if options.hosted {
             self.list_all_hosted()
         } else {
@@ -774,7 +768,7 @@ impl Node {
         let _writers = self.write_guard();
         let me = self.identity.id();
         let spaces: Vec<_> = self.state().spaces.values().cloned().collect();
-        // Lecture strictement locale: pas de repli réseau pendant le calcul.
+        // Strictly local read: no network fallback during the computation.
         let local_library = Library::new(
             self.local_chunks.clone() as Arc<dyn ChunkStore>,
             self.heads.clone() as Arc<dyn amana_library::HeadStore>,
@@ -788,13 +782,13 @@ impl Node {
             let ids = if owned {
                 self.retained_chunks(&local_library, space, false)
             } else {
-                // Un espace lu à la demande a un cache incomplet par nature.
+                // A space read on demand has an incomplete cache by nature.
                 local_library.reachable_chunks_lenient(space, true)
             }
             .map_err(|e| {
                 NodeError::Invalid(format!(
-                    "nettoyage abandonné, rien n'a été supprimé: l'espace {} ne peut pas être \
-                     parcouru en local ({e}). Lancez `amana verify --now` pour réparer.",
+                    "garbage collection aborted, nothing was deleted: space {} cannot be \
+                                 traversed locally ({e}). Run `amana verify --now` to repair.",
                     space.id().to_string()[..8].to_owned()
                 ))
             })?;
@@ -814,7 +808,7 @@ impl Node {
         let all_local = self
             .local_chunks
             .scan()
-            .map_err(|e| NodeError::Corrupted(format!("stockage de chunks: {e}")))?;
+            .map_err(|e| NodeError::Corrupted(format!("chunk storage: {e}")))?;
         let old_enough = |info: &ChunkInfo| {
             info.modified
                 .and_then(|m| now.duration_since(m).ok())
@@ -835,10 +829,10 @@ impl Node {
             }
         }
 
-        // Cache de lecture: ce qui n'est référencé que par des espaces d'autres membres. Au-delà
-        // de la taille maximale, on évince les chunks utilisés le moins récemment (date de
-        // modification, rafraîchie à chaque lecture ou envoi à un pair); ils se récupèrent chez le
-        // propriétaire ou un hébergeur, vérifiés par leur hash.
+        // Read cache: what is referenced only by spaces of other members. Beyond
+        // the maximum size, the least recently used chunks are evicted (modification
+        // date, refreshed at each read or send to a peer); they are fetched again from the
+        // owner or a host, verified by their hash.
         if let Some(cap) = self.retention_policy().cache_max_bytes {
             let mut cache: Vec<&ChunkInfo> = all_local
                 .iter()
@@ -891,14 +885,14 @@ impl Node {
         }
 
         self.local_chunks.flush();
-        let mut file = self.maint.lock().expect("verrou de l'entretien");
+        let mut file = self.maint.lock().expect("maintenance lock");
         file.last_gc = Some(report.clone());
         self.save_maintenance(&file);
         Ok(report)
     }
 }
 
-/// Ce qu'un hébergeur nous a listé.
+/// What a host listed for us.
 pub(crate) struct HostListing {
     pub(crate) label: String,
     pub(crate) peer: Option<amana_net::Peer>,

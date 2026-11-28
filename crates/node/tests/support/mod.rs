@@ -1,6 +1,6 @@
-//! Aides communes aux tests d'intégration du nœud: membres sur la boucle locale, données
-//! pseudo-aléatoires, parcours des fichiers de chunks, admission dans une communauté.
-#![allow(dead_code)] // chaque binaire de test n'en utilise qu'une partie
+//! Helpers shared by the node integration tests: members on the loopback interface,
+//! pseudo-random data, chunk file walking, admission into a community.
+#![allow(dead_code)] // each test binary only uses part of it
 
 use std::{
     fs,
@@ -16,8 +16,8 @@ use tokio::runtime::Runtime;
 
 pub const PASS: &str = "correct horse battery";
 
-/// Un nœud complet dans un répertoire temporaire, réseau démarré sur la boucle locale, sans
-/// synchronisation automatique ni redirection de port (les tests ne sollicitent pas la box).
+/// A full node in a temporary directory, network started on the loopback interface, with no
+/// automatic sync and no port mapping (the tests do not bother the router).
 pub struct Member {
     pub node: Arc<Node>,
     pub _dir: TempDir,
@@ -28,7 +28,7 @@ impl Member {
         Self::with_options(rt, |_| {})
     }
 
-    /// Comme `new`, en ajustant les options réseau.
+    /// Like `new`, adjusting the network options.
     pub fn with_options(rt: &Runtime, tweak: impl FnOnce(&mut NetOptions)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (node, _) = Node::init(dir.path(), PASS, KdfParams::INSECURE_FAST).unwrap();
@@ -60,19 +60,19 @@ impl Drop for Member {
     }
 }
 
-/// Alice a fondé « Famille »; `other` la rejoint (invitation, demande, admission, acceptation).
+/// Alice founded "Family"; `other` joins it (invitation, request, admission, acceptance).
 pub fn admit(alice: &Member, other: &Member) {
-    let invite = alice.node.community_invite("Famille", 3600).unwrap();
+    let invite = alice.node.community_invite("Family", 3600).unwrap();
     let started = other.node.community_join(&invite.token).unwrap();
     let welcome = alice
         .node
-        .community_admit("Famille", &started.token, &other.fingerprint())
+        .community_admit("Family", &started.token, &other.fingerprint())
         .unwrap();
     other.node.community_accept(&welcome.token).unwrap();
 }
 
-/// Données pseudo-aléatoires incompressibles et reproductibles (la graine est paire ou impaire:
-/// deux graines `2k` et `2k+1` donnent les mêmes octets).
+/// Incompressible, reproducible pseudo-random data (the seed is even or odd: two seeds `2k`
+/// and `2k+1` give the same bytes).
 pub fn random(len: usize, seed: u64) -> Vec<u8> {
     let mut state = seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
     (0..len)
@@ -85,14 +85,14 @@ pub fn random(len: usize, seed: u64) -> Vec<u8> {
         .collect()
 }
 
-/// Lit un fichier d'un espace en mémoire.
+/// Reads a file of a space into memory.
 pub fn read(node: &Node, space: &str, path: &str) -> Result<Vec<u8>, NodeError> {
     let mut out = Vec::new();
     node.read_file(space, path, &mut out)?;
     Ok(out)
 }
 
-/// Tous les fichiers sous `dir`, triés, sans les répertoires `tmp` ni (si `skip_packs`) `packs`.
+/// All files under `dir`, sorted, skipping `tmp` directories and (if `skip_packs`) `packs`.
 pub fn files_under(dir: &Path, skip_packs: bool) -> Vec<PathBuf> {
     fn walk(dir: &Path, skip_packs: bool, out: &mut Vec<PathBuf>) {
         let Ok(entries) = fs::read_dir(dir) else {
@@ -117,12 +117,12 @@ pub fn files_under(dir: &Path, skip_packs: bool) -> Vec<PathBuf> {
     out
 }
 
-/// Fichiers de chunks isolés du stockage local d'un nœud.
+/// Loose chunk files in a node's local storage.
 pub fn local_chunks(node: &Node) -> Vec<PathBuf> {
     files_under(&node.dir().join("chunks"), true)
 }
 
-/// Fichiers de chunks isolés hébergés par un nœud pour les autres.
+/// Loose chunk files hosted by a node for others.
 pub fn hosted_chunks(node: &Node) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Ok(owners) = fs::read_dir(node.dir().join("hosted")) {
@@ -134,7 +134,7 @@ pub fn hosted_chunks(node: &Node) -> Vec<PathBuf> {
     out
 }
 
-/// Retourne un bit au milieu d'un fichier.
+/// Flips a bit in the middle of a file.
 pub fn flip_a_bit(path: &Path) {
     let mut bytes = fs::read(path).unwrap();
     let middle = bytes.len() / 2;
@@ -142,7 +142,7 @@ pub fn flip_a_bit(path: &Path) {
     fs::write(path, bytes).unwrap();
 }
 
-/// Vieillit les chunks isolés de plus de deux heures (au-delà des délais de grâce).
+/// Ages loose chunks by more than two hours (beyond the grace periods).
 pub fn age_chunks(dir: &Path) {
     let past = SystemTime::now() - Duration::from_secs(2 * 3600);
     for p in files_under(dir, true) {

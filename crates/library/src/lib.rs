@@ -1,29 +1,28 @@
-//! Contexte **Library**: les fichiers de l'utilisateur, versionnés, chiffrés, partageables.
+//! **Library** context: the user's files, versioned, encrypted, shareable.
 //!
-//! # Principes
+//! # Principles
 //!
-//! - **Tout est un chunk.** Les données d'un fichier et les dossiers sont des objets
-//!   chiffrés, identifiés par le hash de leur contenu chiffré. Seul le [`Head`], un petit
-//!   pointeur signé, évolue.
-//! - **Un [`Space`] est l'unité de partage.** Il possède une clé symétrique par époque.
-//!   Partager un espace, c'est remettre ses clés à un membre par un [`Grant`] (enveloppe
-//!   HPKE signée par le propriétaire).
-//! - **Les dossiers forment un arbre de Merkle chiffré.** Modifier un fichier réécrit le
-//!   chemin jusqu'à la racine (copie sur écriture); le reste est réutilisé. Chaque
-//!   modification publie un nouveau `Head` chaîné au précédent: c'est l'historique.
-//! - **Chaque chunk de fichier a sa propre clé aléatoire**, rangée dans le dossier qui le
-//!   référence. Pas de chiffrement convergent: l'existence d'un fichier identique chez un
-//!   autre membre ne fuit pas.
+//! - **Everything is a chunk.** File data and folders are encrypted objects, identified by
+//!   the hash of their encrypted content. Only the [`Head`], a small signed pointer, evolves.
+//! - **A [`Space`] is the unit of sharing.** It holds one symmetric key per epoch.
+//!   Sharing a space means handing its keys to a member through a [`Grant`] (an HPKE
+//!   envelope signed by the owner).
+//! - **Folders form an encrypted Merkle tree.** Modifying a file rewrites the path up to
+//!   the root (copy-on-write); the rest is reused. Each modification publishes a new `Head`
+//!   chained to the previous one: that is the history.
+//! - **Each file chunk has its own random key**, stored in the folder that references it.
+//!   No convergent encryption: the existence of an identical file at another member does
+//!   not leak.
 //!
-//! # Limites actuelles
+//! # Current limitations
 //!
-//! - Un seul écrivain par espace (le propriétaire). Les lecteurs reçoivent un `Grant`.
-//! - Retirer un lecteur ([`Space::revoke_reader`]) puis appeler [`Library::reseal_tree`]
-//!   protège tout ce qui est publié ensuite. Ce que le lecteur retiré a déjà téléchargé,
-//!   ou les clés de chunks qu'il a déjà lues, lui restent acquis.
-//! - Les clés d'espace du propriétaire sont dérivées de son identité: les 24 mots suffisent
-//!   à les retrouver ([`Space::recover`]).
-//! - Pas encore de nettoyage des chunks orphelins ni de vérification d'ensemble (scrub).
+//! - A single writer per space (the owner). Readers receive a `Grant`.
+//! - Removing a reader ([`Space::revoke_reader`]) and then calling [`Library::reseal_tree`]
+//!   protects everything published afterwards. What the removed reader has already
+//!   downloaded, or the chunk keys they have already read, remain theirs.
+//! - The owner's space keys are derived from their identity: the 24 words are enough to
+//!   recover them ([`Space::recover`]).
+//! - No garbage collection of orphan chunks yet, nor a full integrity check (scrub).
 
 mod error;
 mod head;

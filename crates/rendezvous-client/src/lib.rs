@@ -1,9 +1,9 @@
-//! Client du service de rendez-vous (synchrone: le nœud pilote ses propres tâches).
+//! Rendezvous service client (synchronous: the node drives its own tasks).
 //!
-//! Le client **ne fait confiance à rien** de ce que le serveur renvoie: chaque route reçue est
-//! revalidée (certificat d'appareil signé par le membre cherché), et celles qui ne le sont pas
-//! sont écartées. Un serveur peut donc refuser de répondre ou fournir de mauvaises adresses, pas
-//! faire passer un appareil pour un autre.
+//! The client **trusts nothing** the server returns: every route received is re-validated
+//! (device certificate signed by the member being looked up), and those that fail are discarded.
+//! A server can therefore refuse to answer or supply wrong addresses, but not make one device
+//! pass for another.
 
 use std::time::Duration;
 
@@ -18,14 +18,14 @@ use serde::de::DeserializeOwned;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
-    /// Le serveur est injoignable ou n'a pas répondu à temps.
-    #[error("service de rendez-vous injoignable: {0}")]
+    /// The server is unreachable or did not answer in time.
+    #[error("rendezvous service unreachable: {0}")]
     Network(String),
-    /// Le serveur a refusé la requête.
-    #[error("refusé par le service ({:?}): {}", .0.code, .0.message)]
+    /// The server refused the request.
+    #[error("refused by the service ({:?}): {}", .0.code, .0.message)]
     Api(ApiError),
-    /// Réponse incompréhensible.
-    #[error("réponse invalide du service: {0}")]
+    /// Unintelligible response.
+    #[error("invalid response from the service: {0}")]
     Protocol(String),
 }
 
@@ -35,11 +35,11 @@ pub struct Client {
 }
 
 impl Client {
-    /// `base`: `https://rendezvous.exemple.org` (ou `http://127.0.0.1:8080` en local).
+    /// `base`: `https://rendezvous.example.org` (or `http://127.0.0.1:8080` locally).
     pub fn new(base: &str) -> Self {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(15)))
-            // Les erreurs HTTP portent un corps JSON qu'on veut lire.
+            // HTTP errors carry a JSON body that we want to read.
             .http_status_as_error(false)
             .build()
             .into();
@@ -71,14 +71,14 @@ impl Client {
         match response.body_mut().read_json::<ApiError>() {
             Ok(api) => Err(ClientError::Api(api)),
             Err(_) => Err(ClientError::Protocol(format!(
-                "HTTP {} sans détail",
+                "HTTP {} without detail",
                 response.status()
             ))),
         }
     }
 
-    /// Publie la route de certains appareils de ce membre (les autres appareils ne sont pas
-    /// touchés; une route non republiée expire d'elle-même).
+    /// Publishes the route of some of this member's devices (the other devices are left
+    /// untouched; a route that is not republished expires on its own).
     pub fn publish(
         &self,
         identity: &MemberIdentity,
@@ -88,8 +88,8 @@ impl Client {
         self.call(identity, Op::Publish, &PublishRequest { routes }, now)
     }
 
-    /// Cherche les routes d'un membre. Seules celles dont le certificat est valide et signé par ce
-    /// membre sont renvoyées.
+    /// Looks up a member's routes. Only those whose certificate is valid and signed by that member
+    /// are returned.
     pub fn lookup(
         &self,
         identity: &MemberIdentity,

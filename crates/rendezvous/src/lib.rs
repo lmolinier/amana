@@ -1,8 +1,8 @@
-//! Le service de rendez-vous: un annuaire de routes (où joindre les appareils d'un membre).
+//! The rendezvous service: a route directory (where to reach a member's devices).
 //!
-//! Il ne garde **aucune donnée ni aucun secret** d'utilisateur: seulement des adresses et des
-//! certificats d'appareil (signés par le membre), qui expirent en quinze minutes. Voir
-//! `amana-rendezvous-proto` pour ce qu'il est et n'est pas.
+//! It keeps **no user data and no secrets**: only addresses and device certificates (signed by
+//! the member), which expire after fifteen minutes. See `amana-rendezvous-proto` for what it is
+//! and is not.
 
 mod http;
 mod limits;
@@ -15,8 +15,8 @@ pub use store::{SqliteStore, Store, StoreError};
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
-/// Lance le serveur HTTP sur `listener` jusqu'à ce que `shutdown` se termine. Fait aussi le
-/// ménage périodique de l'annuaire.
+/// Runs the HTTP server on `listener` until `shutdown` completes. Also performs the periodic
+/// directory cleanup.
 pub async fn serve(
     listener: tokio::net::TcpListener,
     service: Arc<Service>,

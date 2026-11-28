@@ -1,7 +1,7 @@
-//! Rendu lisible des réponses du daemon (le mode `--json` n'en a pas besoin).
+//! Human-readable rendering of the daemon's replies (`--json` mode does not need it).
 //!
-//! Séparé du binaire pour être testé sans daemon: chaque réponse a sa mise en forme, et un test
-//! en fige les phrases importantes.
+//! Kept apart from the binary so it can be tested without a daemon: each reply has its own
+//! formatting, and a test pins the important phrases.
 
 use std::fmt::Write as _;
 
@@ -9,7 +9,7 @@ use amana_node::control::Reply;
 
 use crate::{format_utc, human_size};
 
-/// Ce que la commande écrit: la sortie normale, et les messages d'accompagnement (stderr).
+/// What the command writes: the normal output, and the accompanying messages (stderr).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Rendered {
     pub out: String,
@@ -25,43 +25,36 @@ macro_rules! o {
     }};
 }
 
-/// Met en forme une réponse pour un humain.
+/// Formats a reply for a human.
 pub fn render_reply(reply: &Reply) -> Rendered {
     let mut out = String::new();
     let mut err = String::new();
     match reply {
         Reply::Status(s) => {
-            o!(out, "Membre:        {}", s.member_id);
-            o!(out, "Empreinte:     {}", s.fingerprint);
-            o!(out, "Espaces:       {}", s.spaces);
-            o!(out, "Communautés:   {}", s.communities);
+            o!(out, "Member:        {}", s.member_id);
+            o!(out, "Fingerprint:   {}", s.fingerprint);
+            o!(out, "Spaces:        {}", s.spaces);
+            o!(out, "Communities:   {}", s.communities);
         }
-        Reply::Space(s) => o!(out, "Espace « {} » créé ({}).", s.name, &s.id[..8]),
+        Reply::Space(s) => o!(out, "Space \"{}\" created ({}).", s.name, &s.id[..8]),
         Reply::Spaces { spaces } => {
             if spaces.is_empty() {
-                o!(
-                    out,
-                    "Aucun espace. Créez-en un avec: amana space create <nom>"
-                );
+                o!(out, "No spaces. Create one with: amana space create <name>");
             }
             for s in spaces {
                 o!(
                     out,
-                    "{:<24} {}  époque {}  {}",
+                    "{:<24} {}  epoch {}  {}",
                     s.name,
                     &s.id[..8],
                     s.epoch,
-                    if s.owned {
-                        "propriétaire"
-                    } else {
-                        "lecture seule"
-                    }
+                    if s.owned { "owner" } else { "read-only" }
                 );
             }
         }
         Reply::File(f) => o!(
             out,
-            "{}, {} bloc(s), empreinte {}",
+            "{}, {} chunk(s), fingerprint {}",
             human_size(f.size),
             f.chunks,
             &f.content_hash[..16]
@@ -84,7 +77,7 @@ pub fn render_reply(reply: &Reply) -> Rendered {
             for v in versions {
                 o!(
                     out,
-                    "#{:<4} {}  {}  par {}",
+                    "#{:<4} {}  {}  by {}",
                     v.seq,
                     format_utc(v.timestamp),
                     &v.version[..12],
@@ -92,18 +85,18 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                 );
             }
         }
-        Reply::Community(c) => o!(out, "Communauté « {} » créée ({}).", c.name, &c.id[..8]),
+        Reply::Community(c) => o!(out, "Community \"{}\" created ({}).", c.name, &c.id[..8]),
         Reply::Communities { communities } => {
             if communities.is_empty() {
                 o!(
                     out,
-                    "Aucune communauté. Créez-en une avec: amana community create <nom>"
+                    "No communities. Create one with: amana community create <name>"
                 );
             }
             for c in communities {
                 o!(
                     out,
-                    "{:<24} {}  {} membre(s)  vous êtes {}",
+                    "{:<24} {}  {} member(s)  you are {}",
                     c.name,
                     &c.id[..8],
                     c.members,
@@ -112,32 +105,34 @@ pub fn render_reply(reply: &Reply) -> Rendered {
             }
         }
         Reply::Identity(i) => {
-            o!(out, "Membre:     {}", i.member_id);
-            o!(out, "Empreinte:  {}", i.fingerprint);
+            o!(out, "Member:      {}", i.member_id);
+            o!(out, "Fingerprint: {}", i.fingerprint);
             o!(
                 out,
-                "\nJeton à donner pour recevoir un partage (comparez l'empreinte à voix haute):"
+                "\nToken to hand out to receive a share (compare the fingerprint aloud):"
             );
             o!(out, "{}", i.member_token);
         }
-        // Les jetons sortent seuls sur la sortie standard (`amana … > fichier` ou `$(…)`);
-        // les consignes vont sur la sortie d'erreur.
+        // Tokens go alone on standard output (`amana … > file` or `$(…)`); the instructions go to
+        // standard error.
         Reply::Token(t) => {
             o!(err, "{}", t.note);
             o!(out, "{}", t.token);
         }
         Reply::JoinStarted(j) => {
-            o!(err,
-                "Invitation enregistrée pour « {} ». Envoyez la demande ci-dessous à l'administrateur\n\
-                 et annoncez-lui, par un autre canal, votre empreinte:\n\n  {}\n",
-                j.community, j.fingerprint
+            o!(
+                err,
+                "Invitation recorded for \"{}\". Send the request below to the administrator\n\
+                 and tell them your fingerprint through another channel:\n\n  {}\n",
+                j.community,
+                j.fingerprint
             );
             o!(out, "{}", j.token);
         }
         Reply::JoinInfo(i) => {
-            o!(out, "Empreinte du demandeur: {}", i.fingerprint);
+            o!(out, "Applicant fingerprint: {}", i.fingerprint);
             if let Some(c) = &i.community {
-                o!(out, "Communauté visée: {c}");
+                o!(out, "Target community: {c}");
             }
         }
         Reply::Members { members } => {
@@ -147,27 +142,27 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                     "{}  {:<7} {}",
                     &m.member_id[..16],
                     m.role,
-                    if m.is_me { "(vous)" } else { "" }
+                    if m.is_me { "(you)" } else { "" }
                 );
             }
         }
         Reply::Imported(r) => o!(
             out,
-            "{} mise(s) à jour appliquée(s), {} refusée(s).",
+            "{} update(s) applied, {} rejected.",
             r.applied,
             r.rejected
         ),
         Reply::Share(s) => {
             o!(
                 err,
-                "Partage créé. Vérifiez que le destinataire annonce bien l'empreinte:\n\n  {}\n",
+                "Share created. Check that the recipient announces this fingerprint:\n\n  {}\n",
                 s.recipient_fingerprint
             );
             o!(out, "{}", s.token);
         }
         Reply::Readers { readers } => {
             if readers.is_empty() {
-                o!(out, "Aucun lecteur.");
+                o!(out, "No readers.");
             }
             for r in readers {
                 o!(out, "{}  {}", &r.member_id[..16], r.fingerprint);
@@ -177,13 +172,13 @@ pub fn render_reply(reply: &Reply) -> Rendered {
             if regrants.is_empty() {
                 o!(
                     err,
-                    "Lecteur retiré. Il ne reste aucun autre lecteur à prévenir."
+                    "Reader removed. There are no other readers left to notify."
                 );
             }
             for r in regrants {
                 o!(
                     err,
-                    "Nouveau partage pour {} ({}), à lui remettre:",
+                    "New share for {} ({}), to hand to them:",
                     &r.member_id[..16],
                     r.fingerprint
                 );
@@ -191,68 +186,68 @@ pub fn render_reply(reply: &Reply) -> Rendered {
             }
         }
         Reply::Net(n) => {
-            o!(out, "Appareil:  {}", n.device);
+            o!(out, "Device:    {}", n.device);
             if n.addresses.is_empty() {
-                o!(out, "Adresses:  (aucune détectée)");
+                o!(out, "Addresses: (none detected)");
             } else {
-                o!(out, "Adresses:  {}", n.addresses.join(", "));
+                o!(out, "Addresses: {}", n.addresses.join(", "));
             }
             if n.public_addresses.is_empty() {
-                o!(
-                    out,
-                    "Publique:  aucune (pas de redirection de port obtenue)"
-                );
+                o!(out, "Public:    none (no port mapping obtained)");
             } else {
-                o!(out, "Publique:  {}", n.public_addresses.join(", "));
+                o!(out, "Public:    {}", n.public_addresses.join(", "));
             }
             match &n.relay {
-                Some(r) => o!(out, "Relais:    {r}"),
-                None => o!(out, "Relais:    aucun (liaisons directes seulement)"),
+                Some(r) => o!(out, "Relay:     {r}"),
+                None => o!(out, "Relay:     none (direct links only)"),
             }
             match &n.rendezvous {
                 Some(r) => {
                     let state = match (&r.last_error, r.last_published) {
-                        (Some(e), _) => format!("ÉCHEC de la dernière publication ({e})"),
-                        (None, Some(t)) => format!("route publiée le {}", format_utc(t)),
-                        (None, None) => "pas encore publiée".to_string(),
+                        (Some(e), _) => format!("last publication FAILED ({e})"),
+                        (None, Some(t)) => format!("route published at {}", format_utc(t)),
+                        (None, None) => "not published yet".to_string(),
                     };
-                    o!(out, "Rendez-vous: {} — {state}", r.url);
+                    o!(out, "Rendezvous: {} — {state}", r.url);
                 }
                 None => o!(
                     out,
-                    "Rendez-vous: aucun (billets à échanger à la main, ou --rendezvous)"
+                    "Rendezvous: none (tickets to exchange by hand, or --rendezvous)"
                 ),
             }
             if n.peers.is_empty() {
                 o!(
                     out,
-                    "Pairs:     aucun (ajoutez-en avec `amana net add <billet>`)"
+                    "Peers:     none (add some with `amana net add <ticket>`)"
                 );
             }
             for p in &n.peers {
                 o!(
                     out,
-                    "Pair:      {}  {}  {}{}",
+                    "Peer:      {}  {}  {}{}",
                     &p.device[..16],
                     p.label,
                     match (p.connected, p.path.as_deref()) {
-                        (false, _) => "hors ligne".to_string(),
-                        (true, Some(path)) => format!("connecté ({path})"),
-                        (true, None) => "connecté".to_string(),
+                        (false, _) => "offline".to_string(),
+                        (true, Some(path)) => format!("connected ({path})"),
+                        (true, None) => "connected".to_string(),
                     },
-                    if p.can_host { ", héberge" } else { "" }
+                    if p.can_host { ", hosts" } else { "" }
                 );
             }
-            o!(out, "\nBillet à donner pour qu'on se connecte à ce nœud:");
+            o!(
+                out,
+                "\nTicket to hand out so others can connect to this node:"
+            );
             o!(out, "{}", n.ticket);
         }
         Reply::Peer(p) => o!(
             out,
-            "Pair ajouté: {} ({}){}",
+            "Peer added: {} ({}){}",
             p.label,
             &p.device[..16],
             if p.can_host {
-                ", il peut héberger vos sauvegardes"
+                ", it can host your backups"
             } else {
                 ""
             }
@@ -260,28 +255,23 @@ pub fn render_reply(reply: &Reply) -> Rendered {
         Reply::Sync(r) => {
             o!(
                 out,
-                "{} pair(s) joint(s), {} annuaire(s) mis à jour, {} version(s) récupérée(s).",
+                "{} peer(s) reached, {} roster(s) updated, {} version(s) fetched.",
                 r.peers_reached,
                 r.rosters_applied,
                 r.heads_fetched
             );
             for u in &r.unreachable {
-                o!(out, "  injoignable: {u}");
+                o!(out, "  unreachable: {u}");
             }
             for h in &r.replications {
                 match (&h.error, h.skipped) {
                     (Some(e), _) => {
-                        o!(
-                            out,
-                            "  hébergeur {}, espace {}: ÉCHEC ({e})",
-                            h.host,
-                            h.space
-                        )
+                        o!(out, "  host {}, space {}: FAILED ({e})", h.host, h.space)
                     }
-                    (None, true) => o!(out, "  hébergeur {}, espace {}: à jour", h.host, h.space),
+                    (None, true) => o!(out, "  host {}, space {}: up to date", h.host, h.space),
                     (None, false) => o!(
                         out,
-                        "  hébergeur {}, espace {}: {} objet(s), {}, {} version(s)",
+                        "  host {}, space {}: {} object(s), {}, {} version(s)",
                         h.host,
                         h.space,
                         h.chunks_sent,
@@ -293,7 +283,7 @@ pub fn render_reply(reply: &Reply) -> Rendered {
         }
         Reply::Pulled(r) => o!(
             out,
-            "{} objet(s) téléchargé(s), {} déjà présent(s), {} version(s) récupérée(s).",
+            "{} object(s) downloaded, {} already present, {} version(s) fetched.",
             r.chunks_fetched,
             r.already_local,
             r.heads_fetched
@@ -301,25 +291,23 @@ pub fn render_reply(reply: &Reply) -> Rendered {
         Reply::Pack(p) => {
             if !p.stats_only {
                 o!(out,
-                    "{} chunk(s) regroupé(s) dans {} pack(s) ({}), {} pack(s) compacté(s) ({} rendus au disque){}",
+                    "{} chunk(s) grouped into {} pack(s) ({}), {} pack(s) compacted ({} returned to disk){}",
                     p.done.chunks_packed,
                     p.done.packs_written,
                     human_size(p.done.bytes_packed),
                     p.done.packs_compacted,
                     human_size(p.done.reclaimed_bytes),
                     if p.done.skipped_corrupt > 0 {
-                        format!(", {} chunk(s) altéré(s) laissé(s) à la vérification", p.done.skipped_corrupt)
+                        format!(", {} corrupt chunk(s) left to the integrity check", p.done.skipped_corrupt)
                     } else {
                         String::new()
                     }
                 );
             }
-            for (label, s) in [
-                ("Stockage local", &p.local),
-                ("Stockage hébergé", &p.hosted),
-            ] {
-                o!(out,
-                    "{label}: {} chunk(s) isolé(s) ({}), {} en {} pack(s) ({}), {} morts à compacter",
+            for (label, s) in [("Local storage", &p.local), ("Hosted storage", &p.hosted)] {
+                o!(
+                    out,
+                    "{label}: {} loose chunk(s) ({}), {} in {} pack(s) ({}), {} dead to compact",
                     s.loose_chunks,
                     human_size(s.loose_bytes),
                     s.packed_chunks,
@@ -333,33 +321,35 @@ pub fn render_reply(reply: &Reply) -> Rendered {
             let p = &r.policy;
             o!(
                 out,
-                "Versions gardées:  {}",
+                "Versions kept:     {}",
                 match (p.keep_versions, p.keep_days) {
-                    (None, None) => "toutes (aucune rétention)".to_string(),
-                    (Some(v), None) => format!("les {v} dernières"),
-                    (None, Some(d)) => format!("celles de moins de {d} jours"),
-                    (Some(v), Some(d)) =>
-                        format!("les {v} dernières, ou celles de moins de {d} jours"),
+                    (None, None) => "all (no retention)".to_string(),
+                    (Some(v), None) => format!("the last {v}"),
+                    (None, Some(d)) => format!("those newer than {d} days"),
+                    (Some(v), Some(d)) => format!("the last {v}, or those newer than {d} days"),
                 }
             );
             o!(
                 out,
-                "Cache de lecture:  {}",
+                "Read cache:        {}",
                 p.cache_max_bytes
                     .map(human_size)
-                    .unwrap_or_else(|| "sans plafond".into())
+                    .unwrap_or_else(|| "no cap".into())
             );
             for s in &r.spaces {
                 o!(
                     out,
-                    "  {:<24} {} version(s), données gardées pour {}",
+                    "  {:<24} {} version(s), data kept for {}",
                     s.space,
                     s.versions,
                     s.retained
                 );
             }
             if p.is_active() {
-                o!(out, "Les anciennes données sont libérées par `amana gc` et après chaque vérification.");
+                o!(
+                    out,
+                    "Old data is released by `amana gc` and after each integrity check."
+                );
             }
         }
         Reply::Maintenance(m) => {
@@ -367,33 +357,30 @@ pub fn render_reply(reply: &Reply) -> Rendered {
             let s = &m.scrub;
             o!(
                 out,
-                "Vérification: {}",
-                if s.in_progress {
-                    "en cours"
-                } else {
-                    "au repos"
-                }
+                "Integrity check: {}",
+                if s.in_progress { "in progress" } else { "idle" }
             );
             match s.last_completed {
-                Some(t) => o!(out, "Dernière passe complète: {}", format_utc(t)),
-                None => o!(out, "Dernière passe complète: jamais"),
+                Some(t) => o!(out, "Last full pass: {}", format_utc(t)),
+                None => o!(out, "Last full pass: never"),
             }
             o!(out,
-                "Passe courante/dernière: {} chunk(s) relus ({}), {} altéré(s), {} récupéré(s) chez un pair, {} absent(s) en local, {} chunk(s) hébergé(s) supprimé(s)",
+                "Current/last pass: {} chunk(s) re-read ({}), {} corrupt, {} recovered from a peer, {} missing locally, {} hosted chunk(s) dropped",
                 s.checked, human_size(s.bytes), s.corrupt, s.repaired, s.missing_reachable, s.hosted_dropped
             );
             o!(
                 out,
-                "Budget disque: {} ({} lus depuis le démarrage)",
+                "Disk budget: {} ({} read since startup)",
                 describe_rate(&m.disk_rate),
                 human_size(m.disk_bytes)
             );
             if let Some(e) = &s.presence_error {
-                o!(out, "⚠ Parcours de vos espaces: {e}");
+                o!(out, "⚠ Walking your spaces: {e}");
             }
             if !s.unrepaired.is_empty() {
-                o!(out,
-                    "⚠ {} chunk(s) perdu(s) que personne n'a pu rendre (aucune copie saine joignable):",
+                o!(
+                    out,
+                    "⚠ {} lost chunk(s) that nobody could restore (no healthy copy reachable):",
                     s.unrepaired.len()
                 );
                 for id in s.unrepaired.iter().take(10) {
@@ -403,49 +390,49 @@ pub fn render_reply(reply: &Reply) -> Rendered {
             if let Some(g) = &m.last_gc {
                 o!(
                     out,
-                    "Dernier nettoyage: {} orphelin(s), {}{}",
+                    "Last garbage collection: {} orphan(s), {}{}",
                     g.local_orphans,
                     human_size(g.local_bytes),
-                    if g.dry_run { " (simulation)" } else { "" }
+                    if g.dry_run { " (dry run)" } else { "" }
                 );
             }
         }
         Reply::Gc(g) => {
             o!(
                 out,
-                "{} chunk(s) référencé(s) par vos espaces; {} orphelin(s) local/locaux, {}{}",
+                "{} chunk(s) referenced by your spaces; {} local orphan(s), {}{}",
                 g.referenced,
                 g.local_orphans,
                 human_size(g.local_bytes),
                 if g.dry_run {
-                    " — simulation, rien n'a été supprimé"
+                    " — dry run, nothing was deleted"
                 } else {
-                    " supprimé(s)"
+                    " deleted"
                 }
             );
             if g.cache_evicted > 0 || g.cache_bytes > 0 {
                 o!(
                     out,
-                    "Cache de lecture: {} avant, {} chunk(s) évincé(s) ({}){}",
+                    "Read cache: {} before, {} chunk(s) evicted ({}){}",
                     human_size(g.cache_bytes),
                     g.cache_evicted,
                     human_size(g.cache_evicted_bytes),
-                    if g.dry_run { " — simulation" } else { "" }
+                    if g.dry_run { " — dry run" } else { "" }
                 );
             }
             if g.skipped_recent > 0 {
                 o!(
                     out,
-                    "{} orphelin(s) trop récent(s) conservé(s) (délai de grâce)",
+                    "{} orphan(s) too recent, kept (grace period)",
                     g.skipped_recent
                 );
             }
             for h in &g.hosts {
                 match &h.error {
-                    Some(e) => o!(out, "Hébergeur {}: ÉCHEC ({e})", h.host),
+                    Some(e) => o!(out, "Host {}: FAILED ({e})", h.host),
                     None => o!(
                         out,
-                        "Hébergeur {}: {} chunk(s) listé(s), {} orphelin(s), {} supprimé(s)",
+                        "Host {}: {} chunk(s) listed, {} orphan(s), {} dropped",
                         h.host,
                         h.listed,
                         h.orphans,
@@ -456,86 +443,87 @@ pub fn render_reply(reply: &Reply) -> Rendered {
         }
         Reply::Audit(a) => {
             if a.hosts.is_empty() {
-                o!(out,
-                    "Aucun hébergeur à auditer: ajoutez des pairs (amana net add) et créez un espace."
+                o!(
+                    out,
+                    "No host to audit: add peers (amana net add) and create a space."
                 );
             }
             for h in &a.hosts {
                 let verdict = match (&h.error, h.healthy()) {
-                    (Some(e), _) => format!("INJOIGNABLE OU ÉCHEC ({e})"),
+                    (Some(e), _) => format!("UNREACHABLE OR FAILED ({e})"),
                     (None, true) if h.repaired > 0 => {
-                        format!("réparé ({} chunk(s) renvoyé(s))", h.repaired)
+                        format!("repaired ({} chunk(s) resent)", h.repaired)
                     }
-                    (None, true) => "sain".to_string(),
-                    (None, false) => "DÉFAILLANT".to_string(),
+                    (None, true) => "healthy".to_string(),
+                    (None, false) => "FAILING".to_string(),
                 };
                 o!(out,
-                    "Hébergeur {}  espace {}: {} défi(s), {} ok, {} absent(s), {} faux, {} non vérifiable(s) — {}",
+                    "Host {}  space {}: {} challenge(s), {} ok, {} missing, {} wrong, {} unverifiable — {}",
                     h.host, h.space, h.challenged, h.ok, h.missing, h.corrupt, h.unverifiable, verdict
                 );
             }
             for s in &a.spaces {
                 o!(
                     out,
-                    "Espace {}: {} copie(s) saine(s) sur {} voulue(s){}",
+                    "Space {}: {} healthy copy/copies out of {} wanted{}",
                     s.space,
                     s.copies,
                     s.wanted,
                     if s.copies < s.wanted {
-                        "  ⚠ sous-répliqué"
+                        "  ⚠ under-replicated"
                     } else {
                         ""
                     }
                 );
             }
             for d in &a.demoted {
-                o!(out, "Hébergeur {d} rétrogradé: défaillances répétées");
+                o!(out, "Host {d} demoted: repeated failures");
             }
         }
         Reply::Limits(info) => {
             use amana_node::schedule::{describe_limits, describe_rate};
             o!(
                 out,
-                "En vigueur:  {}{}",
+                "In effect:    {}{}",
                 describe_limits(&info.effective),
                 info.active_rule
                     .as_ref()
-                    .map(|r| format!("  (plage « {r} »)"))
+                    .map(|r| format!("  (window \"{r}\")"))
                     .unwrap_or_default()
             );
             o!(
                 out,
-                "Disque:      {} (tâches de fond)",
+                "Disk:         {} (background tasks)",
                 describe_rate(&info.disk)
             );
             match &info.policy.default {
-                Some(d) => o!(out, "Par défaut:  {}", describe_limits(d)),
-                None => o!(out, "Par défaut:  illimité"),
+                Some(d) => o!(out, "Default:      {}", describe_limits(d)),
+                None => o!(out, "Default:      unlimited"),
             }
             if info.policy.rules.is_empty() {
-                o!(out, "Plages:      aucune (amana limits add …)");
+                o!(out, "Windows:      none (amana limits add …)");
             }
             for (i, r) in info.policy.rules.iter().enumerate() {
-                o!(out, "Plage {}:     {}  {}", i + 1, r.name, r.describe());
+                o!(out, "Window {}:    {}  {}", i + 1, r.name, r.describe());
             }
             o!(
                 out,
-                "Transféré:   {} envoyés, {} reçus depuis le démarrage",
+                "Transferred:  {} sent, {} received since startup",
                 human_size(info.sent_bytes),
                 human_size(info.received_bytes)
             );
         }
         Reply::Hosting(h) => {
-            o!(out, "Quota par membre: {}", human_size(h.quota));
+            o!(out, "Quota per member: {}", human_size(h.quota));
             if h.owners.is_empty() {
-                o!(out, "Vous n'hébergez encore rien pour les autres.");
+                o!(out, "You are not hosting anything for others yet.");
             }
             for o in &h.owners {
-                o!(out, "  membre {}  {}", &o.member[..16], human_size(o.used));
+                o!(out, "  member {}  {}", &o.member[..16], human_size(o.used));
             }
         }
-        Reply::Done => o!(out, "Fait."),
-        Reply::Stopping => o!(out, "Arrêt du daemon demandé."),
+        Reply::Done => o!(out, "Done."),
+        Reply::Stopping => o!(out, "Daemon stop requested."),
     }
     Rendered { out, err }
 }

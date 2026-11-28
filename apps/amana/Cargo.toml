@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "CLI (amana) et daemon (amanad) du nœud Amana"
+description = "CLI (amana) and daemon (amanad) of the Amana node"
 
 [lib]
 name = "amana_app"

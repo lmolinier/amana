@@ -1,9 +1,9 @@
-//! Budget d'entrées/sorties disque pour les tâches de fond (vérification, nettoyage).
+//! Disk I/O budget for background tasks (integrity check, garbage collection).
 //!
-//! Un seau de jetons **bloquant** (les tâches de fond sont des threads ordinaires): chaque lecture
-//! de fichier « paie » sa taille avant de commencer. Comme le hash BLAKE3 coûte de l'ordre de la
-//! lecture elle-même, borner les octets lus borne aussi le CPU de la vérification. Le débit se
-//! change à chaud.
+//! A **blocking** token bucket (background tasks are ordinary threads): each file read
+//! "pays" for its size before starting. Since the BLAKE3 hash costs about as much as the
+//! read itself, bounding the bytes read also bounds the integrity check's CPU. The rate can
+//! be changed on the fly.
 
 use std::{
     sync::{
@@ -15,7 +15,7 @@ use std::{
 
 use crate::schedule::RateSpec;
 
-/// Débit de fond par défaut: 20 Mio/s (un disque dur de NAS en soutient largement 100+).
+/// Default background rate: 20 MiB/s (a NAS hard drive easily sustains 100+).
 pub const DEFAULT_DISK_RATE: u64 = 20 * 1024 * 1024;
 const TICK: Duration = Duration::from_millis(200);
 
@@ -32,7 +32,7 @@ pub(crate) struct DiskBudget {
     state: Mutex<State>,
 }
 
-/// Le budget est en pause, ou l'arrêt a été demandé.
+/// The budget is paused, or a stop was requested.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Halt {
     Paused,
@@ -52,7 +52,7 @@ impl DiskBudget {
     }
 
     pub(crate) fn set(&self, rate: RateSpec) {
-        let mut s = self.state.lock().expect("verrou du budget");
+        let mut s = self.state.lock().expect("budget lock");
         Self::refill(&mut s);
         s.rate = rate;
         if rate == RateSpec::Unlimited {
@@ -61,19 +61,19 @@ impl DiskBudget {
     }
 
     pub(crate) fn rate(&self) -> RateSpec {
-        self.state.lock().expect("verrou du budget").rate
+        self.state.lock().expect("budget lock").rate
     }
 
-    /// Octets payés depuis la création.
+    /// Bytes paid since creation.
     pub(crate) fn total(&self) -> u64 {
-        self.state.lock().expect("verrou du budget").total
+        self.state.lock().expect("budget lock").total
     }
 
-    /// Paie `bytes` octets, en attendant si besoin. `Err` si le budget est en pause ou si `stop`
-    /// est levé pendant l'attente.
+    /// Pays `bytes` bytes, waiting if needed. `Err` if the budget is paused or if `stop`
+    /// is raised while waiting.
     pub(crate) fn acquire(&self, bytes: u64, stop: &AtomicBool) -> Result<(), Halt> {
         {
-            let mut s = self.state.lock().expect("verrou du budget");
+            let mut s = self.state.lock().expect("budget lock");
             match s.rate {
                 RateSpec::Paused => return Err(Halt::Paused),
                 RateSpec::Unlimited => {
@@ -92,7 +92,7 @@ impl DiskBudget {
                 return Err(Halt::Stopped);
             }
             let wait = {
-                let mut s = self.state.lock().expect("verrou du budget");
+                let mut s = self.state.lock().expect("budget lock");
                 match s.rate {
                     RateSpec::Paused => return Err(Halt::Paused),
                     RateSpec::Unlimited => return Ok(()),
@@ -133,7 +133,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let start = Instant::now();
         for _ in 0..8 {
-            b.acquire(500_000, &stop).unwrap(); // 4 Mo à 2 Mo/s: ~2 s (moins la rafale de 0,25 s)
+            b.acquire(500_000, &stop).unwrap(); // 4 MB at 2 MB/s: ~2 s (minus the 0.25 s burst)
         }
         let took = start.elapsed().as_secs_f64();
         assert!((1.5..=3.0).contains(&took), "{took:.2} s");

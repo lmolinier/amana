@@ -1,9 +1,9 @@
-# Service de rendez-vous + relais, sur un serveur avec une adresse publique et deux noms de domaine.
+# Rendezvous service + relay, on a server with a public address and two domain names.
 #
-#   cp .env.example .env     # puis éditez .env
+#   cp .env.example .env     # then edit .env
 #   docker compose up -d --build
 #
-# Ports à ouvrir (pare-feu du serveur): 80/tcp, 443/tcp (+ 443/udp), 8443/tcp, 7842/udp.
+# Ports to open (server firewall): 80/tcp, 443/tcp (+ 443/udp), 8443/tcp, 7842/udp.
 name: amana-rendezvous
 
 services:
@@ -16,9 +16,9 @@ services:
       MAX_MEMBERS: ${MAX_MEMBERS:-10000}
     volumes:
       - rendezvous-data:/data
-      # Serveur privé: décommentez après avoir créé allow.txt (une clé publique de membre par ligne).
+      # Private server: uncomment after creating allow.txt (one member public key per line).
       # - ./allow.txt:/config/allow.txt:ro
-    # Pas de `ports`: seul Caddy parle au service (c'est ce qui rend --trust-proxy sûr).
+    # No `ports`: only Caddy talks to the service (this is what makes --trust-proxy safe).
     read_only: true
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
@@ -32,9 +32,9 @@ services:
       - "443:443"
       - "443:443/udp"
     environment:
-      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL est requis}
-      RENDEZVOUS_DOMAIN: ${RENDEZVOUS_DOMAIN:?RENDEZVOUS_DOMAIN est requis}
-      RELAY_DOMAIN: ${RELAY_DOMAIN:?RELAY_DOMAIN est requis}
+      ACME_EMAIL: ${ACME_EMAIL:?ACME_EMAIL is required}
+      RENDEZVOUS_DOMAIN: ${RENDEZVOUS_DOMAIN:?RENDEZVOUS_DOMAIN is required}
+      RELAY_DOMAIN: ${RELAY_DOMAIN:?RELAY_DOMAIN is required}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -50,15 +50,15 @@ services:
       - "8443:8443"
       - "7842:7842/udp"
     environment:
-      RELAY_DOMAIN: ${RELAY_DOMAIN:?RELAY_DOMAIN est requis}
-      IROH_RELAY_ACCESS_TOKEN: ${RELAY_TOKEN:?RELAY_TOKEN est requis}
+      RELAY_DOMAIN: ${RELAY_DOMAIN:?RELAY_DOMAIN is required}
+      IROH_RELAY_ACCESS_TOKEN: ${RELAY_TOKEN:?RELAY_TOKEN is required}
       CERT_ISSUER_DIR: ${CERT_ISSUER_DIR:-acme-v02.api.letsencrypt.org-directory}
     volumes:
-      # Les certificats obtenus par Caddy, en lecture seule.
+      # The certificates obtained by Caddy, read-only.
       - caddy-data:/caddy-data:ro
-    # Les certificats de Caddy sont lisibles par root seulement (dossiers 0700): le relais tourne
-    # donc en root *dans son conteneur*, mais sans aucune capacité (`cap_drop: ALL`), en lecture
-    # seule, et sans pouvoir en acquérir (`no-new-privileges`).
+    # Caddy's certificates are readable by root only (0700 directories): the relay therefore
+    # runs as root *inside its container*, but with no capability at all (`cap_drop: ALL`),
+    # read-only, and unable to acquire any (`no-new-privileges`).
     user: "0:0"
     read_only: true
     tmpfs: [/tmp]

@@ -1,5 +1,5 @@
-//! Protections contre les abus: anti-rejeu et limitation de débit. En mémoire, par conception:
-//! rien de ce qui concerne une requête n'est écrit sur disque.
+//! Abuse protections: anti-replay and rate limiting. In memory by design: nothing about a
+//! request is written to disk.
 
 use std::{
     collections::{HashMap, VecDeque},
@@ -7,11 +7,11 @@ use std::{
     time::Duration,
 };
 
-/// Clé d'un nonce: (membre, nonce).
+/// Nonce key: (member, nonce).
 type NonceKey = ([u8; 32], [u8; 16]);
 
-/// Se souvient des nonces récents. Un nonce n'est retenu qu'**après** la vérification de la
-/// signature: un inconnu ne peut pas remplir la mémoire avec des requêtes sans valeur.
+/// Remembers recent nonces. A nonce is only retained **after** the signature has been verified:
+/// a stranger cannot fill the memory with worthless requests.
 pub struct NonceCache {
     window: Duration,
     capacity: usize,
@@ -29,8 +29,8 @@ impl NonceCache {
         }
     }
 
-    /// `false` si ce nonce a déjà été vu (rejeu), ou si le cache est plein (on refuse plutôt que
-    /// d'oublier: oublier rouvrirait le rejeu).
+    /// `false` if this nonce has already been seen (replay), or if the cache is full (we refuse
+    /// rather than forget: forgetting would reopen replay).
     pub fn insert(&mut self, member: [u8; 32], nonce: [u8; 16], now: u64) -> bool {
         while let Some((at, key)) = self.order.front().copied() {
             if now.saturating_sub(at) <= self.window.as_secs() {
@@ -49,12 +49,12 @@ impl NonceCache {
     }
 }
 
-/// Fenêtre glissante: au plus `max` événements par `window` et par clé.
+/// Sliding window: at most `max` events per `window` and per key.
 pub struct RateLimiter<K: Hash + Eq + Clone> {
     max: usize,
     window: Duration,
     hits: HashMap<K, VecDeque<u64>>,
-    /// Nombre maximal de clés suivies (au-delà, les plus anciennes sont oubliées).
+    /// Maximum number of tracked keys (beyond that, the oldest are forgotten).
     capacity: usize,
 }
 
@@ -68,10 +68,10 @@ impl<K: Hash + Eq + Clone> RateLimiter<K> {
         }
     }
 
-    /// Compte un événement; `false` s'il dépasse la limite.
+    /// Counts an event; `false` if it exceeds the limit.
     pub fn allow(&mut self, key: &K, now: u64) -> bool {
         if self.hits.len() >= self.capacity && !self.hits.contains_key(key) {
-            // Ménage: oublie les clés sans événement récent.
+            // Cleanup: forget keys with no recent event.
             let window = self.window.as_secs();
             self.hits
                 .retain(|_, q| q.back().is_some_and(|t| now.saturating_sub(*t) <= window));
@@ -102,10 +102,13 @@ mod tests {
     fn a_nonce_is_accepted_once_then_forgotten_after_the_window() {
         let mut c = NonceCache::new(Duration::from_secs(300), 100);
         assert!(c.insert([1; 32], [1; 16], 1000));
-        assert!(!c.insert([1; 32], [1; 16], 1100), "rejeu");
-        assert!(c.insert([2; 32], [1; 16], 1100), "autre membre, même nonce");
-        assert!(c.insert([1; 32], [2; 16], 1100), "autre nonce");
-        // Hors fenêtre, l'horodatage de la requête serait de toute façon refusé: on peut oublier.
+        assert!(!c.insert([1; 32], [1; 16], 1100), "replay");
+        assert!(
+            c.insert([2; 32], [1; 16], 1100),
+            "another member, same nonce"
+        );
+        assert!(c.insert([1; 32], [2; 16], 1100), "another nonce");
+        // Outside the window, the request timestamp would be refused anyway: we can forget.
         assert!(c.insert([1; 32], [1; 16], 1000 + 301));
     }
 
@@ -115,11 +118,11 @@ mod tests {
         for i in 0..3u8 {
             assert!(c.insert([i; 32], [0; 16], 10));
         }
-        assert!(!c.insert([9; 32], [0; 16], 10), "plein: refus");
-        assert!(!c.insert([0; 32], [0; 16], 10), "et toujours pas de rejeu");
+        assert!(!c.insert([9; 32], [0; 16], 10), "full: refused");
+        assert!(!c.insert([0; 32], [0; 16], 10), "and still no replay");
         assert!(
             c.insert([9; 32], [0; 16], 10 + 400),
-            "la place revient avec le temps"
+            "room comes back over time"
         );
     }
 
@@ -129,12 +132,12 @@ mod tests {
         for t in [0, 1, 2] {
             assert!(r.allow(&"a", t));
         }
-        assert!(!r.allow(&"a", 3), "quatrième dans la minute");
-        assert!(r.allow(&"b", 3), "une autre clé n'est pas touchée");
-        assert!(r.allow(&"a", 60), "la fenêtre glisse");
+        assert!(!r.allow(&"a", 3), "fourth within the minute");
+        assert!(r.allow(&"b", 3), "another key is unaffected");
+        assert!(r.allow(&"a", 60), "the window slides");
         assert!(r.allow(&"a", 61));
         assert!(r.allow(&"a", 62));
-        assert!(!r.allow(&"a", 63), "trois événements récents (60, 61, 62)");
+        assert!(!r.allow(&"a", 63), "three recent events (60, 61, 62)");
     }
 
     #[test]
@@ -143,10 +146,7 @@ mod tests {
         for i in 0..10u32 {
             assert!(r.allow(&i, 0));
         }
-        assert!(!r.allow(&99, 1), "table pleine de clés récentes: refus");
-        assert!(
-            r.allow(&99, 1000),
-            "plus tard, le ménage libère de la place"
-        );
+        assert!(!r.allow(&99, 1), "table full of recent keys: refused");
+        assert!(r.allow(&99, 1000), "later, the cleanup frees up room");
     }
 }

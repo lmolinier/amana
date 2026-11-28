@@ -1,4 +1,4 @@
-//! La politique du service, sans réseau: authentification, rejeu, admission, quotas, expiration.
+//! The service policy, without network: authentication, replay, admission, quotas, expiry.
 
 use std::{collections::HashSet, net::IpAddr, sync::Arc, time::Duration};
 
@@ -98,7 +98,7 @@ fn person() -> MemberIdentity {
 }
 
 fn code<T: std::fmt::Debug>(r: Result<T, amana_rendezvous_proto::ApiError>) -> ErrorCode {
-    r.expect_err("devait échouer").code
+    r.expect_err("should have failed").code
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn published_routes_can_be_found_by_another_known_member() {
     rig.publish(&bob, &["198.51.100.2:7653"]);
     let found = rig.lookup(&bob, &alice).routes;
     assert_eq!(found, routes);
-    // Un membre inconnu de l'annuaire ne trouve rien (mais ne provoque pas d'erreur).
+    // A member unknown to the directory finds nothing (but does not cause an error).
     assert!(rig.lookup(&alice, &person()).routes.is_empty());
 }
 
@@ -118,7 +118,7 @@ fn republishing_a_device_updates_it_and_the_members_other_devices_stay() {
     let rig = rig(Config::default());
     let (alice, bob) = (person(), person());
     rig.publish(&bob, &["198.51.100.2:1"]);
-    // Le NAS et l'ordinateur d'Alice publient chacun la route de leur appareil.
+    // Alice's NAS and computer each publish their own device's route.
     let nas = rig.route(&alice, "1.1.1.1:1");
     let laptop = rig.route(&alice, "2.2.2.2:2");
     for r in [&nas, &laptop] {
@@ -129,9 +129,9 @@ fn republishing_a_device_updates_it_and_the_members_other_devices_stay() {
     assert_eq!(
         rig.lookup(&bob, &alice).routes.len(),
         2,
-        "aucun n'écrase l'autre"
+        "neither overwrites the other"
     );
-    // Le NAS change d'adresse et republie: sa route est mise à jour, pas dupliquée.
+    // The NAS changes address and republishes: its route is updated, not duplicated.
     let mut moved = nas.clone();
     moved.addrs = vec!["9.9.9.9:9".into()];
     rig.service
@@ -140,7 +140,7 @@ fn republishing_a_device_updates_it_and_the_members_other_devices_stay() {
     let found = rig.lookup(&bob, &alice).routes;
     assert_eq!(found.len(), 2);
     assert!(found.contains(&moved) && found.contains(&laptop) && !found.contains(&nas));
-    // Un appareil qui ne republie plus disparaît à l'expiration, les autres restent.
+    // A device that no longer republishes disappears at expiry, the others stay.
     rig.clock.advance(ROUTE_TTL_SECS - 10);
     rig.service
         .publish(&rig.publish_env(&alice, vec![moved.clone()]), None)
@@ -166,7 +166,7 @@ fn a_member_cannot_advertise_more_devices_than_the_limit() {
         code(rig.service.publish(&env, None)),
         ErrorCode::QuotaExceeded
     );
-    // Quand un appareil expire, la place revient.
+    // When a device expires, the room comes back.
     rig.clock.advance(ROUTE_TTL_SECS + 1);
     let extra = rig.route(&alice, "7.7.7.7:7");
     assert!(rig
@@ -186,16 +186,16 @@ fn routes_expire_and_the_directory_forgets_silent_members() {
     rig.publish(&bob, &["2.2.2.2:2"]);
     assert_eq!(rig.service.stats(), (2, 2));
     rig.clock.advance(ROUTE_TTL_SECS + 1);
-    // Expirée: plus servie, même avant le ménage.
+    // Expired: no longer served, even before the cleanup.
     assert!(rig.lookup(&bob, &alice).routes.is_empty());
-    // Bob republie, Alice se tait.
+    // Bob republishes, Alice goes silent.
     rig.publish(&bob, &["2.2.2.2:2"]);
     rig.clock.advance(2000);
     rig.publish(&bob, &["2.2.2.2:2"]);
     let removed = rig.service.purge();
     assert!(removed >= 2, "{removed}");
     let (members, routes) = rig.service.stats();
-    assert_eq!((members, routes), (1, 1), "Alice est oubliée, Bob reste");
+    assert_eq!((members, routes), (1, 1), "Alice is forgotten, Bob stays");
 }
 
 #[test]
@@ -203,10 +203,10 @@ fn only_known_members_may_search_the_directory() {
     let rig = rig(Config::default());
     let (alice, stranger) = (person(), person());
     rig.publish(&alice, &["1.1.1.1:1"]);
-    // Un inconnu qui n'a rien publié ne peut pas aspirer l'annuaire.
+    // A stranger who has published nothing cannot scrape the directory.
     let r = rig.service.lookup(&rig.lookup_env(&stranger, &alice), None);
     assert_eq!(code(r), ErrorCode::Forbidden);
-    // Après avoir publié ses propres routes, oui.
+    // After publishing their own routes, yes.
     rig.publish(&stranger, &["9.9.9.9:9"]);
     assert_eq!(rig.lookup(&stranger, &alice).routes.len(), 1);
 }
@@ -238,7 +238,7 @@ fn a_replayed_request_is_refused_but_a_fresh_one_is_fine() {
     assert_eq!(
         code(rig.service.publish(&env, None)),
         ErrorCode::Unauthorized,
-        "rejeu"
+        "replay"
     );
     assert!(rig
         .service
@@ -253,14 +253,14 @@ fn a_replayed_request_is_refused_but_a_fresh_one_is_fine() {
 fn forged_stale_and_cross_member_requests_are_refused() {
     let rig = rig(Config::default());
     let (alice, mallory) = (person(), person());
-    // Signature d'un autre membre sous l'identité d'Alice.
+    // Signature of another member under Alice's identity.
     let mut env = rig.publish_env(&mallory, vec![rig.route(&mallory, "6.6.6.6:6")]);
     env.member = member_to_hex(&alice.id());
     assert_eq!(
         code(rig.service.publish(&env, None)),
         ErrorCode::Unauthorized
     );
-    // Horloge trop décalée.
+    // Clock skew too large.
     let old = seal(
         &alice,
         Op::Publish,
@@ -274,17 +274,17 @@ fn forged_stale_and_cross_member_requests_are_refused() {
         code(rig.service.publish(&old, None)),
         ErrorCode::Unauthorized
     );
-    // Une publication ne peut pas servir de recherche (et inversement).
+    // A publish cannot be used as a lookup (and vice versa).
     let publish = rig.publish_env(&alice, vec![rig.route(&alice, "1.1.1.1:1")]);
     assert_eq!(
         code(rig.service.lookup(&publish, None)),
         ErrorCode::Unauthorized
     );
-    // Mallory publie une route avec le certificat d'Alice: refusé (elle ne l'a pas signé).
+    // Mallory publishes a route with Alice's certificate: refused (she did not sign it).
     let stolen = rig.route(&alice, "1.1.1.1:1");
     let env = rig.publish_env(&mallory, vec![stolen]);
     assert_eq!(code(rig.service.publish(&env, None)), ErrorCode::Invalid);
-    assert_eq!(rig.service.stats(), (0, 0), "rien n'a été enregistré");
+    assert_eq!(rig.service.stats(), (0, 0), "nothing was recorded");
 }
 
 #[test]
@@ -303,9 +303,9 @@ fn route_sets_are_bounded_and_devices_are_unique() {
     assert_eq!(
         code(rig.service.publish(&env, None)),
         ErrorCode::Invalid,
-        "appareil en double"
+        "duplicate device"
     );
-    // Au maximum autorisé: accepté.
+    // At the maximum allowed: accepted.
     let ok: Vec<Route> = (0..MAX_DEVICES)
         .map(|i| rig.route(&alice, &format!("1.1.1.{i}:1")))
         .collect();
@@ -329,7 +329,7 @@ fn the_server_refuses_new_members_when_full_but_keeps_serving_known_ones() {
         code(rig.service.publish(&env, None)),
         ErrorCode::QuotaExceeded
     );
-    rig.publish(&a, &["4.4.4.4:4"]); // un membre connu peut republier
+    rig.publish(&a, &["4.4.4.4:4"]); // a known member may republish
     assert_eq!(rig.service.stats().0, 2);
 }
 
@@ -341,9 +341,9 @@ fn rate_limits_apply_per_member_and_per_address() {
         ..Config::default()
     });
     let (alice, bob) = (person(), person());
-    rig.publish(&bob, &["2.2.2.2:2"]); // 1re requête de Bob dans la minute
+    rig.publish(&bob, &["2.2.2.2:2"]); // Bob's 1st request within the minute
     rig.publish(&alice, &["1.1.1.1:1"]);
-    // Bob: la 2e et la 3e passent, la 4e est refusée; Alice n'est pas touchée.
+    // Bob: the 2nd and 3rd pass, the 4th is refused; Alice is unaffected.
     assert!(rig
         .service
         .lookup(&rig.lookup_env(&bob, &alice), None)
@@ -358,14 +358,14 @@ fn rate_limits_apply_per_member_and_per_address() {
         .service
         .lookup(&rig.lookup_env(&alice, &bob), None)
         .is_ok());
-    // La minute suivante, c'est de nouveau permis.
+    // The following minute, it is allowed again.
     rig.clock.advance(61);
     assert!(rig
         .service
         .lookup(&rig.lookup_env(&bob, &alice), None)
         .is_ok());
 
-    // Par adresse IP, avant même de regarder la signature (donc même avec des requêtes bidon).
+    // Per IP address, before even looking at the signature (so even with bogus requests).
     let ip: IpAddr = "203.0.113.50".parse().unwrap();
     let junk = Envelope {
         member: "zz".into(),
@@ -380,7 +380,7 @@ fn rate_limits_apply_per_member_and_per_address() {
             seen_limit = true;
         }
     }
-    assert!(seen_limit, "l'adresse doit être limitée");
+    assert!(seen_limit, "the address must be rate limited");
     let other: IpAddr = "203.0.113.51".parse().unwrap();
     assert_eq!(
         code(rig.service.lookup(&junk, Some(other))),

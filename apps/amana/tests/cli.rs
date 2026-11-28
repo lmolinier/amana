@@ -1,4 +1,4 @@
-//! Tests avec les vrais binaires: `amana init`, `amanad run`, puis la CLI.
+//! Tests with the real binaries: `amana init`, `amanad run`, then the CLI.
 
 use std::{
     fs,
@@ -13,7 +13,7 @@ use serde_json::Value;
 const PASS: &str = "correct horse battery";
 
 struct Env {
-    // Dans /tmp: les chemins de sockets Unix sont limités à environ 100 octets.
+    // In /tmp: Unix socket paths are limited to about 100 bytes.
     root: tempfile::TempDir,
 }
 
@@ -44,14 +44,14 @@ impl Env {
             .unwrap()
     }
 
-    /// Lance la CLI, exige un succès et renvoie la sortie JSON.
+    /// Runs the CLI, requires success and returns the JSON output.
     fn json(&self, args: &[&str]) -> Value {
         let mut all = vec!["--json"];
         all.extend_from_slice(args);
         let out = self.amana(&all);
         assert!(out.status.success(), "{args:?}: {}", stderr(&out));
         serde_json::from_slice(&out.stdout)
-            .unwrap_or_else(|e| panic!("{args:?}: JSON invalide ({e}): {}", stdout(&out)))
+            .unwrap_or_else(|e| panic!("{args:?}: invalid JSON ({e}): {}", stdout(&out)))
     }
 
     fn init(&self) -> String {
@@ -67,12 +67,12 @@ impl Env {
         v["mnemonic"].as_str().unwrap().to_string()
     }
 
-    /// Daemon sans réseau (les tests ne se disputent pas le port d'écoute par défaut).
+    /// Daemon without network (the tests do not fight over the default listening port).
     fn start_daemon(&self, passphrase_file: &Path) -> Daemon {
         self.start_daemon_with(passphrase_file, &["--no-network"])
     }
 
-    /// Daemon en réseau, sur la boucle locale, sans synchronisation automatique.
+    /// Daemon with networking, on the loopback interface, without automatic synchronization.
     fn start_daemon_net(&self, passphrase_file: &Path) -> Daemon {
         self.start_daemon_with(
             passphrase_file,
@@ -102,7 +102,7 @@ impl Env {
         while Instant::now() < deadline {
             if let Some(status) = child.try_wait().unwrap() {
                 let _ = child.wait();
-                panic!("amanad s'est arrêté trop tôt: {status}");
+                panic!("amanad exited too early: {status}");
             }
             if self.amana(&["status"]).status.success() {
                 return Daemon(Some(child), self.data());
@@ -111,15 +111,15 @@ impl Env {
         }
         let _ = child.kill();
         let _ = child.wait();
-        panic!("amanad ne répond pas");
+        panic!("amanad is not responding");
     }
 }
 
-/// Le processus du daemon et le répertoire de données où lui parler.
+/// The daemon process and the data directory to talk to it.
 struct Daemon(Option<Child>, PathBuf);
 
 impl Daemon {
-    /// Attend l'arrêt demandé par `amana stop`.
+    /// Waits for the shutdown requested by `amana stop`.
     fn wait_exit(&mut self) -> bool {
         let mut child = self.0.take().unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -138,8 +138,8 @@ impl Daemon {
 impl Drop for Daemon {
     fn drop(&mut self) {
         if let Some(mut child) = self.0.take() {
-            // Arrêt demandé proprement (comme un utilisateur): le daemon termine ses tâches et
-            // vide ses profils de couverture. S'il ne répond pas, on le tue.
+            // Clean shutdown request (like a user would): the daemon finishes its tasks and flushes
+            // its coverage profiles. If it does not respond, it is killed.
             let _ = Command::new(env!("CARGO_BIN_EXE_amana"))
                 .arg("--data-dir")
                 .arg(&self.1)
@@ -174,28 +174,28 @@ fn complete_workflow_with_real_binaries() {
     let mnemonic = env.init();
     assert_eq!(mnemonic.split_whitespace().count(), 24);
 
-    // Sans daemon: code de sortie 3 et message explicite.
+    // Without a daemon: exit code 3 and an explicit message.
     let out = env.amana(&["status"]);
     assert_eq!(out.status.code(), Some(3));
     assert!(stderr(&out).contains("amanad run"), "{}", stderr(&out));
 
     let mut daemon = env.start_daemon(&env.file("pass"));
 
-    // Espaces et fichiers.
+    // Spaces and files.
     env.json(&["space", "create", "docs"]);
     let local = env.file("note.txt");
-    fs::write(&local, "bonjour le monde").unwrap();
+    fs::write(&local, "hello the world!").unwrap();
     let added = env.json(&[
         "files",
         "add",
         "docs",
         local.to_str().unwrap(),
         "--as",
-        "lettres/a.txt",
+        "letters/a.txt",
     ]);
     assert_eq!(added["size"], 16);
 
-    // Sans --as: le nom du fichier est utilisé.
+    // Without --as: the file name is used.
     env.json(&["files", "add", "docs", local.to_str().unwrap()]);
     let root = env.json(&["files", "ls", "docs"]);
     let names: Vec<_> = root["entries"]
@@ -204,29 +204,29 @@ fn complete_workflow_with_real_binaries() {
         .iter()
         .map(|e| e["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["lettres", "note.txt"]);
+    assert_eq!(names, ["letters", "note.txt"]);
 
-    // Lecture, avec chemin relatif résolu par la CLI (le daemon a un autre répertoire courant).
+    // Reading, with a relative path resolved by the CLI (the daemon has another working directory).
     let out = Command::new(env!("CARGO_BIN_EXE_amana"))
         .current_dir(env.root.path())
         .arg("--data-dir")
         .arg(env.data())
-        .args(["files", "get", "docs", "lettres/a.txt", "copie.txt"])
+        .args(["files", "get", "docs", "letters/a.txt", "copy.txt"])
         .output()
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(
-        fs::read_to_string(env.file("copie.txt")).unwrap(),
-        "bonjour le monde"
+        fs::read_to_string(env.file("copy.txt")).unwrap(),
+        "hello the world!"
     );
 
-    // Ne remplace pas sans --force.
-    let copy = env.file("copie.txt");
+    // Does not overwrite without --force.
+    let copy = env.file("copy.txt");
     let out = env.amana(&[
         "files",
         "get",
         "docs",
-        "lettres/a.txt",
+        "letters/a.txt",
         copy.to_str().unwrap(),
     ]);
     assert_eq!(out.status.code(), Some(1));
@@ -236,14 +236,14 @@ fn complete_workflow_with_real_binaries() {
             "files",
             "get",
             "docs",
-            "lettres/a.txt",
+            "letters/a.txt",
             copy.to_str().unwrap(),
             "--force"
         ])
         .status
         .success());
 
-    // Historique, suppression, communauté.
+    // History, deletion, community.
     assert_eq!(
         env.json(&["files", "history", "docs"])["versions"]
             .as_array()
@@ -259,18 +259,18 @@ fn complete_workflow_with_real_binaries() {
             .len(),
         3
     );
-    env.json(&["community", "create", "Famille"]);
+    env.json(&["community", "create", "Family"]);
     assert_eq!(
         env.json(&["community", "list"])["communities"][0]["my_role"],
         "admin"
     );
 
-    // Erreurs lisibles, code 1.
-    let out = env.amana(&["files", "ls", "absent"]);
+    // Readable errors, code 1.
+    let out = env.amana(&["files", "ls", "missing"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(stderr(&out).contains("espace inconnu"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("unknown space"), "{}", stderr(&out));
 
-    // Un nœud déjà utilisé refuse init/recover.
+    // A node already in use refuses init/recover.
     let out = env.amana(&[
         "init",
         "--passphrase-file",
@@ -279,21 +279,21 @@ fn complete_workflow_with_real_binaries() {
     ]);
     assert!(!out.status.success());
 
-    // Sortie humaine.
-    let out = env.amana(&["files", "ls", "docs", "lettres"]);
+    // Human output.
+    let out = env.amana(&["files", "ls", "docs", "letters"]);
     assert!(stdout(&out).contains("a.txt"), "{}", stdout(&out));
     let out = env.amana(&["space", "list"]);
-    assert!(stdout(&out).contains("propriétaire"), "{}", stdout(&out));
+    assert!(stdout(&out).contains("owner"), "{}", stdout(&out));
 
-    // Arrêt propre.
+    // Clean shutdown.
     assert!(env.amana(&["stop"]).status.success());
-    assert!(daemon.wait_exit(), "le daemon doit s'arrêter proprement");
+    assert!(daemon.wait_exit(), "the daemon must shut down cleanly");
     assert!(
         !env.data().join("run/amanad.sock").exists(),
-        "socket nettoyé"
+        "socket cleaned up"
     );
 
-    // Redémarrage: tout est encore là.
+    // Restart: everything is still there.
     let _daemon = env.start_daemon(&env.file("pass"));
     assert_eq!(
         env.json(&["files", "history", "docs"])["versions"]
@@ -309,17 +309,17 @@ fn complete_workflow_with_real_binaries() {
 fn the_daemon_refuses_a_wrong_passphrase() {
     let env = Env::new();
     env.init();
-    fs::write(env.file("mauvaise"), "pas la bonne phrase\n").unwrap();
+    fs::write(env.file("wrong"), "not the right passphrase\n").unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_amanad"))
         .arg("--data-dir")
         .arg(env.data())
         .args(["run", "--no-network", "--passphrase-file"])
-        .arg(env.file("mauvaise"))
+        .arg(env.file("wrong"))
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(
-        stderr(&out).contains("phrase secrète incorrecte"),
+        stderr(&out).contains("wrong passphrase"),
         "{}",
         stderr(&out)
     );
@@ -339,8 +339,8 @@ fn two_daemons_cannot_share_a_node() {
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert!(stderr(&out).contains("déjà utilisé"), "{}", stderr(&out));
-    // Le premier daemon n'est pas perturbé.
+    assert!(stderr(&out).contains("already in use"), "{}", stderr(&out));
+    // The first daemon is not disturbed.
     assert!(env.amana(&["status"]).status.success());
 }
 
@@ -356,31 +356,31 @@ fn a_node_is_recovered_from_its_24_words_with_the_cli() {
             .unwrap()
             .to_string();
         env.json(&["space", "create", "photos"]);
-        let photo = env.file("ete.jpg");
-        fs::write(&photo, "soleil").unwrap();
+        let photo = env.file("summer.jpg");
+        fs::write(&photo, "sun").unwrap();
         env.json(&[
             "files",
             "add",
             "photos",
             photo.to_str().unwrap(),
             "--as",
-            "2026/ete.jpg",
+            "2026/summer.jpg",
         ]);
         assert!(env.amana(&["stop"]).status.success());
     }
     thread::sleep(Duration::from_millis(300));
 
-    // Perte du coffre et de l'état local.
+    // Loss of the vault and of the local state.
     fs::remove_file(env.data().join("identity.vault")).unwrap();
     fs::remove_dir_all(env.data().join("state")).unwrap();
-    fs::write(env.file("mots"), format!("{mnemonic}\n")).unwrap();
-    fs::write(env.file("pass2"), "une toute nouvelle phrase\n").unwrap();
+    fs::write(env.file("words"), format!("{mnemonic}\n")).unwrap();
+    fs::write(env.file("pass2"), "a brand new passphrase\n").unwrap();
 
     let out = env.amana(&[
         "--json",
         "recover",
         "--mnemonic-file",
-        env.file("mots").to_str().unwrap(),
+        env.file("words").to_str().unwrap(),
         "--passphrase-file",
         env.file("pass2").to_str().unwrap(),
         "--insecure-fast-kdf",
@@ -394,16 +394,16 @@ fn a_node_is_recovered_from_its_24_words_with_the_cli() {
     let spaces = env.json(&["space", "list"]);
     let name = spaces["spaces"][0]["name"].as_str().unwrap().to_string();
     assert!(name.starts_with("recovered-"));
-    let dest = env.file("retrouve.jpg");
+    let dest = env.file("recovered.jpg");
     let out = env.amana(&[
         "files",
         "get",
         &name,
-        "2026/ete.jpg",
+        "2026/summer.jpg",
         dest.to_str().unwrap(),
     ]);
     assert!(out.status.success(), "{}", stderr(&out));
-    assert_eq!(fs::read_to_string(dest).unwrap(), "soleil");
+    assert_eq!(fs::read_to_string(dest).unwrap(), "sun");
 }
 
 #[test]
@@ -411,14 +411,14 @@ fn usage_errors_are_reported_by_clap() {
     let env = Env::new();
     let out = env.amana(&["files", "add"]);
     assert_eq!(out.status.code(), Some(2));
-    let out = env.amana(&["inconnue"]);
+    let out = env.amana(&["unknown"]);
     assert_eq!(out.status.code(), Some(2));
     let out = env.amana(&["--help"]);
     assert!(out.status.success());
     assert!(stdout(&out).contains("files"), "{}", stdout(&out));
 }
 
-// ----- Deux nœuds: invitation, adhésion, partage -------------------------------------------
+// ----- Two nodes: invitation, membership, sharing ------------------------------------------
 
 fn copy_tree(src: &Path, dst: &Path) {
     fs::create_dir_all(dst).unwrap();
@@ -437,7 +437,7 @@ fn copy_tree(src: &Path, dst: &Path) {
     }
 }
 
-/// Simule la réplication entre deux nœuds (le réseau n'existe pas encore).
+/// Simulates replication between two nodes (the network does not exist yet).
 fn replicate(from: &Env, to: &Env) {
     for sub in ["chunks", "heads"] {
         copy_tree(&from.data().join(sub), &to.data().join(sub));
@@ -476,25 +476,25 @@ fn two_nodes_invite_each_other_and_share_a_space() {
     let _alice_daemon = alice.start_daemon(&alice.file("pass"));
     let _bob_daemon = bob.start_daemon(&bob.file("pass"));
 
-    // --- Invitation: en mode texte, le jeton sort seul sur la sortie standard.
-    alice.json(&["community", "create", "Famille"]);
-    let out = alice.amana(&["community", "invite", "Famille", "--minutes", "30"]);
+    // --- Invitation: in text mode, the token goes alone on standard output.
+    alice.json(&["community", "create", "Family"]);
+    let out = alice.amana(&["community", "invite", "Family", "--minutes", "30"]);
     assert!(out.status.success(), "{}", stderr(&out));
     let invitation = stdout(&out).trim().to_string();
     assert!(invitation.starts_with("amana-invite:"), "{invitation}");
     assert!(!invitation.contains('\n'));
-    assert!(stderr(&out).contains("canal sûr"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("safe channel"), "{}", stderr(&out));
 
-    // --- Adhésion: Bob répond; Alice doit confirmer son empreinte.
+    // --- Membership: Bob answers; Alice must confirm his fingerprint.
     let started = bob.json(&["community", "join", &invitation]);
     let request = token(&started);
     let bob_fingerprint = started["fingerprint"].as_str().unwrap().to_string();
 
-    let out = alice.amana(&["community", "admit", "Famille", &request]);
+    let out = alice.amana(&["community", "admit", "Family", &request]);
     assert_eq!(out.status.code(), Some(1));
     assert!(stderr(&out).contains("--fingerprint"), "{}", stderr(&out));
     assert_eq!(
-        alice.json(&["community", "members", "Famille"])["members"]
+        alice.json(&["community", "members", "Family"])["members"]
             .as_array()
             .unwrap()
             .len(),
@@ -505,18 +505,18 @@ fn two_nodes_invite_each_other_and_share_a_space() {
     let out = alice.amana(&[
         "community",
         "admit",
-        "Famille",
+        "Family",
         &request,
         "--fingerprint",
         wrong,
     ]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(stderr(&out).contains("empreinte"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("fingerprint"), "{}", stderr(&out));
 
     let welcome = alice.json(&[
         "community",
         "admit",
-        "Famille",
+        "Family",
         &request,
         "--fingerprint",
         &bob_fingerprint,
@@ -524,18 +524,18 @@ fn two_nodes_invite_each_other_and_share_a_space() {
     let joined = bob.json(&["community", "accept", &token(&welcome)]);
     assert_eq!(
         (joined["name"].as_str(), joined["members"].as_u64()),
-        (Some("Famille"), Some(2))
+        (Some("Family"), Some(2))
     );
     for node in [&alice, &bob] {
-        let members = node.json(&["community", "members", "Famille"]);
+        let members = node.json(&["community", "members", "Family"]);
         assert_eq!(members["members"].as_array().unwrap().len(), 2);
     }
 
-    // --- Annuaire par l'entrée standard: déjà connu, donc rien de nouveau.
-    let export = alice.json(&["community", "export", "Famille"]);
+    // --- Roster via standard input: already known, so nothing new.
+    let export = alice.json(&["community", "export", "Family"]);
     let out = with_stdin(
         &bob,
-        &["--json", "community", "import", "Famille", "-"],
+        &["--json", "community", "import", "Family", "-"],
         &token(&export),
     );
     assert!(out.status.success(), "{}", stderr(&out));
@@ -545,17 +545,17 @@ fn two_nodes_invite_each_other_and_share_a_space() {
         (Some(0), Some(0))
     );
 
-    // --- Partage d'un espace.
+    // --- Sharing a space.
     alice.json(&["space", "create", "photos"]);
-    let local = alice.file("ete.txt");
-    fs::write(&local, "soleil").unwrap();
+    let local = alice.file("summer.txt");
+    fs::write(&local, "sun").unwrap();
     alice.json(&[
         "files",
         "add",
         "photos",
         local.to_str().unwrap(),
         "--as",
-        "2026/ete.txt",
+        "2026/summer.txt",
     ]);
 
     let who = bob.json(&["whoami"]);
@@ -578,45 +578,45 @@ fn two_nodes_invite_each_other_and_share_a_space() {
     );
 
     replicate(&alice, &bob);
-    let dest = bob.file("recu.txt");
+    let dest = bob.file("received.txt");
     let out = bob.amana(&[
         "files",
         "get",
         "photos-alice",
-        "2026/ete.txt",
+        "2026/summer.txt",
         dest.to_str().unwrap(),
     ]);
     assert!(out.status.success(), "{}", stderr(&out));
-    assert_eq!(fs::read_to_string(&dest).unwrap(), "soleil");
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "sun");
 
-    // Lecture seule.
+    // Read-only.
     let out = bob.amana(&["files", "add", "photos-alice", local.to_str().unwrap()]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(stderr(&out).contains("propriétaire"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("owner"), "{}", stderr(&out));
 
-    // --- Retrait du lecteur: il ne lit plus ce qui suit.
+    // --- Reader removal: it no longer reads what follows.
     let revoked = alice.json(&["space", "revoke", "photos", &bob_id[..8]]);
     assert!(revoked["regrants"].as_array().unwrap().is_empty());
-    let later = alice.file("hiver.txt");
-    fs::write(&later, "neige").unwrap();
+    let later = alice.file("winter.txt");
+    fs::write(&later, "snow").unwrap();
     alice.json(&[
         "files",
         "add",
         "photos",
         later.to_str().unwrap(),
         "--as",
-        "2026/hiver.txt",
+        "2026/winter.txt",
     ]);
     replicate(&alice, &bob);
     let out = bob.amana(&[
         "files",
         "get",
         "photos-alice",
-        "2026/hiver.txt",
-        bob.file("hiver.txt").to_str().unwrap(),
+        "2026/winter.txt",
+        bob.file("winter.txt").to_str().unwrap(),
     ]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(stderr(&out).contains("pas accessibles"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("not accessible"), "{}", stderr(&out));
     assert_eq!(
         alice.json(&["space", "readers", "photos"])["readers"]
             .as_array()
@@ -625,9 +625,9 @@ fn two_nodes_invite_each_other_and_share_a_space() {
         0
     );
 
-    // --- Retrait de la communauté, propagé par jeton.
-    let removal = alice.json(&["community", "remove", "Famille", &bob_id[..8]]);
-    let applied = bob.json(&["community", "import", "Famille", &token(&removal)]);
+    // --- Removal from the community, propagated by token.
+    let removal = alice.json(&["community", "remove", "Family", &bob_id[..8]]);
+    let applied = bob.json(&["community", "import", "Family", &token(&removal)]);
     assert_eq!(applied["applied"], 1);
     assert_eq!(
         bob.json(&["community", "list"])["communities"][0]["my_role"],
@@ -644,41 +644,41 @@ fn sharing_and_invitation_errors_are_readable() {
     let _b = bob.start_daemon(&bob.file("pass"));
 
     for args in [
-        &["community", "join", "n'importe quoi"][..],
+        &["community", "join", "anything at all"][..],
         &["community", "accept", "amana-invite:AAAA"],
         &["space", "accept", "amana-grant:"],
-        &["space", "share", "absent", "amana-member:AAAA"],
-        &["community", "invite", "absente"],
-        &["community", "remove", "absente", "abcdef01"],
+        &["space", "share", "missing", "amana-member:AAAA"],
+        &["community", "invite", "missing"],
+        &["community", "remove", "missing", "abcdef01"],
     ] {
         let out = alice.amana(args);
         assert_eq!(out.status.code(), Some(1), "{args:?}");
         assert!(!stderr(&out).is_empty(), "{args:?}");
     }
-    // Le type du jeton est vérifié.
-    alice.json(&["community", "create", "Famille"]);
-    let invite = alice.json(&["community", "invite", "Famille"]);
+    // The token type is checked.
+    alice.json(&["community", "create", "Family"]);
+    let invite = alice.json(&["community", "invite", "Family"]);
     let out = bob.amana(&["space", "accept", &token(&invite)]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(stderr(&out).contains("une invitation"), "{}", stderr(&out));
-    // Durée d'invitation hors bornes.
-    let out = alice.amana(&["community", "invite", "Famille", "--minutes", "0"]);
+    assert!(stderr(&out).contains("an invitation"), "{}", stderr(&out));
+    // Invitation duration out of bounds.
+    let out = alice.amana(&["community", "invite", "Family", "--minutes", "0"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(stderr(&out).contains("durée"), "{}", stderr(&out));
+    assert!(stderr(&out).contains("duration"), "{}", stderr(&out));
 }
 
-// ----- Réseau: deux daemons qui se parlent ---------------------------------------------------
+// ----- Network: two daemons talking to each other --------------------------------------------
 
-/// Alice invite Bob dans « Famille » (jetons échangés à la main, empreinte confirmée).
+/// Alice invites Bob into "Family" (tokens exchanged by hand, fingerprint confirmed).
 fn join_family(alice: &Env, bob: &Env) -> String {
-    alice.json(&["community", "create", "Famille"]);
-    let invite = alice.json(&["community", "invite", "Famille"]);
+    alice.json(&["community", "create", "Family"]);
+    let invite = alice.json(&["community", "invite", "Family"]);
     let started = bob.json(&["community", "join", &token(&invite)]);
     let fingerprint = started["fingerprint"].as_str().unwrap().to_string();
     let welcome = alice.json(&[
         "community",
         "admit",
-        "Famille",
+        "Family",
         &token(&started),
         "--fingerprint",
         &fingerprint,
@@ -696,28 +696,28 @@ fn two_daemons_share_a_space_over_the_network_without_copying_anything() {
     let _bob_daemon = bob.start_daemon_net(&bob.file("pass"));
     join_family(&alice, &bob);
 
-    // Sans réseau démarré, les commandes réseau le disent clairement (voir aussi plus bas).
+    // Without a started network, the network commands say so clearly (see also below).
     let alice_net = alice.json(&["net", "info"]);
     let ticket = alice_net["ticket"].as_str().unwrap().to_string();
     assert!(ticket.starts_with("amana-peer:"), "{ticket}");
     assert!(!alice_net["addresses"].as_array().unwrap().is_empty());
 
-    // Bob se connecte à Alice avec son billet.
+    // Bob connects to Alice with her ticket.
     let peer = bob.json(&["net", "add", &ticket]);
     assert_eq!(peer["connected"], true);
     assert_eq!(peer["can_host"], true);
 
-    // Alice crée un espace, le partage; Bob le lit directement, sans rien copier.
+    // Alice creates a space and shares it; Bob reads it directly, without copying anything.
     alice.json(&["space", "create", "photos"]);
-    let local = alice.file("ete.txt");
-    fs::write(&local, "soleil du sud").unwrap();
+    let local = alice.file("summer.txt");
+    fs::write(&local, "sun of the south").unwrap();
     alice.json(&[
         "files",
         "add",
         "photos",
         local.to_str().unwrap(),
         "--as",
-        "2026/ete.txt",
+        "2026/summer.txt",
     ]);
     let who = bob.json(&["whoami"]);
     let share = alice.json(&[
@@ -728,16 +728,16 @@ fn two_daemons_share_a_space_over_the_network_without_copying_anything() {
     ]);
     bob.json(&["space", "accept", &token(&share), "--name", "photos-alice"]);
 
-    let dest = bob.file("recu.txt");
+    let dest = bob.file("received.txt");
     let out = bob.amana(&[
         "files",
         "get",
         "photos-alice",
-        "2026/ete.txt",
+        "2026/summer.txt",
         dest.to_str().unwrap(),
     ]);
     assert!(out.status.success(), "{}", stderr(&out));
-    assert_eq!(fs::read_to_string(&dest).unwrap(), "soleil du sud");
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "sun of the south");
     assert_eq!(
         bob.json(&["files", "history", "photos-alice"])["versions"]
             .as_array()
@@ -746,7 +746,7 @@ fn two_daemons_share_a_space_over_the_network_without_copying_anything() {
         1
     );
 
-    // Sauvegarde croisée: Alice connaît Bob et réplique chez lui.
+    // Cross backup: Alice knows Bob and replicates to him.
     let bob_net = bob.json(&["net", "info"]);
     alice.json(&["net", "add", bob_net["ticket"].as_str().unwrap()]);
     let sync = alice.json(&["net", "sync"]);
@@ -758,21 +758,21 @@ fn two_daemons_share_a_space_over_the_network_without_copying_anything() {
     assert_eq!(hosting["owners"].as_array().unwrap().len(), 1);
     assert!(hosting["owners"][0]["used"].as_u64().unwrap() > 0);
 
-    // Deuxième synchronisation: rien de neuf à envoyer.
+    // Second synchronization: nothing new to send.
     let again = alice.json(&["net", "sync"]);
     assert_eq!(again["replications"][0]["skipped"], true);
 
-    // Bob peut aussi garder une copie locale complète.
+    // Bob can also keep a full local copy.
     let pulled = bob.json(&["space", "pull", "photos-alice"]);
     assert_eq!(pulled["heads_fetched"], 0);
 
-    // Sortie humaine lisible.
+    // Readable human output.
     let out = bob.amana(&["net", "info"]);
-    assert!(stdout(&out).contains("connecté"), "{}", stdout(&out));
+    assert!(stdout(&out).contains("connected"), "{}", stdout(&out));
     let out = alice.amana(&["net", "sync"]);
-    assert!(stdout(&out).contains("à jour"), "{}", stdout(&out));
+    assert!(stdout(&out).contains("up to date"), "{}", stdout(&out));
     let out = bob.amana(&["hosting"]);
-    assert!(stdout(&out).contains("membre"), "{}", stdout(&out));
+    assert!(stdout(&out).contains("member"), "{}", stdout(&out));
 }
 
 #[test]
@@ -788,12 +788,12 @@ fn network_commands_explain_themselves_when_the_network_is_off() {
         let out = env.amana(args);
         assert_eq!(out.status.code(), Some(1), "{args:?}");
         assert!(
-            stderr(&out).contains("réseau"),
+            stderr(&out).contains("network"),
             "{args:?}: {}",
             stderr(&out)
         );
     }
-    // `hosting` fonctionne sans réseau: on n'héberge simplement rien.
+    // `hosting` works without a network: it simply hosts nothing.
     assert_eq!(
         env.json(&["hosting"])["owners"].as_array().unwrap().len(),
         0
@@ -828,19 +828,19 @@ fn limits_commands_build_a_schedule_and_survive_a_daemon_restart() {
     env.init();
     let mut daemon = env.start_daemon_net(&env.file("pass"));
 
-    // Au départ: rien de limité.
+    // At the start: nothing is limited.
     let v = env.json(&["limits", "show"]);
     assert_eq!(v["effective"]["up"]["mode"], "unlimited");
     assert!(v["policy"]["rules"].as_array().unwrap().is_empty());
 
-    // Limites par défaut, puis une plage de bureau et une pause de nuit.
+    // Default limits, then an office window and a night pause.
     env.json(&["limits", "set", "--up", "500K", "--down", "2M"]);
     env.json(&[
-        "limits", "add", "bureau", "--days", "lun-ven", "--from", "08:00", "--to", "18:00", "--up",
+        "limits", "add", "office", "--days", "mon-fri", "--from", "08:00", "--to", "18:00", "--up",
         "100K",
     ]);
     env.json(&[
-        "limits", "add", "nuit", "--from", "23:00", "--to", "06:00", "--pause",
+        "limits", "add", "night", "--from", "23:00", "--to", "06:00", "--pause",
     ]);
     let v = env.json(&["limits", "show"]);
     assert_eq!(v["policy"]["default"]["up"]["bytes_per_sec"], 500 * 1024);
@@ -850,33 +850,33 @@ fn limits_commands_build_a_schedule_and_survive_a_daemon_restart() {
     );
     let rules = v["policy"]["rules"].as_array().unwrap();
     assert_eq!(rules.len(), 2);
-    assert_eq!(rules[0]["name"], "bureau");
+    assert_eq!(rules[0]["name"], "office");
     assert_eq!(rules[0]["from"], 480);
     assert_eq!(rules[1]["limits"]["up"]["mode"], "paused");
 
-    // Lisible par un humain.
+    // Human-readable.
     let out = env.amana(&["limits", "show"]);
     let text = stdout(&out);
     assert!(
-        text.contains("bureau") && text.contains("08:00–18:00"),
+        text.contains("office") && text.contains("08:00–18:00"),
         "{text}"
     );
-    assert!(text.contains("en pause"), "{text}");
+    assert!(text.contains("paused"), "{text}");
 
-    // Erreurs claires, sans rien modifier.
+    // Clear errors, without changing anything.
     for bad in [
         vec!["limits", "set"],
-        vec!["limits", "set", "--up", "vite"],
+        vec!["limits", "set", "--up", "fast"],
         vec!["limits", "add", "x", "--from", "25:00", "--to", "26:00"],
         vec![
-            "limits", "add", "bureau", "--from", "01:00", "--to", "02:00",
+            "limits", "add", "office", "--from", "01:00", "--to", "02:00",
         ],
         vec!["limits", "add", "y", "--from", "09:00", "--to", "09:00"],
-        vec!["limits", "remove", "inconnue"],
+        vec!["limits", "remove", "unknown"],
     ] {
         let out = env.amana(&bad);
-        assert!(!out.status.success(), "{bad:?} aurait dû échouer");
-        assert!(stderr(&out).contains("erreur"), "{bad:?}: {}", stderr(&out));
+        assert!(!out.status.success(), "{bad:?} should have failed");
+        assert!(stderr(&out).contains("error"), "{bad:?}: {}", stderr(&out));
     }
     assert_eq!(
         env.json(&["limits", "show"])["policy"]["rules"]
@@ -886,8 +886,8 @@ fn limits_commands_build_a_schedule_and_survive_a_daemon_restart() {
         2
     );
 
-    // Retirer une plage, redémarrer: le reste persiste.
-    env.json(&["limits", "remove", "NUIT"]);
+    // Remove a window, restart: the rest persists.
+    env.json(&["limits", "remove", "NIGHT"]);
     assert!(env.amana(&["stop"]).status.success());
     assert!(daemon.wait_exit());
     let _daemon = env.start_daemon_net(&env.file("pass"));
@@ -895,7 +895,7 @@ fn limits_commands_build_a_schedule_and_survive_a_daemon_restart() {
     assert_eq!(v["policy"]["rules"].as_array().unwrap().len(), 1);
     assert_eq!(v["policy"]["default"]["up"]["bytes_per_sec"], 500 * 1024);
 
-    // Remettre une limite à « illimité » la retire; `clear` efface tout.
+    // Setting a limit back to "unlimited" removes it; `clear` erases everything.
     env.json(&["limits", "set", "--up", "unlimited", "--down", "unlimited"]);
     assert!(env.json(&["limits", "show"])["policy"]["default"].is_null());
     env.json(&["limits", "clear"]);
@@ -916,7 +916,7 @@ fn audit_command_reports_when_there_is_nobody_to_audit() {
     let out = env.amana(&["audit"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(
-        stdout(&out).contains("Aucun hébergeur à auditer"),
+        stdout(&out).contains("No host to audit"),
         "{}",
         stdout(&out)
     );
@@ -932,9 +932,9 @@ fn verify_gc_and_disk_budget_commands_work_end_to_end() {
     fs::write(&local, vec![7u8; 200_000]).unwrap();
     env.json(&["files", "add", "docs", local.to_str().unwrap()]);
 
-    // État initial, puis une passe complète.
+    // Initial state, then a full pass.
     let v = env.json(&["verify"]);
-    // (La première passe automatique a déjà eu lieu au démarrage du daemon, sur un stockage vide.)
+    // (The first automatic pass already ran at daemon startup, on empty storage.)
     assert!(v["scrub"]["in_progress"].is_boolean(), "{v}");
     assert_eq!(v["disk_rate"]["bytes_per_sec"], 20 * 1024 * 1024);
     let v = env.json(&["verify", "--now"]);
@@ -943,36 +943,36 @@ fn verify_gc_and_disk_budget_commands_work_end_to_end() {
     assert_eq!(v["scrub"]["corrupt"], 0);
     assert!(v["scrub"]["unrepaired"].as_array().unwrap().is_empty());
     let out = env.amana(&["verify"]);
-    assert!(
-        stdout(&out).contains("Dernière passe complète:"),
-        "{}",
-        stdout(&out)
-    );
-    assert!(stdout(&out).contains("Budget disque:"), "{}", stdout(&out));
+    assert!(stdout(&out).contains("Last full pass:"), "{}", stdout(&out));
+    assert!(stdout(&out).contains("Disk budget:"), "{}", stdout(&out));
 
-    // Budget disque réglable, affiché, refusé s'il est absurde.
+    // Disk budget is adjustable, displayed, and refused if absurd.
     env.json(&["limits", "set", "--disk", "5M"]);
     let l = env.json(&["limits", "show"]);
     assert_eq!(l["disk"]["bytes_per_sec"], 5 * 1024 * 1024);
     assert!(!env
-        .amana(&["limits", "set", "--disk", "vite"])
+        .amana(&["limits", "set", "--disk", "fast"])
         .status
         .success());
-    assert!(stdout(&env.amana(&["limits", "show"])).contains("Disque:"));
+    assert!(stdout(&env.amana(&["limits", "show"])).contains("Disk:"));
     env.json(&["limits", "set", "--disk", "pause"]);
     let out = env.amana(&["verify", "--now"]);
-    assert!(!out.status.success(), "vérification en pause");
+    assert!(!out.status.success(), "integrity check paused");
     assert!(stderr(&out).contains("pause"), "{}", stderr(&out));
     env.json(&["limits", "set", "--disk", "20M"]);
 
-    // Nettoyage: simulation puis réel, sans orphelin ici.
+    // Garbage collection: dry run then real, with no orphans here.
     let g = env.json(&["gc", "--dry-run", "--grace-hours", "0"]);
     assert_eq!(g["dry_run"], true);
     assert_eq!(g["local_orphans"], 0, "{g}");
     assert!(g["referenced"].as_u64().unwrap() >= 2);
     let out = env.amana(&["gc", "--grace-hours", "0"]);
     assert!(out.status.success(), "{}", stderr(&out));
-    assert!(stdout(&out).contains("référencé(s)"), "{}", stdout(&out));
+    assert!(
+        stdout(&out).contains("referenced by your spaces"),
+        "{}",
+        stdout(&out)
+    );
 }
 
 #[test]
@@ -996,22 +996,22 @@ fn retention_commands_set_show_and_free_old_versions() {
     assert_eq!(r["policy"]["keep_versions"], 2);
     assert_eq!(r["policy"]["cache_max_bytes"], 10u64 << 30);
     assert_eq!(r["spaces"][0]["retained"], 2);
-    // Modifier un seul réglage garde les autres.
+    // Changing a single setting keeps the others.
     let r = env.json(&["retention", "set", "--days", "30"]);
     assert_eq!(r["policy"]["keep_versions"], 2);
     assert_eq!(r["policy"]["keep_days"], 30);
     let text = stdout(&env.amana(&["retention", "show"]));
     assert!(
-        text.contains("les 2 dernières, ou celles de moins de 30 jours"),
+        text.contains("the last 2, or those newer than 30 days"),
         "{text}"
     );
     assert!(text.contains("doc") || text.contains("docs"), "{text}");
 
-    // Les versions de moins de 30 jours sont toutes gardées (union): on retire ce critère.
+    // Versions newer than 30 days are all kept (union): remove that criterion.
     let g = env.json(&["gc", "--grace-hours", "0", "--dry-run"]);
     assert_eq!(g["local_orphans"], 0, "{g}");
     env.json(&["retention", "set", "--days", "all"]);
-    // Sans délai de grâce, le nettoyage libère les 3 versions oubliées.
+    // Without a grace period, garbage collection frees the 3 forgotten versions.
     let g = env.json(&["gc", "--grace-hours", "0"]);
     assert!(g["local_orphans"].as_u64().unwrap() >= 3, "{g}");
     let out = env.amana(&[
@@ -1024,12 +1024,12 @@ fn retention_commands_set_show_and_free_old_versions() {
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(fs::read(env.file("back.bin")).unwrap().len(), 150_004);
 
-    // Entrées absurdes: refusées, rien ne change.
+    // Absurd inputs: refused, nothing changes.
     for bad in [
         vec!["retention", "set"],
         vec!["retention", "set", "--versions", "0"],
-        vec!["retention", "set", "--versions", "beaucoup"],
-        vec!["retention", "set", "--cache-max", "grand"],
+        vec!["retention", "set", "--versions", "many"],
+        vec!["retention", "set", "--cache-max", "big"],
     ] {
         let out = env.amana(&bad);
         assert!(!out.status.success(), "{bad:?}");
@@ -1059,7 +1059,7 @@ fn pack_command_reports_the_storage_layout() {
     env.init();
     let _daemon = env.start_daemon_net(&env.file("pass"));
     env.json(&["space", "create", "docs"]);
-    let file = env.file("petit.txt");
+    let file = env.file("small.txt");
     for i in 0..5u8 {
         fs::write(&file, vec![i + 1; 2_000]).unwrap();
         env.json(&[
@@ -1075,20 +1075,16 @@ fn pack_command_reports_the_storage_layout() {
     assert_eq!(p["stats_only"], true);
     assert!(p["local"]["loose_chunks"].as_u64().unwrap() >= 5, "{p}");
     assert_eq!(p["local"]["packed_chunks"], 0);
-    // Tout est récent: rien à regrouper (âge minimal d'une heure), et sans erreur.
+    // Everything is recent: nothing to group (minimum age of one hour), and no error.
     let p = env.json(&["pack"]);
     assert_eq!(p["done"]["chunks_packed"], 0, "{p}");
     let out = env.amana(&["pack"]);
     assert!(out.status.success(), "{}", stderr(&out));
-    assert!(stdout(&out).contains("Stockage local:"), "{}", stdout(&out));
-    assert!(
-        stdout(&out).contains("Stockage hébergé:"),
-        "{}",
-        stdout(&out)
-    );
+    assert!(stdout(&out).contains("Local storage:"), "{}", stdout(&out));
+    assert!(stdout(&out).contains("Hosted storage:"), "{}", stdout(&out));
 }
 
-/// Un service de rendez-vous en processus (le vrai serveur, sur la boucle locale).
+/// An in-process rendezvous service (the real server, on the loopback interface).
 struct Directory {
     url: String,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
@@ -1156,7 +1152,7 @@ fn two_daemons_find_each_other_through_the_rendezvous_service_without_a_ticket()
     let _bob_daemon = bob.start_daemon_with(&bob.file("pass"), &args(&bob));
     join_family(&alice, &bob);
 
-    // Le service apparaît dans `net info`, d'abord « pas encore publiée » ou déjà publiée.
+    // The service shows up in `net info`, first as "not published yet" or already published.
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let info = alice.json(&["net", "info"]);
@@ -1164,16 +1160,16 @@ fn two_daemons_find_each_other_through_the_rendezvous_service_without_a_ticket()
             assert_eq!(info["rendezvous"]["url"], directory.url.as_str());
             break;
         }
-        assert!(Instant::now() < deadline, "pas de publication: {info}");
+        assert!(Instant::now() < deadline, "no publication: {info}");
         thread::sleep(Duration::from_millis(100));
     }
     let text = stdout(&alice.amana(&["net", "info"]));
     assert!(
-        text.contains("Rendez-vous:") && text.contains("route publiée"),
+        text.contains("Rendezvous:") && text.contains("route published"),
         "{text}"
     );
 
-    // Bob retrouve Alice par son identité, sans billet.
+    // Bob finds Alice by her identity, without a ticket.
     let alice_id = alice.json(&["whoami"])["member_id"]
         .as_str()
         .unwrap()
@@ -1182,9 +1178,9 @@ fn two_daemons_find_each_other_through_the_rendezvous_service_without_a_ticket()
     assert_eq!(peer["connected"], true, "{peer}");
     assert_eq!(peer["member"], alice_id.as_str());
     let text = stdout(&bob.amana(&["net", "info"]));
-    assert!(text.contains("connecté"), "{text}");
+    assert!(text.contains("connected"), "{text}");
 
-    // Erreurs de saisie: un billet ET --member, ni l'un ni l'autre, un membre inconnu.
+    // Input errors: a ticket AND --member, neither of them, an unknown member.
     assert!(!bob
         .amana(&["net", "add", "amana-peer:x", "--member", &alice_id])
         .status
@@ -1192,9 +1188,5 @@ fn two_daemons_find_each_other_through_the_rendezvous_service_without_a_ticket()
     assert!(!bob.amana(&["net", "add"]).status.success());
     let out = bob.amana(&["net", "add", "--member", &"ab".repeat(32)]);
     assert!(!out.status.success());
-    assert!(
-        stderr(&out).contains("aucune route récente"),
-        "{}",
-        stderr(&out)
-    );
+    assert!(stderr(&out).contains("no recent route"), "{}", stderr(&out));
 }

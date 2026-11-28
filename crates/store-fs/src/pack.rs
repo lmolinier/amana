@@ -1,21 +1,21 @@
-//! Fichiers pack: regrouper les petits chunks.
+//! Pack files: grouping small chunks together.
 //!
-//! Un chunk par fichier coûte cher quand les chunks sont petits (dossiers, fins de fichiers,
-//! petits fichiers): un inode et au moins un bloc de disque chacun, des millions d'entrées de
-//! répertoire. Un **pack** est un fichier qui contient beaucoup de petits chunks à la suite.
+//! One file per chunk is expensive when chunks are small (folders, file tails, small files):
+//! one inode and at least one disk block each, millions of directory entries. A **pack** is a
+//! file that holds many small chunks one after another.
 //!
 //! ```text
-//! racine/packs/<nom>.pack   "AMNPACK1", puis des enregistrements: id (32) | longueur u32 | octets
-//! racine/packs/<nom>.idx    "AMNPIDX1", nombre u32, puis (id 32 | position u64 | longueur u32)…
+//! root/packs/<name>.pack   "AMNPACK1", then records: id (32) | length u32 | bytes
+//! root/packs/<name>.idx    "AMNPIDX1", count u32, then (id 32 | position u64 | length u32)...
 //! ```
 //!
-//! - Le pack est **immuable** une fois écrit. L'index (`.idx`) dit quels enregistrements sont
-//!   vivants. S'il manque ou ne colle pas au pack, il est reconstruit en relisant le pack.
-//! - Supprimer un chunk d'un pack ne réécrit pas le pack: l'entrée sort de l'index (en mémoire
-//!   tout de suite, sur disque au prochain `flush`). L'espace n'est rendu que lorsqu'un pack est
-//!   **compacté** (réécrit sans ses morts).
-//! - Le hash de chaque chunk est revérifié à chaque lecture, comme pour un chunk isolé: un pack
-//!   abîmé ne peut pas rendre de mauvais octets.
+//! - A pack is **immutable** once written. The index (`.idx`) says which records are live.
+//!   If it is missing or does not match the pack, it is rebuilt by re-reading the pack.
+//! - Deleting a chunk from a pack does not rewrite the pack: the entry leaves the index (in
+//!   memory immediately, on disk at the next `flush`). Space is only reclaimed when a pack is
+//!   **compacted** (rewritten without its dead records).
+//! - Each chunk's hash is re-checked on every read, as for a standalone chunk: a damaged
+//!   pack cannot return wrong bytes.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -33,13 +33,13 @@ use amana_storage::ChunkId;
 
 const PACK_MAGIC: &[u8; 8] = b"AMNPACK1";
 const IDX_MAGIC: &[u8; 8] = b"AMNPIDX1";
-/// En-tête d'un enregistrement: identifiant (32) + longueur (4).
+/// Record header: identifier (32) + length (4).
 pub(crate) const RECORD_HEADER: u64 = 36;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Loc {
     pub(crate) pack: u32,
-    /// Position des octets du chunk dans le fichier pack.
+    /// Position of the chunk's bytes in the pack file.
     pub(crate) offset: u64,
     pub(crate) len: u32,
 }
@@ -47,9 +47,9 @@ pub(crate) struct Loc {
 #[derive(Debug)]
 pub(crate) struct PackFile {
     pub(crate) name: String,
-    /// Taille du fichier `.pack`.
+    /// Size of the `.pack` file.
     pub(crate) file_len: u64,
-    /// Octets (en-têtes compris) des enregistrements vivants.
+    /// Bytes (headers included) of the live records.
     pub(crate) live_len: u64,
     pub(crate) modified: SystemTime,
     pub(crate) dirty: bool,
@@ -58,11 +58,11 @@ pub(crate) struct PackFile {
 #[derive(Debug, Default)]
 pub(crate) struct Packs {
     pub(crate) dir: PathBuf,
-    /// Triés par identifiant: les pages de `ids_after` se lisent sans tout parcourir.
+    /// Sorted by identifier: the pages of `ids_after` can be read without scanning everything.
     pub(crate) entries: BTreeMap<ChunkId, Loc>,
     pub(crate) files: HashMap<u32, PackFile>,
     next: u32,
-    /// Dernière utilisation des chunks rangés en pack (en mémoire seulement).
+    /// Last use of the chunks stored in packs (in memory only).
     pub(crate) touched: HashMap<ChunkId, SystemTime>,
 }
 
@@ -96,7 +96,7 @@ impl Packs {
             };
             packs.register(name, file_len, &records, modified_of(&pack_path));
         }
-        // Index sans pack: restes d'un compactage interrompu.
+        // Index without a pack: leftovers of an interrupted compaction.
         if let Ok(entries) = fs::read_dir(&dir) {
             for e in entries.flatten() {
                 let n = e.file_name();
@@ -122,7 +122,7 @@ impl Packs {
         self.next += 1;
         let mut live_len = 0;
         for (id, offset, len) in records {
-            // Un chunk présent dans deux packs (compactage interrompu): le premier gagne.
+            // A chunk present in two packs (interrupted compaction): the first wins.
             if self.entries.contains_key(id) {
                 continue;
             }
@@ -155,7 +155,7 @@ impl Packs {
             .map(|f| self.dir.join(format!("{}.pack", f.name)))
     }
 
-    /// Retire un chunk de l'index (les octets restent dans le pack jusqu'au compactage).
+    /// Removes a chunk from the index (the bytes stay in the pack until compaction).
     pub(crate) fn remove(&mut self, id: &ChunkId) -> bool {
         self.touched.remove(id);
         let Some(loc) = self.entries.remove(id) else {
@@ -168,7 +168,7 @@ impl Packs {
         true
     }
 
-    /// Ajoute un pack écrit, avec les entrées retenues.
+    /// Adds a written pack, with the retained entries.
     pub(crate) fn add_pack(
         &mut self,
         name: String,
@@ -180,7 +180,7 @@ impl Packs {
         Ok(self.register(name, file_len, records, modified))
     }
 
-    /// Enregistre sur disque l'index des packs dont des chunks ont été supprimés.
+    /// Saves to disk the index of packs from which chunks were deleted.
     pub(crate) fn flush(&mut self) {
         let dirty: Vec<u32> = self
             .files
@@ -218,11 +218,11 @@ fn modified_of(path: &Path) -> SystemTime {
         .unwrap_or_else(|_| SystemTime::now())
 }
 
-/// Un pack écrit: son nom, sa taille, et la position de chaque enregistrement.
+/// A written pack: its name, its size, and the position of each record.
 pub(crate) type WrittenPack = (String, u64, Vec<(ChunkId, u64, u32)>);
 
-/// Écrit un pack (données seulement) dans `dir`, de façon atomique. Renvoie son nom, sa taille et
-/// la position de chaque enregistrement. L'index est écrit séparément (`Packs::add_pack`).
+/// Writes a pack (data only) into `dir`, atomically. Returns its name, its size and the
+/// position of each record. The index is written separately (`Packs::add_pack`).
 pub(crate) fn write_pack(
     dir: &Path,
     tmp: &Path,
@@ -269,7 +269,7 @@ pub(crate) fn write_idx(dir: &Path, name: &str, records: &[(ChunkId, u64, u32)])
     fs::rename(&tmp, dir.join(format!("{name}.idx")))
 }
 
-/// Relit un index; `None` s'il manque, est illisible ou sort du pack.
+/// Re-reads an index; `None` if it is missing, unreadable or extends beyond the pack.
 fn read_idx(path: &Path, pack_len: u64) -> Option<Vec<(ChunkId, u64, u32)>> {
     let bytes = fs::read(path).ok()?;
     if bytes.len() < 12 || &bytes[..8] != IDX_MAGIC {
@@ -281,7 +281,7 @@ fn read_idx(path: &Path, pack_len: u64) -> Option<Vec<(ChunkId, u64, u32)>> {
     }
     let mut out = Vec::with_capacity(count);
     #[allow(clippy::chunks_exact_to_as_chunks)]
-    // taille de pas lisible, enregistrements de 44 octets
+    // readable step size, 44-byte records
     for rec in bytes[12..].chunks_exact(44) {
         let hash = amana_crypto::Hash::from_bytes(rec[..32].try_into().ok()?);
         let offset = u64::from_le_bytes(rec[32..40].try_into().ok()?);
@@ -295,7 +295,7 @@ fn read_idx(path: &Path, pack_len: u64) -> Option<Vec<(ChunkId, u64, u32)>> {
     Some(out)
 }
 
-/// Reconstruit la liste des enregistrements en relisant le pack (les incomplets sont ignorés).
+/// Rebuilds the list of records by re-reading the pack (incomplete ones are ignored).
 pub(crate) fn scan_pack(path: &Path) -> io::Result<Vec<(ChunkId, u64, u32)>> {
     let mut file = File::open(path)?;
     let total = file.metadata()?.len();
@@ -308,8 +308,8 @@ pub(crate) fn scan_pack(path: &Path) -> io::Result<Vec<(ChunkId, u64, u32)>> {
     while offset + RECORD_HEADER <= total {
         let mut header = [0u8; RECORD_HEADER as usize];
         file.read_exact(&mut header)?;
-        let hash = amana_crypto::Hash::from_bytes(header[..32].try_into().expect("32 octets"));
-        let len = u32::from_le_bytes(header[32..36].try_into().expect("4 octets"));
+        let hash = amana_crypto::Hash::from_bytes(header[..32].try_into().expect("32 bytes"));
+        let len = u32::from_le_bytes(header[32..36].try_into().expect("4 bytes"));
         let data = offset + RECORD_HEADER;
         if data + len as u64 > total {
             break;
@@ -321,7 +321,7 @@ pub(crate) fn scan_pack(path: &Path) -> io::Result<Vec<(ChunkId, u64, u32)>> {
     Ok(out)
 }
 
-/// Lit `len` octets à `offset` dans un pack.
+/// Reads `len` bytes at `offset` in a pack.
 pub(crate) fn read_at(path: &Path, offset: u64, len: usize) -> io::Result<Vec<u8>> {
     let mut file = File::open(path)?;
     file.seek(SeekFrom::Start(offset))?;

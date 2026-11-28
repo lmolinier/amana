@@ -1,8 +1,8 @@
-//! Réglages de l'utilisateur enregistrés en JSON lisible dans `state/` (droits `0600`).
+//! User settings stored as readable JSON in `state/` (mode `0600`).
 //!
-//! Ces fichiers ne contiennent aucun secret: ils restent en clair pour pouvoir être relus et
-//! corrigés à la main. Un fichier absent donne les valeurs par défaut; un fichier illisible est une
-//! erreur (on ne l'ignore pas en silence).
+//! These files contain no secret: they stay in clear text so they can be re-read and
+//! fixed by hand. A missing file yields the defaults; an unreadable file is an
+//! error (it is not silently ignored).
 
 use std::{fs, io, path::Path};
 

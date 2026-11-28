@@ -1,8 +1,7 @@
-//! Le port par lequel le réseau accède aux données du nœud.
+//! The port through which the network accesses the node's data.
 //!
-//! `amana-net` ne connaît ni le disque ni l'état du nœud: il appelle ce trait. Les méthodes
-//! sont synchrones et rapides (accès locaux); le réseau les exécute hors de ses tâches
-//! asynchrones.
+//! `amana-net` knows neither the disk nor the node's state: it calls this trait. The methods
+//! are synchronous and fast (local accesses); the network runs them outside its async tasks.
 
 use amana_community::{CommunityId, CommunityUpdate};
 use amana_crypto::Hash;
@@ -14,36 +13,36 @@ use crate::{wire::PutProgress, AuthError, Hello, PeerAccess};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BackendError {
-    #[error("non autorisé")]
+    #[error("not authorized")]
     NotAuthorized,
-    #[error("quota d'hébergement dépassé ({used} octets utilisés sur {quota})")]
+    #[error("hosting quota exceeded ({used} bytes used out of {quota})")]
     QuotaExceeded { used: u64, quota: u64 },
-    #[error("requête invalide: {0}")]
+    #[error("invalid request: {0}")]
     Invalid(String),
-    #[error("conflit")]
+    #[error("conflict")]
     Conflict,
-    #[error("erreur interne: {0}")]
+    #[error("internal error: {0}")]
     Internal(String),
 }
 
 pub trait Backend: Send + Sync + 'static {
-    /// Notre propre message d'ouverture.
+    /// Our own opening message.
     fn hello(&self) -> Hello;
 
-    /// Décide ce que `remote` (authentifié par le transport) peut faire, d'après son `hello`.
+    /// Decides what `remote` (authenticated by the transport) can do, based on its `hello`.
     fn authorize(&self, remote: &DeviceId, hello: &Hello) -> Result<PeerAccess, AuthError>;
 
-    /// L'accès accordé tient-il toujours ? Appelé à chaque requête: une révocation coupe
-    /// aussi les connexions déjà ouvertes.
+    /// Does the granted access still hold? Called on every request: a revocation also cuts
+    /// connections that are already open.
     fn revalidate(&self, access: &PeerAccess) -> bool;
 
-    /// Ce pair peut-il lire les versions de cet espace ?
+    /// Can this peer read the versions of this space?
     fn may_read_space(&self, access: &PeerAccess, space: &SpaceId) -> bool;
 
     fn get_chunk(&self, id: &ChunkId) -> Result<Option<Vec<u8>>, BackendError>;
 
-    /// Un morceau d'un chunk: `(taille totale, octets [offset, offset + len))`. `None` si absent.
-    /// L'implémentation doit éviter de lire tout le chunk à chaque morceau.
+    /// A piece of a chunk: `(total size, bytes [offset, offset + len))`. `None` if absent.
+    /// The implementation must avoid reading the whole chunk for each piece.
     fn get_chunk_range(
         &self,
         id: &ChunkId,
@@ -51,12 +50,12 @@ pub trait Backend: Send + Sync + 'static {
         len: usize,
     ) -> Result<Option<(u64, Vec<u8>)>, BackendError>;
 
-    /// Lesquels de ces chunks hébergeons-nous **pour `owner`** ? Un chunk simplement présent dans
-    /// notre cache ne compte pas: l'hébergement est un engagement (il compte dans le quota).
+    /// Which of these chunks do we host **for `owner`**? A chunk merely present in our cache does
+    /// not count: hosting is a commitment (it counts toward the quota).
     fn have_chunks(&self, owner: &MemberId, ids: &[ChunkId]) -> Result<Vec<bool>, BackendError>;
 
-    /// Page (triée) des chunks hébergés pour `owner`, après `after` exclu: au plus `limit`
-    /// identifiants, et `true` s'il en reste.
+    /// Page (sorted) of the chunks hosted for `owner`, after `after` (exclusive): at most `limit`
+    /// identifiers, and `true` if more remain.
     fn list_hosted(
         &self,
         owner: &MemberId,
@@ -64,14 +63,13 @@ pub trait Backend: Send + Sync + 'static {
         limit: usize,
     ) -> Result<(Vec<ChunkId>, bool), BackendError>;
 
-    /// Oublie ces chunks hébergés pour `owner`. Renvoie combien ont été supprimés.
+    /// Forgets these chunks hosted for `owner`. Returns how many were removed.
     fn drop_hosted(&self, owner: &MemberId, ids: &[ChunkId]) -> Result<usize, BackendError>;
 
-    /// Preuve de présence d'un chunk hébergé pour `owner`: voir [`crate::challenge_proof`].
+    /// Presence proof of a chunk hosted for `owner`: see [`crate::challenge_proof`].
     ///
-    /// `None` si le chunk n'est pas hébergé, ou s'il est altéré sur le disque (l'hébergeur le
-    /// supprime alors: l'hébergement doit pouvoir se réparer). `Invalid` si la fenêtre dépasse le
-    /// chunk.
+    /// `None` if the chunk is not hosted, or if it is corrupted on disk (the host then deletes
+    /// it: hosting must be able to heal itself). `Invalid` if the window exceeds the chunk.
     fn prove_chunk(
         &self,
         owner: &MemberId,
@@ -81,11 +79,11 @@ pub trait Backend: Send + Sync + 'static {
         len: u32,
     ) -> Result<Option<amana_crypto::Hash>, BackendError>;
 
-    /// Reçoit un morceau d'un chunk à héberger pour `owner`.
+    /// Receives a piece of a chunk to host for `owner`.
     ///
-    /// Les morceaux arrivent dans l'ordre; si `offset` n'est pas l'endroit où l'on en est (reprise
-    /// après une coupure), on répond simplement où reprendre. Quand le chunk est complet, son hash
-    /// est vérifié avant de l'héberger. Le quota est réservé dès le premier morceau.
+    /// Pieces arrive in order; if `offset` is not where we currently are (resuming after an
+    /// interruption), we simply answer where to resume. When the chunk is complete, its hash is
+    /// verified before hosting it. The quota is reserved from the first piece.
     fn put_chunk_part(
         &self,
         owner: &MemberId,
@@ -95,7 +93,7 @@ pub trait Backend: Send + Sync + 'static {
         bytes: &[u8],
     ) -> Result<PutProgress, BackendError>;
 
-    /// Dernière version de cet espace que nous hébergeons **pour `owner`**.
+    /// Latest version of this space that we host **for `owner`**.
     fn head_tip(
         &self,
         owner: &MemberId,
@@ -109,17 +107,17 @@ pub trait Backend: Send + Sync + 'static {
         limit: usize,
     ) -> Result<Vec<Head>, BackendError>;
 
-    /// Héberge des versions pour `owner` (déjà vérifiées par le réseau: signature, auteur).
+    /// Hosts versions for `owner` (already verified by the network: signature, author).
     fn put_heads(&self, owner: &MemberId, heads: &[Head]) -> Result<(), BackendError>;
 
     fn roster(&self, community: &CommunityId) -> Result<Vec<CommunityUpdate>, BackendError>;
-    /// Applique des mises à jour d'annuaire. Renvoie (appliquées, refusées).
+    /// Applies roster updates. Returns (applied, rejected).
     fn apply_roster(
         &self,
         community: &CommunityId,
         updates: Vec<CommunityUpdate>,
     ) -> Result<(usize, usize), BackendError>;
 
-    /// (octets utilisés, quota) de l'hébergement offert à `owner`.
+    /// (bytes used, quota) of the hosting offered to `owner`.
     fn hosting_status(&self, owner: &MemberId) -> (u64, u64);
 }

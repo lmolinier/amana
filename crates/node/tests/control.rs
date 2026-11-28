@@ -1,7 +1,7 @@
-//! Le protocole de contrôle, de bout en bout et **en processus**: chaque requête passe par
-//! `control::handle`, comme dans le daemon. Les tests de la CLI lancent de vrais binaires, qu'on
-//! arrête en les tuant: la couverture de leur code se perd. Ceux-ci la mesurent, et fixent la forme
-//! JSON du protocole (un changement involontaire casserait les clients).
+//! The control protocol, end to end and **in-process**: every request goes through
+//! `control::handle`, as in the daemon. The CLI tests launch real binaries, which are stopped by
+//! killing them: their code coverage is lost. These tests measure it, and pin the JSON shape of
+//! the protocol (an accidental change would break clients).
 
 mod support;
 
@@ -23,7 +23,7 @@ fn ok(node: &amana_node::Node, request: Request) -> Reply {
 fn err(node: &amana_node::Node, request: Request) -> (String, String) {
     match handle(node, request.clone()) {
         Response::Error { code, message } => (code, message),
-        Response::Ok { reply } => panic!("{request:?} aurait dû échouer, a rendu {reply:?}"),
+        Response::Ok { reply } => panic!("{request:?} should have failed, returned {reply:?}"),
     }
 }
 
@@ -38,13 +38,13 @@ fn every_request_goes_through_the_dispatcher() {
     let (a, b) = (&*alice.node, &*bob.node);
     let tmp = tempfile::tempdir().unwrap();
 
-    // Identité et état.
+    // Identity and status.
     assert!(matches!(ok(a, Request::Status), Reply::Status(_)));
     let Reply::Identity(bob_id) = ok(b, Request::Whoami) else {
         panic!()
     };
 
-    // Fichiers.
+    // Files.
     assert!(matches!(
         ok(a, Request::SpaceCreate { name: s("docs") }),
         Reply::Space(_)
@@ -54,7 +54,7 @@ fn every_request_goes_through_the_dispatcher() {
     };
     assert_eq!(spaces.len(), 1);
     let src = tmp.path().join("a.txt");
-    std::fs::write(&src, b"bonjour").unwrap();
+    std::fs::write(&src, b"hello").unwrap();
     ok(
         a,
         Request::FilesAdd {
@@ -67,7 +67,7 @@ fn every_request_goes_through_the_dispatcher() {
         a,
         Request::FilesAdd {
             space: s("docs"),
-            path: s("dossier/b.txt"),
+            path: s("folder/b.txt"),
             source: src.clone(),
         },
     );
@@ -91,8 +91,8 @@ fn every_request_goes_through_the_dispatcher() {
             overwrite: false,
         },
     );
-    assert_eq!(std::fs::read(&dest).unwrap(), b"bonjour");
-    // Écraser exige `overwrite`.
+    assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+    // Overwriting requires `overwrite`.
     let (code, _) = err(
         a,
         Request::FilesGet {
@@ -120,10 +120,10 @@ fn every_request_goes_through_the_dispatcher() {
         a,
         Request::FilesRm {
             space: s("docs"),
-            path: s("dossier/b.txt"),
+            path: s("folder/b.txt"),
         },
     );
-    // Sources invalides.
+    // Invalid sources.
     let (code, _) = err(
         a,
         Request::FilesAdd {
@@ -142,18 +142,18 @@ fn every_request_goes_through_the_dispatcher() {
         },
     );
     assert_eq!(code, "invalid");
-    assert!(msg.contains("pas un fichier"), "{msg}");
+    assert!(msg.contains("is not a file"), "{msg}");
     let (code, _) = err(
         a,
         Request::FilesLs {
-            space: s("inconnu"),
+            space: s("unknown"),
             path: s(""),
         },
     );
     assert_eq!(code, "not_found");
 
-    // Communauté: invitation, demande, admission, acceptation, annuaire.
-    ok(a, Request::CommunityCreate { name: s("Famille") });
+    // Community: invitation, request, admission, acceptance, roster.
+    ok(a, Request::CommunityCreate { name: s("Family") });
     let Reply::Communities { communities } = ok(a, Request::CommunityList) else {
         panic!()
     };
@@ -161,7 +161,7 @@ fn every_request_goes_through_the_dispatcher() {
     let Reply::Token(invite) = ok(
         a,
         Request::CommunityInvite {
-            community: s("Famille"),
+            community: s("Family"),
             ttl_secs: 3600,
         },
     ) else {
@@ -184,11 +184,11 @@ fn every_request_goes_through_the_dispatcher() {
         panic!()
     };
     assert_eq!(info.fingerprint, bob_id.fingerprint);
-    // Mauvaise empreinte: refusée.
+    // Wrong fingerprint: rejected.
     let (code, _) = err(
         a,
         Request::CommunityAdmit {
-            community: s("Famille"),
+            community: s("Family"),
             request: started.token.clone(),
             fingerprint: s("0000-0000"),
         },
@@ -197,7 +197,7 @@ fn every_request_goes_through_the_dispatcher() {
     let Reply::Token(welcome) = ok(
         a,
         Request::CommunityAdmit {
-            community: s("Famille"),
+            community: s("Family"),
             request: started.token,
             fingerprint: bob_id.fingerprint.clone(),
         },
@@ -213,7 +213,7 @@ fn every_request_goes_through_the_dispatcher() {
     let Reply::Members { members } = ok(
         a,
         Request::CommunityMembers {
-            community: s("Famille"),
+            community: s("Family"),
         },
     ) else {
         panic!()
@@ -222,7 +222,7 @@ fn every_request_goes_through_the_dispatcher() {
     let Reply::Token(roster) = ok(
         a,
         Request::CommunityExport {
-            community: s("Famille"),
+            community: s("Family"),
         },
     ) else {
         panic!()
@@ -231,14 +231,14 @@ fn every_request_goes_through_the_dispatcher() {
         ok(
             b,
             Request::CommunityImport {
-                community: s("Famille"),
+                community: s("Family"),
                 roster: roster.token
             }
         ),
         Reply::Imported(_)
     ));
 
-    // Partage d'un espace.
+    // Sharing a space.
     let Reply::Share(grant) = ok(
         a,
         Request::SpaceShare {
@@ -261,7 +261,7 @@ fn every_request_goes_through_the_dispatcher() {
     };
     assert_eq!(readers.len(), 1);
 
-    // Réseau.
+    // Network.
     let Reply::Net(net) = ok(a, Request::NetInfo) else {
         panic!()
     };
@@ -287,7 +287,7 @@ fn every_request_goes_through_the_dispatcher() {
         Reply::Pulled(_)
     ));
     assert!(matches!(ok(a, Request::HostingInfo), Reply::Hosting(_)));
-    // Audit d'Alice: Bob héberge peut-être; le rapport existe quoi qu'il arrive.
+    // Alice's audit: Bob may or may not host; a report exists either way.
     assert!(matches!(
         ok(a, Request::Audit { sample: Some(4) }),
         Reply::Audit(_)
@@ -304,7 +304,7 @@ fn every_request_goes_through_the_dispatcher() {
     let (code, _) = err(b, Request::PeerRemove { peer: s("zz") });
     assert!(!code.is_empty());
 
-    // Retrait d'un lecteur et d'un membre.
+    // Removing a reader and a member.
     let Reply::Regrants { .. } = ok(
         a,
         Request::SpaceRevoke {
@@ -317,12 +317,12 @@ fn every_request_goes_through_the_dispatcher() {
     ok(
         a,
         Request::CommunityRemove {
-            community: s("Famille"),
+            community: s("Family"),
             member: bob_id.member_id[..16].to_string(),
         },
     );
 
-    // Entretien.
+    // Maintenance.
     let Reply::Maintenance(m) = ok(a, Request::Verify { now: true }) else {
         panic!()
     };
@@ -362,7 +362,7 @@ fn every_request_goes_through_the_dispatcher() {
         Reply::Pack(_)
     ));
 
-    // Rétention.
+    // Retention.
     assert!(matches!(ok(a, Request::RetentionGet), Reply::Retention(_)));
     ok(
         a,
@@ -397,7 +397,7 @@ fn every_request_goes_through_the_dispatcher() {
     );
     assert_eq!(code, "invalid");
 
-    // Limites.
+    // Limits.
     assert!(matches!(ok(a, Request::LimitsGet), Reply::Limits(_)));
     let k = |n: u64| RateSpec::Limited {
         bytes_per_sec: n << 10,
@@ -414,8 +414,8 @@ fn every_request_goes_through_the_dispatcher() {
     };
     assert_eq!(l.disk, k(2048));
     let rule = Rule {
-        name: s("nuit"),
-        days: parse_days("tous").unwrap(),
+        name: s("night"),
+        days: parse_days("all").unwrap(),
         from: parse_time("23:00").unwrap(),
         to: parse_time("06:00").unwrap(),
         limits: LimitSpec::PAUSED,
@@ -424,8 +424,8 @@ fn every_request_goes_through_the_dispatcher() {
         panic!()
     };
     assert_eq!(l.policy.rules.len(), 1);
-    ok(a, Request::LimitsRemoveRule { name: s("nuit") });
-    let (code, _) = err(a, Request::LimitsRemoveRule { name: s("absente") });
+    ok(a, Request::LimitsRemoveRule { name: s("night") });
+    let (code, _) = err(a, Request::LimitsRemoveRule { name: s("absent") });
     assert_eq!(code, "invalid");
     ok(
         a,
@@ -454,7 +454,7 @@ fn requests_that_need_a_network_say_so_when_there_is_none() {
     ] {
         let r = handle(&node, request.clone());
         match (&request, r) {
-            // `HostingInfo` ne dépend pas du réseau.
+            // `HostingInfo` does not depend on the network.
             (Request::HostingInfo, Response::Ok { .. }) => {}
             (_, Response::Error { message, .. }) => {
                 assert!(!message.is_empty(), "{request:?}");
@@ -464,8 +464,8 @@ fn requests_that_need_a_network_say_so_when_there_is_none() {
     }
 }
 
-/// Fige la forme JSON du protocole: un client écrit à la main (ou une autre version) doit continuer
-/// à fonctionner.
+/// Pins the JSON shape of the protocol: a hand-written client (or another version) must keep
+/// working.
 #[test]
 fn the_wire_format_is_stable() {
     let cases: Vec<(&str, Request)> = vec![
@@ -517,14 +517,14 @@ fn the_wire_format_is_stable() {
     for (json, expected) in cases {
         let parsed: Request = serde_json::from_str(json).unwrap_or_else(|e| panic!("{json}: {e}"));
         assert_eq!(parsed, expected, "{json}");
-        // Aller-retour.
+        // Round trip.
         let again: Request =
             serde_json::from_str(&serde_json::to_string(&parsed).unwrap()).unwrap();
         assert_eq!(again, expected);
     }
-    // Une requête inconnue est refusée proprement.
-    assert!(serde_json::from_str::<Request>(r#"{"cmd":"inconnue"}"#).is_err());
-    // Les réponses ont une forme stable aussi.
+    // An unknown request is cleanly rejected.
+    assert!(serde_json::from_str::<Request>(r#"{"cmd":"unknown"}"#).is_err());
+    // Responses have a stable shape too.
     let r = serde_json::to_value(Response::Ok { reply: Reply::Done }).unwrap();
     assert_eq!(
         r,

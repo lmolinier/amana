@@ -10,23 +10,23 @@ use crate::{Epoch, LibraryError, SpaceId};
 
 const CTX_HEAD: &str = "amana/v1/head";
 
-/// Contenu signé d'un head.
+/// Signed content of a head.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HeadBody {
     pub space: SpaceId,
-    /// Époque de clé utilisée pour l'objet racine.
+    /// Key epoch used for the root object.
     pub epoch: Epoch,
-    /// Numéro d'ordre, de 0 à n.
+    /// Sequence number, from 0 to n.
     pub seq: u64,
-    /// Hash du head précédent: forme l'historique.
+    /// Hash of the previous head: forms the history.
     pub prev: Option<Hash>,
-    /// Objet racine (dossier) de cette version.
+    /// Root object (folder) of this version.
     pub root: ChunkId,
     pub author: MemberId,
     pub timestamp: Timestamp,
 }
 
-/// Pointeur signé vers la version courante d'un espace. C'est le seul objet mutable.
+/// Signed pointer to the current version of a space. It is the only mutable object.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Head {
     pub body: HeadBody,
@@ -40,7 +40,7 @@ impl Head {
         Ok(Self { body, signature })
     }
 
-    /// Vérifie la signature de l'auteur déclaré.
+    /// Verifies the signature of the declared author.
     pub fn verify(&self) -> Result<(), LibraryError> {
         let bytes = canonical::encode(&self.body)?;
         self.body
@@ -49,32 +49,32 @@ impl Head {
             .map_err(|_| LibraryError::InvalidHead)
     }
 
-    /// Identifiant du head (signature comprise).
+    /// Identifier of the head (signature included).
     pub fn hash(&self) -> Hash {
-        let bytes = canonical::encode(self).expect("un head se sérialise toujours");
+        let bytes = canonical::encode(self).expect("a head always serializes");
         Hash::of(&bytes)
     }
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum HeadStoreError {
-    /// Le head ne prolonge pas la version courante (écriture concurrente).
-    #[error("le head ne prolonge pas la version courante")]
+    /// The head does not extend the current version (concurrent write).
+    #[error("the head does not extend the current version")]
     Conflict,
-    #[error("head mal formé")]
+    #[error("malformed head")]
     Malformed,
-    #[error("erreur du stockage de heads: {0}")]
+    #[error("head store error: {0}")]
     Backend(String),
 }
 
-/// Port du stockage de heads, par espace.
+/// Head storage port, per space.
 ///
-/// `append` applique la concurrence optimiste: un head n'est accepté que s'il prolonge
-/// exactement le dernier (numéro suivant, `prev` égal au hash du dernier).
+/// `append` applies optimistic concurrency: a head is only accepted if it extends exactly
+/// the latest one (next sequence number, `prev` equal to the latest's hash).
 pub trait HeadStore: Send + Sync {
     fn latest(&self, space: &SpaceId) -> Result<Option<Head>, HeadStoreError>;
     fn append(&self, head: &Head) -> Result<(), HeadStoreError>;
-    /// Historique complet, du plus ancien au plus récent.
+    /// Full history, from oldest to newest.
     fn history(&self, space: &SpaceId) -> Result<Vec<Head>, HeadStoreError>;
 
     fn get(&self, space: &SpaceId, hash: &Hash) -> Result<Option<Head>, HeadStoreError> {
@@ -82,7 +82,7 @@ pub trait HeadStore: Send + Sync {
     }
 }
 
-/// Stockage de heads en mémoire.
+/// In-memory head storage.
 #[derive(Debug, Default)]
 pub struct MemoryHeadStore {
     spaces: Mutex<HashMap<SpaceId, Vec<Head>>>,
@@ -94,7 +94,7 @@ impl MemoryHeadStore {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<SpaceId, Vec<Head>>> {
-        self.spaces.lock().expect("verrou des heads empoisonné")
+        self.spaces.lock().expect("head lock poisoned")
     }
 }
 
@@ -179,19 +179,19 @@ mod tests {
         let store = MemoryHeadStore::new();
         let h0 = head(&alice, space, 0, None, b"r0");
         store.append(&h0).unwrap();
-        // Deuxième head 0: refusé.
+        // Second head 0: rejected.
         assert!(matches!(
-            store.append(&head(&alice, space, 0, None, b"autre")),
+            store.append(&head(&alice, space, 0, None, b"other")),
             Err(HeadStoreError::Conflict)
         ));
-        // Saut de numéro: refusé.
+        // Sequence gap: rejected.
         assert!(matches!(
             store.append(&head(&alice, space, 2, Some(h0.hash()), b"x")),
             Err(HeadStoreError::Conflict)
         ));
-        // Mauvais parent: refusé.
+        // Wrong parent: rejected.
         assert!(matches!(
-            store.append(&head(&alice, space, 1, Some(Hash::of(b"faux")), b"x")),
+            store.append(&head(&alice, space, 1, Some(Hash::of(b"wrong")), b"x")),
             Err(HeadStoreError::Conflict)
         ));
     }
@@ -202,7 +202,7 @@ mod tests {
         let space = Space::create(&alice).id();
         let store = MemoryHeadStore::new();
         let mut h = head(&alice, space, 0, None, b"r0");
-        h.body.root = ChunkId::of(b"autre racine");
+        h.body.root = ChunkId::of(b"other root");
         assert!(matches!(store.append(&h), Err(HeadStoreError::Malformed)));
     }
 }

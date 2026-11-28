@@ -1,23 +1,22 @@
-//! Transport: iroh (QUIC), joignable par clé publique.
+//! Transport: iroh (QUIC), reachable by public key.
 //!
-//! - La clé de l'appareil **est** l'identité réseau: le transport authentifie le pair par sa
-//!   clé, chiffre tout, et un identifiant ne peut pas être usurpé.
-//! - `presets::Minimal`: aucun service tiers. Pas de relais ni d'annuaire public par défaut:
-//!   on se joint par adresses explicites (billet). Le relais du service de rendez-vous
-//!   s'ajoutera plus tard, sans changer ce module.
-//! - Chaque requête utilise son propre flux: les transferts se font en parallèle sur une
-//!   seule connexion.
+//! - The device key **is** the network identity: the transport authenticates the peer by its
+//!   key, encrypts everything, and an identifier cannot be spoofed.
+//! - `presets::Minimal`: no third-party service. No relay or public directory by default: peers
+//!   are reached by explicit addresses (ticket). The rendezvous service's relay will be added
+//!   later, without changing this module.
+//! - Each request uses its own stream: transfers run in parallel over a single connection.
 //!
-//! # Mauvais réseaux
+//! # Bad networks
 //!
-//! QUIC retransmet les paquets perdus et s'adapte au débit. Ce module ajoute ce qu'il ne peut
-//! pas faire à notre place:
+//! QUIC retransmits lost packets and adapts to the available throughput. This module adds what
+//! it cannot do for us:
 //!
-//! - des **délais de stagnation** (voir [`Timeouts`]) au lieu de délais globaux: un lien lent mais
-//!   vivant n'échoue pas, un lien mort échoue vite;
-//! - des **transferts reprenables** par morceaux: [`PartialChunk`] conserve ce qui a déjà été
-//!   reçu, y compris d'un pair à l'autre; un dépôt reprend là où l'hébergeur en est;
-//! - des **vérifications d'intégrité** de bout en bout (hash du chunk).
+//! - **stall timeouts** (see [`Timeouts`]) instead of global timeouts: a slow but alive link
+//!   does not fail, a dead link fails fast;
+//! - **resumable transfers** in pieces: [`PartialChunk`] keeps what has already been received,
+//!   even from one peer to another; an upload resumes where the host currently is;
+//! - end-to-end **integrity checks** (chunk hash).
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
@@ -45,18 +44,18 @@ use crate::{
 
 const ADDRESS_WAIT: Duration = Duration::from_secs(3);
 
-/// Délais du réseau. Tous mesurent l'**absence de progrès**, pas la durée d'une opération.
+/// Network timeouts. All of them measure **lack of progress**, not the duration of an operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Timeouts {
-    /// Attente maximale de l'établissement d'une connexion.
+    /// Maximum wait for a connection to be established.
     pub connect: Duration,
-    /// Silence toléré pendant la poignée de main.
+    /// Silence tolerated during the handshake.
     pub handshake: Duration,
-    /// Silence toléré pendant un échange: sans aucun octet entre-temps, on abandonne.
+    /// Silence tolerated during an exchange: with no byte in the meantime, we give up.
     pub stall: Duration,
-    /// Silence après lequel QUIC déclare la connexion morte.
+    /// Silence after which QUIC declares the connection dead.
     pub idle: Duration,
-    /// Intervalle des paquets de maintien (garde le lien vivant à travers les box).
+    /// Interval of keep-alive packets (keeps the link alive through home routers).
     pub keep_alive: Duration,
 }
 
@@ -65,9 +64,9 @@ impl Default for Timeouts {
         Self {
             connect: Duration::from_secs(20),
             handshake: Duration::from_secs(20),
-            // Plus long que `idle`: une connexion morte est détectée par QUIC (inactivité), ce
-            // délai ne sert qu'aux flux bloqués sur une connexion encore vivante. Sous forte perte,
-            // les retransmissions s'espacent par à-coups: abandonner trop tôt coûterait plus cher.
+            // Longer than `idle`: a dead connection is detected by QUIC (inactivity), this timeout
+            // only serves streams blocked on a still-alive connection. Under heavy loss,
+            // retransmissions come in irregular bursts: giving up too early would cost more.
             stall: Duration::from_secs(60),
             idle: Duration::from_secs(30),
             keep_alive: Duration::from_secs(5),
@@ -75,62 +74,62 @@ impl Default for Timeouts {
     }
 }
 
-/// Algorithme de contrôle de congestion de QUIC.
+/// QUIC congestion control algorithm.
 ///
-/// Mesures (1 Mio, médiane de 3, simulateur de réseau):
+/// Measurements (1 MiB, median of 3, network simulator):
 ///
-/// | lien                                   | CUBIC   | BBR     |
+/// | link                                   | CUBIC   | BBR     |
 /// |----------------------------------------|---------|---------|
-/// | réseau local, ou ADSL sans perte       | 0,2 s / 1,3 s | identique |
-/// | perte 2 % / 5 % / 10 % (100 ms d'A/R)  | 8 / 16 / 23 s | 1,2 / 1,4 / 2,0 s |
-/// | mobile (10 % de perte, 1 Mio/s, gigue) | 37 s    | 27 s    |
-/// | 500 ms d'A/R avec forte gigue, sans perte | 13 s | 17 à 20 s |
+/// | local network, or lossless ADSL        | 0.2 s / 1.3 s | identical |
+/// | loss 2 % / 5 % / 10 % (100 ms RTT)     | 8 / 16 / 23 s | 1.2 / 1.4 / 2.0 s |
+/// | mobile (10 % loss, 1 MiB/s, jitter)    | 37 s    | 27 s    |
+/// | 500 ms RTT with heavy jitter, no loss  | 13 s    | 17 to 20 s |
 ///
-/// Non mesuré: l'équité envers les autres flux qui partagent la même connexion.
+/// Not measured: fairness toward other streams sharing the same connection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Congestion {
-    /// BBRv3: estime le débit réel du lien au lieu de réagir à chaque perte. Beaucoup plus rapide
-    /// sur un lien qui perd des paquets; un peu moins bon avec une forte gigue sans perte.
+    /// BBRv3: estimates the link's real throughput instead of reacting to every loss. Much faster
+    /// on a link that drops packets; slightly worse with heavy jitter and no loss.
     #[default]
     Bbr,
-    /// CUBIC (défaut d'iroh): réagit à chaque perte. Plus courtois avec le reste du trafic, mais
-    /// il s'effondre sur un lien qui perd des paquets.
+    /// CUBIC (iroh's default): reacts to every loss. Friendlier to other traffic, but it
+    /// collapses on a link that drops packets.
     Cubic,
 }
 
-/// Réglages du réseau.
+/// Network settings.
 #[derive(Clone, Debug)]
 pub struct NetworkConfig {
-    /// Graine de la clé de l'appareil (32 octets): son identité réseau.
+    /// Seed of the device key (32 bytes): its network identity.
     pub secret_key: [u8; 32],
-    /// Adresses UDP d'écoute. `:0` choisit un port libre.
+    /// UDP listen addresses. `:0` picks a free port.
     pub listen: Vec<SocketAddr>,
-    /// Adresses publiques supplémentaires à publier dans le billet (redirection de port).
+    /// Additional public addresses to publish in the ticket (port forwarding).
     pub advertise: Vec<SocketAddr>,
     pub timeouts: Timeouts,
     pub congestion: Congestion,
-    /// Relais utilisé pour traverser les NAT (repli) et aider au perçage.
+    /// Relay used to traverse NATs (fallback) and to help hole punching.
     pub relay: Option<RelaySettings>,
-    /// Limites de débit initiales (modifiables ensuite par [`Network::bandwidth`]).
+    /// Initial rate limits (can later be changed through [`Network::bandwidth`]).
     pub limits: Limits,
-    /// Demander à la box d'ouvrir un port (UPnP, NAT-PMP, PCP). Actif par défaut.
+    /// Ask the home router to open a port (UPnP, NAT-PMP, PCP). Enabled by default.
     pub portmap: bool,
 }
 
-/// Relais de rendez-vous: sert de repli chiffré de bout en bout et de point de
-/// coordination du perçage de NAT. Il ne voit que du trafic chiffré.
+/// Rendezvous relay: serves as an end-to-end encrypted fallback and as a coordination point
+/// for NAT hole punching. It only sees encrypted traffic.
 #[derive(Clone, Debug)]
 pub struct RelaySettings {
-    /// URL du relais (`https://relay.exemple.org`, ou `http://…` pour un relais local).
+    /// Relay URL (`https://relay.example.org`, or `http://...` for a local relay).
     pub url: String,
-    /// Port UDP de la découverte d'adresse QUIC (optionnel).
+    /// UDP port of QUIC address discovery (optional).
     pub quic_port: Option<u16>,
-    /// Jeton d'accès du relais, s'il en exige un.
+    /// Relay access token, if it requires one.
     pub auth_token: Option<String>,
-    /// Attente maximale de la connexion au relais au démarrage.
+    /// Maximum wait for the relay connection at startup.
     pub online_wait: Duration,
-    /// Certificat(s) d'une autorité à faire confiance **en plus** des autorités habituelles (PEM):
-    /// pour un relais à certificat auto-signé ou d'une autorité privée.
+    /// Certificate(s) of an authority to trust **in addition to** the usual authorities (PEM):
+    /// for a relay with a self-signed certificate or one from a private authority.
     pub extra_ca_pem: Option<Vec<u8>>,
 }
 
@@ -146,12 +145,12 @@ impl RelaySettings {
     }
 }
 
-/// Chemin emprunté par une connexion.
+/// Path taken by a connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PathKind {
-    /// Liaison directe (pair à pair, après perçage éventuel).
+    /// Direct link (peer to peer, after hole punching if needed).
     Direct,
-    /// Via le relais.
+    /// Via the relay.
     Relay,
     Unknown,
 }
@@ -176,12 +175,12 @@ fn transport_config(
     congestion: Congestion,
 ) -> Result<QuicTransportConfig, NetError> {
     let idle = IdleTimeout::try_from(timeouts.idle)
-        .map_err(|e| NetError::Connect(format!("délai d'inactivité invalide: {e}")))?;
+        .map_err(|e| NetError::Connect(format!("invalid idle timeout: {e}")))?;
     let mut builder = QuicTransportConfig::builder()
         .max_idle_timeout(Some(idle))
         .keep_alive_interval(timeouts.keep_alive)
         .default_path_keep_alive_interval(timeouts.keep_alive)
-        // iroh plafonne le délai d'inactivité d'un chemin à 15 s (au-delà il avertit et tronque).
+        // iroh caps a path's idle timeout at 15 s (beyond that it warns and truncates).
         .default_path_max_idle_timeout(timeouts.idle.min(Duration::from_secs(15)));
     if congestion == Congestion::Bbr {
         builder = builder
@@ -194,7 +193,7 @@ fn device_of(conn: &Connection) -> DeviceId {
     DeviceId::from_bytes(*conn.remote_id().as_bytes())
 }
 
-/// Le point d'accès réseau d'un nœud. Se clone à bas coût (poignée partagée).
+/// A node's network entry point. Cheap to clone (shared handle).
 #[derive(Clone)]
 pub struct Network {
     inner: Arc<NetworkInner>,
@@ -221,7 +220,7 @@ impl Network {
                 let url: RelayUrl = r
                     .url
                     .parse()
-                    .map_err(|e| NetError::Connect(format!("URL du relais {}: {e}", r.url)))?;
+                    .map_err(|e| NetError::Connect(format!("relay URL {}: {e}", r.url)))?;
                 let quic = r.quic_port.map(RelayQuicConfig::new);
                 let mut rc = RelayConfig::new(url, quic);
                 if let Some(t) = &r.auth_token {
@@ -235,12 +234,10 @@ impl Network {
             use rustls_pki_types::{pem::PemObject, CertificateDer};
             let roots = CertificateDer::pem_slice_iter(pem)
                 .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| {
-                    NetError::Connect(format!("certificat de confiance illisible: {e}"))
-                })?;
+                .map_err(|e| NetError::Connect(format!("unreadable trusted certificate: {e}")))?;
             if roots.is_empty() {
                 return Err(NetError::Connect(
-                    "le fichier de certificat de confiance ne contient aucun certificat".into(),
+                    "the trusted certificate file contains no certificate".into(),
                 ));
             }
             builder = builder
@@ -261,16 +258,16 @@ impl Network {
             let text = address.to_string();
             builder = builder
                 .bind_addr(text.as_str())
-                .map_err(|e| NetError::Connect(format!("adresse d'écoute {address}: {e}")))?;
+                .map_err(|e| NetError::Connect(format!("listen address {address}: {e}")))?;
         }
         let endpoint = builder
             .bind()
             .await
-            .map_err(|e| NetError::Connect(format!("ouverture du réseau: {e}")))?;
+            .map_err(|e| NetError::Connect(format!("opening the network: {e}")))?;
         if let Some(r) = &config.relay {
-            // Au mieux: sans relais joignable, le réseau reste utilisable en direct.
+            // Best-effort: without a reachable relay, the network remains usable directly.
             if timeout(r.online_wait, endpoint.online()).await.is_err() {
-                tracing::warn!("relais {} injoignable au démarrage", r.url);
+                tracing::warn!("relay {} unreachable at startup", r.url);
             }
         }
 
@@ -287,10 +284,10 @@ impl Network {
                                 if let Err(e) =
                                     serve_connection(conn, backend, timeouts, bandwidth).await
                                 {
-                                    debug!("connexion entrante terminée: {e}");
+                                    debug!("incoming connection ended: {e}");
                                 }
                             }
-                            Err(e) => debug!("connexion entrante refusée: {e}"),
+                            Err(e) => debug!("incoming connection refused: {e}"),
                         }
                     });
                 }
@@ -307,7 +304,7 @@ impl Network {
                 accept_task: std::sync::Mutex::new(Some(accept_task)),
             }),
         };
-        // Laisse au transport le temps de découvrir ses adresses locales.
+        // Give the transport time to discover its local addresses.
         let started = tokio::time::Instant::now();
         while network.addr().ip_addrs().next().is_none() && started.elapsed() < ADDRESS_WAIT {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -315,12 +312,12 @@ impl Network {
         Ok(network)
     }
 
-    /// Identité réseau de cet appareil.
+    /// Network identity of this device.
     pub fn id(&self) -> DeviceId {
         DeviceId::from_bytes(*self.inner.endpoint.id().as_bytes())
     }
 
-    /// Adresse à communiquer pour qu'un pair puisse nous joindre (billet).
+    /// Address to share so that a peer can reach us (ticket).
     pub fn addr(&self) -> EndpointAddr {
         let mut addr = self.inner.endpoint.addr();
         for socket in self.inner.endpoint.bound_sockets() {
@@ -334,13 +331,13 @@ impl Network {
         addr
     }
 
-    /// Limites de débit de ce nœud, réglables à chaud.
+    /// Rate limits of this node, adjustable on the fly.
     pub fn bandwidth(&self) -> &Arc<Bandwidth> {
         &self.inner.bandwidth
     }
 
-    /// Adresses annoncées qui sont joignables depuis Internet (ni privées, ni locales): une
-    /// redirection obtenue automatiquement auprès de la box, ou une adresse publiée à la main.
+    /// Advertised addresses that are reachable from the Internet (neither private nor local): a
+    /// port mapping obtained automatically from the home router, or a manually published address.
     pub fn public_addrs(&self) -> Vec<SocketAddr> {
         self.addr()
             .ip_addrs()
@@ -349,7 +346,7 @@ impl Network {
             .collect()
     }
 
-    /// Se connecte à un pair et vérifie qu'il est de confiance (poignée de main).
+    /// Connects to a peer and checks that it is trusted (handshake).
     pub async fn connect(&self, addr: EndpointAddr) -> Result<Peer, NetError> {
         let t = self.inner.timeouts;
         let conn = timeout(t.connect, self.inner.endpoint.connect(addr, ALPN))
@@ -378,7 +375,9 @@ impl Network {
                     .authorize(&remote, &hello)
                     .map_err(Into::into),
                 Response::Error { kind, message } => Err(NetError::Remote { kind, message }),
-                other => Err(NetError::Protocol(format!("réponse inattendue: {other:?}"))),
+                other => Err(NetError::Protocol(format!(
+                    "unexpected response: {other:?}"
+                ))),
             }
         };
         let access = handshake.await.inspect_err(|_| {
@@ -394,13 +393,13 @@ impl Network {
 
     pub async fn shutdown(&self) {
         self.inner.endpoint.close().await;
-        if let Some(task) = self.inner.accept_task.lock().expect("verrou").take() {
+        if let Some(task) = self.inner.accept_task.lock().expect("lock").take() {
             task.abort();
         }
     }
 }
 
-/// Accepte une connexion: poignée de main, puis requêtes (un flux chacune).
+/// Accepts a connection: handshake, then requests (one stream each).
 async fn serve_connection(
     conn: Connection,
     backend: Arc<dyn Backend>,
@@ -416,7 +415,7 @@ async fn serve_connection(
     let request: Request = read_frame(&mut recv, MAX_HELLO_FRAME, t.handshake).await?;
     let Request::Hello(hello) = request else {
         return Err(NetError::Protocol(
-            "la première requête doit être la poignée de main".into(),
+            "the first request must be the handshake".into(),
         ));
     };
     let access = match backend.authorize(&remote, &hello) {
@@ -429,7 +428,7 @@ async fn serve_connection(
             )
             .await;
             let _ = send.finish();
-            // Laisse partir le message de refus avant de couper.
+            // Let the refusal message go out before closing.
             let _ = timeout(Duration::from_secs(2), conn.closed()).await;
             return Err(NetError::Auth(e));
         }
@@ -441,21 +440,21 @@ async fn serve_connection(
     loop {
         let (mut send, mut recv) = match conn.accept_bi().await {
             Ok(streams) => streams,
-            Err(_) => return Ok(()), // le pair a fermé la connexion (ou elle est morte)
+            Err(_) => return Ok(()), // the peer closed the connection (or it died)
         };
         let (backend, access, bandwidth) = (backend.clone(), access.clone(), bandwidth.clone());
         tokio::spawn(async move {
             let request: Request = match read_frame(&mut recv, MAX_FRAME, t.stall).await {
                 Ok(r) => r,
                 Err(e) => {
-                    debug!("requête illisible: {e}");
+                    debug!("unreadable request: {e}");
                     return;
                 }
             };
-            // Notre téléchargement: un dépôt reçu passe par le limiteur avant d'être traité.
+            // Our download: a received upload goes through the limiter before being processed.
             if let Request::PutChunk { bytes, .. } = &request {
                 if bandwidth.down.acquire(bytes.len()).await.is_err() {
-                    let busy = Response::error(ErrorKind::Busy, "transferts suspendus");
+                    let busy = Response::error(ErrorKind::Busy, "transfers suspended");
                     if write_frame(&mut send, &busy, t.stall).await.is_ok() {
                         let _ = send.finish();
                     }
@@ -464,7 +463,7 @@ async fn serve_connection(
             }
             let serves_data = matches!(request, Request::GetChunk { .. });
             if serves_data && bandwidth.up.is_paused() {
-                let busy = Response::error(ErrorKind::Busy, "transferts suspendus");
+                let busy = Response::error(ErrorKind::Busy, "transfers suspended");
                 if write_frame(&mut send, &busy, t.stall).await.is_ok() {
                     let _ = send.finish();
                 }
@@ -475,13 +474,13 @@ async fn serve_connection(
             })
             .await
             .unwrap_or_else(|e| {
-                warn!("traitement interrompu: {e}");
-                Response::error(ErrorKind::Internal, "erreur interne")
+                warn!("processing interrupted: {e}");
+                Response::error(ErrorKind::Internal, "internal error")
             });
-            // Notre envoi: les octets d'un chunk servi passent par le limiteur.
+            // Our upload: the bytes of a served chunk go through the limiter.
             if let Response::Chunk(Some(part)) = &response {
                 if bandwidth.up.acquire(part.bytes.len()).await.is_err() {
-                    let busy = Response::error(ErrorKind::Busy, "transferts suspendus");
+                    let busy = Response::error(ErrorKind::Busy, "transfers suspended");
                     let _ = write_frame(&mut send, &busy, t.stall).await;
                     let _ = send.finish();
                     return;
@@ -494,8 +493,8 @@ async fn serve_connection(
     }
 }
 
-/// Un chunk en cours de téléchargement. Conserve les octets déjà reçus: on peut reprendre après
-/// une coupure, ou continuer auprès d'un autre pair.
+/// A chunk being downloaded. Keeps the bytes already received: we can resume after an
+/// interruption, or continue with another peer.
 #[derive(Debug, Clone)]
 pub struct PartialChunk {
     id: ChunkId,
@@ -516,7 +515,7 @@ impl PartialChunk {
         &self.id
     }
 
-    /// Octets reçus jusqu'ici.
+    /// Bytes received so far.
     pub fn received(&self) -> u64 {
         self.bytes.len() as u64
     }
@@ -525,7 +524,7 @@ impl PartialChunk {
         self.total == Some(self.received())
     }
 
-    /// Les octets du chunk complet (vérifiés).
+    /// The bytes of the complete chunk (verified).
     pub fn into_bytes(self) -> Option<Vec<u8>> {
         (self.is_complete() && self.id.matches(&self.bytes)).then_some(self.bytes)
     }
@@ -536,7 +535,7 @@ impl PartialChunk {
     }
 }
 
-/// Un pair auquel on est connecté, déjà authentifié.
+/// A peer we are connected to, already authenticated.
 #[derive(Clone)]
 pub struct Peer {
     conn: Connection,
@@ -554,7 +553,7 @@ impl Peer {
         device_of(&self.conn)
     }
 
-    /// Chemin actuellement choisi par le transport (direct ou via le relais).
+    /// Path currently chosen by the transport (direct or via the relay).
     pub fn path_kind(&self) -> PathKind {
         for p in self.conn.paths().iter() {
             if p.is_selected() {
@@ -570,7 +569,7 @@ impl Peer {
         PathKind::Unknown
     }
 
-    /// La connexion est-elle encore utilisable ?
+    /// Is the connection still usable?
     pub fn is_open(&self) -> bool {
         self.conn.close_reason().is_none()
     }
@@ -581,7 +580,7 @@ impl Peer {
 
     async fn call(&self, request: Request) -> Result<Response, NetError> {
         let stall = self.stall;
-        // Notre envoi: un dépôt passe par le limiteur avant de partir.
+        // Our upload: an upload goes through the limiter before leaving.
         if let Request::PutChunk { bytes, .. } = &request {
             self.bandwidth
                 .up
@@ -597,7 +596,7 @@ impl Peer {
         send.finish()
             .map_err(|e| NetError::Protocol(e.to_string()))?;
         let response = read_frame::<_, Response>(&mut recv, MAX_FRAME, stall).await?;
-        // Notre téléchargement: freiner la lecture suivante ralentit l'émetteur (contrôle de flux).
+        // Our download: throttling the next read slows the sender down (flow control).
         if let Response::Chunk(Some(part)) = &response {
             self.bandwidth
                 .down
@@ -611,18 +610,18 @@ impl Peer {
         }
     }
 
-    /// Continue le téléchargement de `partial`, morceau par morceau, jusqu'à ce que le chunk soit
-    /// complet et vérifié. Renvoie `false` si ce pair n'a pas le chunk.
+    /// Continues downloading `partial`, piece by piece, until the chunk is complete and verified.
+    /// Returns `false` if this peer does not have the chunk.
     ///
-    /// En cas d'erreur (coupure, délai), `partial` garde ce qui a été reçu: rappeler cette
-    /// méthode, avec ce pair rétabli ou un autre, reprend à l'octet où l'on s'est arrêté.
+    /// On error (interruption, timeout), `partial` keeps what was received: calling this method
+    /// again, with this peer reconnected or another one, resumes at the byte where it stopped.
     pub async fn resume_chunk(&self, partial: &mut PartialChunk) -> Result<bool, NetError> {
         loop {
             if partial.is_complete() {
                 if partial.id.matches(&partial.bytes) {
                     return Ok(true);
                 }
-                partial.reset(); // un morceau était faux: on recommence proprement
+                partial.reset(); // a piece was wrong: start over cleanly
                 return Err(NetError::HashMismatch);
             }
             let offset = partial.received();
@@ -639,29 +638,29 @@ impl Peer {
                 other => return unexpected(other),
             };
             if part.offset != offset || part.total > MAX_CHUNK_BYTES {
-                return Err(NetError::Protocol("morceau incohérent".into()));
+                return Err(NetError::Protocol("inconsistent piece".into()));
             }
             match partial.total {
                 Some(total) if total != part.total => {
                     partial.reset();
                     return Err(NetError::Protocol(
-                        "la taille du chunk diffère d'un pair à l'autre".into(),
+                        "the chunk size differs between peers".into(),
                     ));
                 }
                 _ => partial.total = Some(part.total),
             }
             if part.bytes.is_empty() && offset < part.total {
-                return Err(NetError::Protocol("morceau vide: aucun progrès".into()));
+                return Err(NetError::Protocol("empty piece: no progress".into()));
             }
             if offset + part.bytes.len() as u64 > part.total {
-                return Err(NetError::Protocol("morceau hors des limites".into()));
+                return Err(NetError::Protocol("piece out of bounds".into()));
             }
             partial.bytes.extend_from_slice(&part.bytes);
         }
     }
 
-    /// Un chunk entier, vérifié: les octets rendus correspondent toujours à `id`.
-    /// `None` si le pair ne l'a pas. (Pour reprendre après une erreur, voir [`Peer::resume_chunk`].)
+    /// A whole chunk, verified: the returned bytes always match `id`.
+    /// `None` if the peer does not have it. (To resume after an error, see [`Peer::resume_chunk`].)
     pub async fn get_chunk(&self, id: &ChunkId) -> Result<Option<Vec<u8>>, NetError> {
         let mut partial = PartialChunk::new(*id);
         if self.resume_chunk(&mut partial).await? {
@@ -671,7 +670,7 @@ impl Peer {
         }
     }
 
-    /// Une page des chunks que cet hébergeur détient pour nous, après `after` exclu.
+    /// A page of the chunks this host holds for us, after `after` (exclusive).
     pub async fn list_hosted(
         &self,
         after: Option<ChunkId>,
@@ -683,7 +682,7 @@ impl Peer {
         }
     }
 
-    /// Demande à cet hébergeur d'oublier ces chunks. Renvoie combien il en a supprimé.
+    /// Asks this host to forget these chunks. Returns how many it removed.
     pub async fn drop_chunks(&self, ids: Vec<ChunkId>) -> Result<usize, NetError> {
         match self.call(Request::DropChunks { ids }).await? {
             Response::Dropped(n) => Ok(n),
@@ -691,8 +690,8 @@ impl Peer {
         }
     }
 
-    /// Défie un hébergeur: détient-il **maintenant** les octets `[offset, offset+len)` de ce chunk ?
-    /// Renvoie sa preuve (à comparer à [`crate::challenge_proof`]) ou `None` s'il ne l'a pas.
+    /// Challenges a host: does it hold **right now** the bytes `[offset, offset+len)` of this chunk?
+    /// Returns its proof (to compare with [`crate::challenge_proof`]) or `None` if it does not.
     pub async fn challenge(
         &self,
         id: ChunkId,
@@ -721,14 +720,14 @@ impl Peer {
         }
     }
 
-    /// Confie un chunk à héberger, morceau par morceau. **Reprend** là où l'hébergeur en est:
-    /// rappeler cette méthode après une coupure n'envoie que ce qui manque. Renvoie `true` si
-    /// le chunk n'était pas encore hébergé.
+    /// Entrusts a chunk to be hosted, piece by piece. **Resumes** where the host currently is:
+    /// calling this method again after an interruption only sends what is missing. Returns
+    /// `true` if the chunk was not yet hosted.
     pub async fn put_chunk(&self, id: ChunkId, bytes: &[u8]) -> Result<bool, NetError> {
         let total = bytes.len() as u64;
         let mut offset = 0u64;
-        // Pour un gros chunk, on demande d'abord où en est l'hébergeur (morceau vide): inutile
-        // de renvoyer ce qu'il a déjà après une coupure.
+        // For a large chunk, first ask where the host currently is (empty piece): no need to
+        // resend what it already has after an interruption.
         let mut probe = total as usize > PART_SIZE;
         let mut stagnation = 0;
         loop {
@@ -755,7 +754,7 @@ impl Peer {
                 return Ok(progress.newly);
             }
             if progress.next_offset > total {
-                return Err(NetError::Protocol("reprise au-delà de la fin".into()));
+                return Err(NetError::Protocol("resume point beyond the end".into()));
             }
             if progress.next_offset <= offset && progress.next_offset == end {
                 stagnation += 1;
@@ -763,7 +762,7 @@ impl Peer {
                 stagnation = 0;
             }
             if stagnation > 3 {
-                return Err(NetError::Protocol("le dépôt n'avance pas".into()));
+                return Err(NetError::Protocol("the upload is not progressing".into()));
             }
             offset = progress.next_offset;
         }
@@ -818,7 +817,7 @@ impl Peer {
         }
     }
 
-    /// (octets utilisés, quota) de l'hébergement que ce pair nous offre.
+    /// (bytes used, quota) of the hosting this peer offers us.
     pub async fn hosting_status(&self) -> Result<(u64, u64), NetError> {
         match self.call(Request::HostingStatus).await? {
             Response::Hosting { used, quota } => Ok((used, quota)),
@@ -829,18 +828,18 @@ impl Peer {
 
 fn unexpected<T>(response: Response) -> Result<T, NetError> {
     Err(NetError::Protocol(format!(
-        "réponse inattendue du pair: {response:?}"
+        "unexpected response from the peer: {response:?}"
     )))
 }
 
 fn busy_error() -> NetError {
     NetError::Remote {
         kind: ErrorKind::Busy,
-        message: "transferts suspendus sur ce nœud".into(),
+        message: "transfers suspended on this node".into(),
     }
 }
 
-/// Adresse routable sur Internet (exclut boucle locale, privées, lien local, CGNAT 100.64/10).
+/// Internet-routable address (excludes loopback, private, link-local, CGNAT 100.64/10).
 pub(crate) fn is_public(ip: std::net::IpAddr) -> bool {
     use std::net::IpAddr;
     match ip {
@@ -858,8 +857,8 @@ pub(crate) fn is_public(ip: std::net::IpAddr) -> bool {
             let seg = v6.segments();
             !(v6.is_unspecified()
                 || v6.is_loopback()
-                || (seg[0] & 0xfe00) == 0xfc00 // fc00::/7 privée
-                || (seg[0] & 0xffc0) == 0xfe80) // fe80::/10 lien local
+                || (seg[0] & 0xfe00) == 0xfc00 // fc00::/7 private
+                || (seg[0] & 0xffc0) == 0xfe80) // fe80::/10 link-local
         }
     }
 }

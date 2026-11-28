@@ -1,12 +1,12 @@
-# Sécurité
+# Security
 
-Amana **n'a pas été audité**. Ne confiez pas de données réelles ou sensibles à cette version.
+Amana **has not been audited**. Do not entrust real or sensitive data to this version.
 
-## Signaler une vulnérabilité
+## Reporting a vulnerability
 
-Ne publiez pas de détails dans une *issue*. Utilisez le signalement privé de GitHub
-(onglet *Security* → *Report a vulnerability*) du dépôt `lmolinier/amana`.
+Do not publish details in an *issue*. Use GitHub's private reporting
+(*Security* tab -> *Report a vulnerability*) of the `lmolinier/amana` repository.
 
-Sont particulièrement utiles: tout moyen de lire un chunk sans clé, de forger une version ou un
-certificat, de faire accepter un pair non membre, de contourner la révocation, ou de faire perdre
-des données à un hébergeur honnête.
+Particularly useful: any way to read a chunk without a key, to forge a version or a
+certificate, to get a non-member peer accepted, to bypass revocation, or to make an honest host
+lose data.

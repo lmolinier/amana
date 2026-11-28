@@ -1,39 +1,39 @@
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CommunityError {
-    #[error("nom de communauté invalide (1 à 64 caractères)")]
+    #[error("invalid community name (1 to 64 characters)")]
     InvalidName,
-    #[error("action réservée aux administrateurs")]
+    #[error("action restricted to admins")]
     NotAdmin,
-    #[error("action réservée au fondateur")]
+    #[error("action restricted to the founder")]
     NotFounder,
-    #[error("signature invalide")]
+    #[error("invalid signature")]
     InvalidSignature,
-    #[error("ce document concerne une autre communauté")]
+    #[error("this document belongs to another community")]
     WrongCommunity,
-    #[error("l'émetteur n'a pas l'autorité nécessaire")]
+    #[error("the issuer does not have the required authority")]
     IssuerNotAuthorized,
-    #[error("invitation inconnue ou déjà utilisée")]
+    #[error("unknown or already used invitation")]
     UnknownInvitation,
-    #[error("invitation expirée")]
+    #[error("invitation expired")]
     InvitationExpired,
-    #[error("preuve de connaissance du jeton invalide")]
+    #[error("invalid proof of knowledge of the token")]
     InvalidInvitationProof,
-    #[error("seul l'administrateur qui a invité peut admettre ce demandeur")]
+    #[error("only the admin who invited can admit this applicant")]
     NotTheInviter,
-    #[error("ce certificat ne vous est pas destiné")]
+    #[error("this certificate is not addressed to you")]
     CertificateNotForYou,
-    #[error("déjà membre")]
+    #[error("already a member")]
     AlreadyMember,
-    #[error("membre révoqué")]
+    #[error("member revoked")]
     MemberRevoked,
-    #[error("membre inconnu")]
+    #[error("unknown member")]
     UnknownMember,
-    #[error("le fondateur ne peut pas être retiré")]
+    #[error("the founder cannot be removed")]
     CannotRevokeFounder,
-    #[error("certificat expiré")]
+    #[error("certificate expired")]
     Expired,
-    #[error("identité de communauté incohérente avec son origine")]
+    #[error("community identity inconsistent with its origin")]
     InvalidRoot,
-    #[error("sérialisation impossible")]
+    #[error("serialization failed")]
     Encoding,
 }

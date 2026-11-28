@@ -13,7 +13,7 @@ const LABEL_EXCHANGE: &str = "amana/v1/member/exchange";
 const LABEL_SPACE_ROOT: &str = "amana/v1/member/space-root";
 const LABEL_LOCAL_ROOT: &str = "amana/v1/member/local-root";
 
-/// Identifiant d'un membre: sa clé publique de signature.
+/// A member's identifier: its public signing key.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct MemberId(VerifyingKey);
 
@@ -26,7 +26,7 @@ impl MemberId {
         &self.0
     }
 
-    /// Vérifie une signature produite par ce membre.
+    /// Verifies a signature produced by this member.
     pub fn verify(
         &self,
         context: &str,
@@ -38,7 +38,7 @@ impl MemberId {
             .map_err(|_| IdentityError::InvalidSignature)
     }
 
-    /// Forme courte pour les logs et l'affichage (8 caractères hexadécimaux).
+    /// Short form for logs and display (8 hexadecimal characters).
     pub fn short(&self) -> String {
         hex_prefix(self.0.as_bytes())
     }
@@ -56,7 +56,7 @@ impl fmt::Display for MemberId {
     }
 }
 
-/// Ce que les autres doivent connaître d'un membre pour lui parler en confiance.
+/// What others need to know about a member to talk to them with confidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemberPublic {
     pub id: MemberId,
@@ -64,8 +64,8 @@ pub struct MemberPublic {
 }
 
 impl MemberPublic {
-    /// Empreinte à comparer à voix haute ou par QR lors d'une invitation:
-    /// 8 groupes de 4 caractères hexadécimaux.
+    /// Fingerprint to compare aloud or via QR during an invitation:
+    /// 8 groups of 4 hexadecimal characters.
     pub fn fingerprint(&self) -> String {
         let h = Hash::of_parts(&[
             b"amana/v1/fingerprint",
@@ -80,7 +80,7 @@ impl MemberPublic {
     }
 }
 
-/// Clés d'un membre, dérivées de sa [`MemberSeed`].
+/// A member's keys, derived from their [`MemberSeed`].
 #[derive(Clone)]
 pub struct MemberIdentity {
     signing: SigningKey,
@@ -99,10 +99,10 @@ impl MemberIdentity {
         }
     }
 
-    /// Clé pour protéger les données **locales** de ce membre (état du nœud) au repos.
+    /// Key to protect this member's **local** data (node state) at rest.
     ///
-    /// Dérivée de la graine, elle ne quitte jamais l'appareil: elle chiffre des fichiers
-    /// que personne d'autre ne doit lire. `label` sépare les usages.
+    /// Derived from the seed, it never leaves the device: it encrypts files
+    /// that nobody else should read. `label` separates uses.
     pub fn derive_local_key(&self, label: &str) -> SymmetricKey {
         kdf::derive_symmetric_key(
             self.local_root.as_bytes(),
@@ -110,11 +110,11 @@ impl MemberIdentity {
         )
     }
 
-    /// Clé d'un espace dont ce membre est propriétaire, pour une époque donnée.
+    /// Key of a space owned by this member, for a given epoch.
     ///
-    /// Elle est **dérivée** de la graine: retrouver son identité depuis les 24 mots
-    /// suffit à retrouver les clés de tous ses espaces, sans autre sauvegarde. Les
-    /// lecteurs, eux, les reçoivent par un partage.
+    /// It is **derived** from the seed: recovering one's identity from the 24 words
+    /// is enough to recover the keys of all one's spaces, with no other backup.
+    /// Readers, for their part, receive them through a grant.
     pub fn derive_space_key(&self, space: &[u8], epoch: u32) -> SymmetricKey {
         let label = format!("amana/v1/space-key/{}/{epoch}", hex::encode(space));
         kdf::derive_symmetric_key(self.space_root.as_bytes(), &label)
@@ -135,7 +135,7 @@ impl MemberIdentity {
         self.signing.sign(context, message)
     }
 
-    /// Ouvre une enveloppe HPKE adressée à ce membre. La clé privée ne sort pas.
+    /// Opens an HPKE envelope addressed to this member. The private key never leaves.
     pub fn open_sealed(
         &self,
         info: &[u8],
@@ -191,12 +191,12 @@ mod tests {
     #[test]
     fn space_keys_are_derived_deterministically_and_separated() {
         let seed = MemberSeed::from_bytes([8; 32]);
-        let a = seed.identity().derive_space_key(b"espace-1", 0);
-        assert_eq!(a, seed.identity().derive_space_key(b"espace-1", 0));
-        assert_ne!(a, seed.identity().derive_space_key(b"espace-1", 1));
-        assert_ne!(a, seed.identity().derive_space_key(b"espace-2", 0));
+        let a = seed.identity().derive_space_key(b"space-1", 0);
+        assert_eq!(a, seed.identity().derive_space_key(b"space-1", 0));
+        assert_ne!(a, seed.identity().derive_space_key(b"space-1", 1));
+        assert_ne!(a, seed.identity().derive_space_key(b"space-2", 0));
         let other = MemberSeed::from_bytes([9; 32]).identity();
-        assert_ne!(a, other.derive_space_key(b"espace-1", 0));
+        assert_ne!(a, other.derive_space_key(b"space-1", 0));
     }
 
     #[test]

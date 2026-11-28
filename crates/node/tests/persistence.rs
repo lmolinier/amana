@@ -1,5 +1,4 @@
-//! Le nœud survit aux redémarrages, protège ses données au repos et se récupère
-//! depuis les 24 mots.
+//! The node survives restarts, protects its data at rest and recovers from the 24 words.
 
 use std::{fs, path::Path};
 
@@ -50,26 +49,29 @@ fn everything_survives_a_restart() {
         let (node, mnemonic) = init(dir.path());
         assert_eq!(mnemonic.split_whitespace().count(), 24);
         node.create_space("docs").unwrap();
-        node.add_file("docs", "lettres/mamie.txt", &b"chere mamie"[..])
+        node.add_file("docs", "letters/grandma.txt", &b"dear grandma"[..])
             .unwrap();
-        node.add_file("docs", "lettres/mamie.txt", &b"chere mamie, v2"[..])
+        node.add_file("docs", "letters/grandma.txt", &b"dear grandma, v2"[..])
             .unwrap();
-        node.found_community("Famille").unwrap();
+        node.found_community("Family").unwrap();
         (node.spaces(), node.status().member_id)
     };
 
     let node = Node::open(dir.path(), PASS).unwrap();
     assert_eq!(node.status().member_id, id_before);
     assert_eq!(node.spaces(), spaces_before);
-    assert_eq!(read(&node, "docs", "lettres/mamie.txt"), b"chere mamie, v2");
+    assert_eq!(
+        read(&node, "docs", "letters/grandma.txt"),
+        b"dear grandma, v2"
+    );
     assert_eq!(node.history("docs").unwrap().len(), 2);
     let communities = node.communities();
     assert_eq!(communities.len(), 1);
-    assert_eq!(communities[0].name, "Famille");
+    assert_eq!(communities[0].name, "Family");
     assert_eq!(communities[0].my_role, "admin");
 
-    // On peut continuer à écrire après la réouverture.
-    node.add_file("docs", "autre.txt", &b"x"[..]).unwrap();
+    // Writing can continue after reopening.
+    node.add_file("docs", "other.txt", &b"x"[..]).unwrap();
     assert_eq!(node.history("docs").unwrap().len(), 3);
 }
 
@@ -78,7 +80,7 @@ fn wrong_passphrase_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     drop(init(dir.path()));
     assert!(matches!(
-        Node::open(dir.path(), "une autre phrase"),
+        Node::open(dir.path(), "another passphrase"),
         Err(NodeError::WrongPassphrase)
     ));
 }
@@ -123,7 +125,7 @@ fn init_and_recover_refuse_to_overwrite_an_existing_node() {
 fn weak_passphrases_are_refused() {
     let dir = tempfile::tempdir().unwrap();
     assert!(matches!(
-        Node::init(dir.path(), "court", FAST),
+        Node::init(dir.path(), "short", FAST),
         Err(NodeError::Invalid(_))
     ));
     assert!(!Node::is_initialized(dir.path()));
@@ -132,13 +134,13 @@ fn weak_passphrases_are_refused() {
 #[test]
 fn nothing_readable_is_left_on_disk() {
     let dir = tempfile::tempdir().unwrap();
-    let marker = "MARQUEUR-CONFIDENTIEL-0123456789";
+    let marker = "CONFIDENTIAL-MARKER-0123456789";
     let (node, mnemonic) = init(dir.path());
-    node.create_space("espace-secret-nommé").unwrap();
-    node.found_community("communauté-secrète").unwrap();
+    node.create_space("secret-space-named").unwrap();
+    node.found_community("secret-community").unwrap();
     node.add_file(
-        "espace-secret-nommé",
-        "dossier-prive/fichier-prive.txt",
+        "secret-space-named",
+        "private-folder/private-file.txt",
         marker.as_bytes(),
     )
     .unwrap();
@@ -150,20 +152,20 @@ fn nothing_readable_is_left_on_disk() {
         let text = String::from_utf8_lossy(&bytes);
         for needle in [
             marker,
-            "espace-secret",
-            "communauté-secrète",
-            "dossier-prive",
-            "fichier-prive",
+            "secret-space",
+            "secret-community",
+            "private-folder",
+            "private-file",
             words[0],
         ] {
-            // Les 24 mots ne sont écrits nulle part. (Un mot de la liste peut apparaître par
-            // hasard dans des octets chiffrés: on cherche la phrase, pas un mot isolé.)
+            // The 24 words are written nowhere. (A word from the list may appear by chance in
+            // encrypted bytes: we look for the phrase, not an isolated word.)
             if needle == words[0] {
                 assert!(!text.contains(&words[..3].join(" ")), "{}", path.display());
             } else {
                 assert!(
                     !text.contains(needle),
-                    "{needle:?} lisible dans {}",
+                    "{needle:?} readable in {}",
                     path.display()
                 );
             }
@@ -184,18 +186,13 @@ fn data_files_are_private_to_the_owner() {
     let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&data), 0o700);
     for dir in all_dirs(&data) {
-        assert_eq!(
-            mode(&dir) & 0o077,
-            0,
-            "{} est ouvert aux autres",
-            dir.display()
-        );
+        assert_eq!(mode(&dir) & 0o077, 0, "{} is open to others", dir.display());
     }
     for path in all_files(&data) {
         assert_eq!(
             mode(&path) & 0o077,
             0,
-            "{} est lisible par d'autres",
+            "{} is readable by others",
             path.display()
         );
     }
@@ -225,33 +222,33 @@ fn a_lost_device_is_recovered_from_the_24_words() {
     let (original_id, mnemonic) = {
         let (node, mnemonic) = init(dir.path());
         node.create_space("photos").unwrap();
-        node.add_file("photos", "2026/ete.jpg", &b"soleil"[..])
+        node.add_file("photos", "2026/summer.jpg", &b"sun"[..])
             .unwrap();
-        node.add_file("photos", "2026/hiver.jpg", &b"neige"[..])
+        node.add_file("photos", "2026/winter.jpg", &b"snow"[..])
             .unwrap();
         (node.status().member_id, mnemonic)
     };
 
-    // Le coffre et l'état local sont perdus; les chunks et les versions ont été retrouvés
-    // chez d'autres membres et remis en place.
+    // The vault and local state are lost; the chunks and versions were retrieved from other
+    // members and put back in place.
     fs::remove_file(dir.path().join("identity.vault")).unwrap();
     fs::remove_dir_all(dir.path().join("state")).unwrap();
 
-    let node = Node::recover(dir.path(), &mnemonic, "nouvelle phrase secrète", FAST).unwrap();
+    let node = Node::recover(dir.path(), &mnemonic, "new passphrase", FAST).unwrap();
     assert_eq!(node.status().member_id, original_id);
     let spaces = node.spaces();
     assert_eq!(spaces.len(), 1);
     assert!(spaces[0].name.starts_with("recovered-"));
     assert!(spaces[0].owned);
     let name = spaces[0].name.clone();
-    assert_eq!(read(&node, &name, "2026/ete.jpg"), b"soleil");
-    assert_eq!(read(&node, &name, "2026/hiver.jpg"), b"neige");
-    node.add_file(&name, "2026/retour.jpg", &b"de retour"[..])
+    assert_eq!(read(&node, &name, "2026/summer.jpg"), b"sun");
+    assert_eq!(read(&node, &name, "2026/winter.jpg"), b"snow");
+    node.add_file(&name, "2026/back.jpg", &b"back again"[..])
         .unwrap();
     drop(node);
 
-    // La récupération a été enregistrée: la nouvelle phrase fonctionne, l'ancienne non.
-    assert!(Node::open(dir.path(), "nouvelle phrase secrète").is_ok());
+    // The recovery was saved: the new passphrase works, the old one does not.
+    assert!(Node::open(dir.path(), "new passphrase").is_ok());
     assert!(Node::open(dir.path(), PASS).is_err());
 }
 
@@ -270,15 +267,12 @@ fn recovering_with_the_wrong_words_gives_a_different_empty_identity() {
     let stranger_words = amana_identity::MemberSeed::generate().to_mnemonic();
     let node = Node::recover(dir.path(), &stranger_words, PASS, FAST).unwrap();
     assert_ne!(node.status().member_id, original_id);
-    assert!(
-        node.spaces().is_empty(),
-        "les espaces d'Alice ne sont pas les siens"
-    );
+    assert!(node.spaces().is_empty(), "Alice's spaces are not his");
 
     assert!(matches!(
         Node::recover(
             tempfile::tempdir().unwrap().path(),
-            "ceci n'est pas une phrase valide",
+            "this is not a valid phrase",
             PASS,
             FAST
         ),
@@ -327,7 +321,7 @@ fn names_and_lookups_are_validated() {
         Err(NodeError::NoSuchSpace(_))
     ));
     assert!(matches!(
-        node.add_file("ok", "../hors", &b"x"[..]),
+        node.add_file("ok", "../outside", &b"x"[..]),
         Err(NodeError::Library(_))
     ));
 }
@@ -346,14 +340,14 @@ fn a_state_file_from_the_previous_format_is_migrated() {
     let member_id = node.status().member_id;
     drop(node);
 
-    // Fabrique un état au format précédent (espaces, communautés, adhésions en attente),
-    // chiffré comme le fait le nœud.
+    // Builds a state in the previous format (spaces, communities, pending memberships),
+    // encrypted the way the node does it.
     let identity = MemberSeed::from_mnemonic(&mnemonic).unwrap().identity();
     let space = Space::create(&identity);
     let space_id = space.id().to_string();
-    let community = Community::found(&identity, "Ancienne", Timestamp::from_secs(1)).unwrap();
+    let community = Community::found(&identity, "Old", Timestamp::from_secs(1)).unwrap();
     let mut spaces = BTreeMap::new();
-    spaces.insert("ancien".to_string(), space);
+    spaces.insert("old".to_string(), space);
     let old_state = (
         spaces,
         vec![community],
@@ -364,17 +358,17 @@ fn a_state_file_from_the_previous_format_is_migrated() {
     let sealed = aead::seal(&key, &plain, b"amana/v1/node-state");
     fs::write(dir.path().join("state/state.bin"), sealed).unwrap();
 
-    // Le nœud relit l'ancien format et complète avec une identité d'appareil.
+    // The node reads the old format and completes it with a device identity.
     let node = Node::open(dir.path(), PASS).unwrap();
     assert_eq!(node.status().member_id, member_id);
     let spaces = node.spaces();
-    assert_eq!((spaces.len(), spaces[0].name.as_str()), (1, "ancien"));
+    assert_eq!((spaces.len(), spaces[0].name.as_str()), (1, "old"));
     assert_eq!(spaces[0].id, space_id);
-    assert_eq!(node.communities()[0].name, "Ancienne");
+    assert_eq!(node.communities()[0].name, "Old");
     drop(node);
 
-    // Il a réécrit l'état au format courant: la deuxième ouverture est identique.
+    // It rewrote the state in the current format: the second opening is identical.
     let node = Node::open(dir.path(), PASS).unwrap();
-    assert_eq!(node.spaces()[0].name, "ancien");
-    node.add_file("ancien", "a.txt", &b"ok"[..]).unwrap();
+    assert_eq!(node.spaces()[0].name, "old");
+    node.add_file("old", "a.txt", &b"ok"[..]).unwrap();
 }

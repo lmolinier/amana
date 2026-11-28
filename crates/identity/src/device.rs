@@ -7,7 +7,7 @@ use crate::{IdentityError, MemberId, MemberIdentity};
 const CTX_DEVICE_CERT: &str = "amana/v1/device-cert";
 const MAX_NAME_LEN: usize = 64;
 
-/// Identifiant d'un appareil: sa clé publique de signature (aussi son identité réseau).
+/// A device's identifier: its public signing key (also its network identity).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct DeviceId(VerifyingKey);
 
@@ -16,7 +16,7 @@ impl DeviceId {
         Self(key)
     }
 
-    /// Depuis les octets de la clé publique (par exemple l'identifiant d'un transport réseau).
+    /// From the public key bytes (for example a network transport's identifier).
     pub const fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(VerifyingKey::from_bytes(bytes))
     }
@@ -32,8 +32,8 @@ impl std::fmt::Display for DeviceId {
     }
 }
 
-/// Clé d'un appareil. Sur mobile, elle vit dans le Keystore ou la Secure Enclave;
-/// ce type est la version logicielle utilisée par le daemon et la CLI.
+/// A device's key. On mobile it lives in the Keystore or Secure Enclave;
+/// this type is the software version used by the daemon and the CLI.
 #[derive(Clone)]
 pub struct DeviceIdentity {
     signing: SigningKey,
@@ -46,14 +46,14 @@ impl DeviceIdentity {
         }
     }
 
-    /// Reconstruit une clé d'appareil depuis sa graine (conservée chiffrée par le nœud).
+    /// Rebuilds a device key from its seed (kept encrypted by the node).
     pub fn from_seed(seed: [u8; 32]) -> Self {
         Self {
             signing: SigningKey::from_seed(seed),
         }
     }
 
-    /// Graine de la clé, pour la conserver chiffrée ou la donner à un transport réseau.
+    /// The key's seed, to store it encrypted or hand it to a network transport.
     pub fn expose_seed(&self) -> &[u8; 32] {
         self.signing.expose_seed()
     }
@@ -67,7 +67,7 @@ impl DeviceIdentity {
     }
 }
 
-/// Contenu signé d'un certificat d'appareil.
+/// Signed content of a device certificate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceCertBody {
     pub member: MemberId,
@@ -77,7 +77,7 @@ pub struct DeviceCertBody {
     pub expires_at: Option<Timestamp>,
 }
 
-/// Certificat: « ce membre autorise cet appareil à agir pour lui ».
+/// Certificate: "this member authorizes this device to act on their behalf".
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceCert {
     pub body: DeviceCertBody,
@@ -85,7 +85,7 @@ pub struct DeviceCert {
 }
 
 impl DeviceCert {
-    /// Vérifie la signature du membre et la validité temporelle.
+    /// Verifies the member's signature and temporal validity.
     pub fn verify(&self, now: Timestamp) -> Result<(), IdentityError> {
         let bytes = canonical::encode(&self.body).map_err(|_| IdentityError::Encoding)?;
         self.body
@@ -101,7 +101,7 @@ impl DeviceCert {
 }
 
 impl MemberIdentity {
-    /// Émet un certificat pour un appareil. `ttl_secs = None` signifie sans expiration.
+    /// Issues a certificate for a device. `ttl_secs = None` means no expiry.
     pub fn certify_device(
         &self,
         device: DeviceId,
@@ -151,7 +151,7 @@ mod tests {
         let alice = MemberSeed::generate().identity();
         let phone = DeviceIdentity::generate();
         let cert = alice
-            .certify_device(phone.id(), "Téléphone de Alice", now(), None)
+            .certify_device(phone.id(), "Alice's phone", now(), None)
             .unwrap();
         assert!(cert.verify(now()).is_ok());
         assert_eq!(cert.body.member, alice.id());
@@ -164,7 +164,7 @@ mod tests {
         let mut cert = alice
             .certify_device(DeviceIdentity::generate().id(), "NAS", now(), None)
             .unwrap();
-        cert.body.name = "Autre".into();
+        cert.body.name = "Other".into();
         assert_eq!(cert.verify(now()), Err(IdentityError::InvalidSignature));
     }
 

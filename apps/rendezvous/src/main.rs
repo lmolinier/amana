@@ -1,13 +1,13 @@
-//! `rendezvous`: le service de rendez-vous d'Amana.
+//! `rendezvous`: the Amana rendezvous service.
 //!
 //! ```text
 //! rendezvous --listen 127.0.0.1:8080 --db /var/lib/amana/rendezvous.sqlite
 //! ```
 //!
-//! Le serveur parle HTTP en clair: placez-le **derrière un proxy inverse qui termine le TLS**
-//! (Caddy, nginx…), et passez `--trust-proxy` pour que la limitation de débit voie l'adresse du
-//! client. Il ne garde que des adresses et des certificats d'appareil qui expirent en quinze
-//! minutes (voir `amana-rendezvous-proto`).
+//! The server speaks plain HTTP: put it **behind a reverse proxy that terminates TLS** (Caddy,
+//! nginx...), and pass `--trust-proxy` so that rate limiting sees the client's address. It only
+//! keeps addresses and device certificates that expire after fifteen minutes (see
+//! `amana-rendezvous-proto`).
 
 use std::{collections::HashSet, net::SocketAddr, path::PathBuf, sync::Arc};
 
@@ -17,22 +17,22 @@ use amana_shared_kernel::SystemClock;
 use clap::Parser;
 
 #[derive(Parser)]
-#[command(version, about = "Service de rendez-vous d'Amana (annuaire de routes)")]
+#[command(version, about = "Amana rendezvous service (route directory)")]
 struct Args {
-    /// Adresse d'écoute.
+    /// Listen address.
     #[arg(long, default_value = "127.0.0.1:8080")]
     listen: SocketAddr,
-    /// Fichier de la base SQLite.
+    /// SQLite database file.
     #[arg(long, default_value = "rendezvous.sqlite")]
     db: PathBuf,
-    /// Lire l'adresse du client dans `X-Forwarded-For` (derrière un proxy inverse seulement).
+    /// Read the client address from `X-Forwarded-For` (behind a reverse proxy only).
     #[arg(long)]
     trust_proxy: bool,
-    /// Serveur privé: seuls les membres listés dans ce fichier (une clé publique hexadécimale par
-    /// ligne, `#` pour les commentaires) sont admis. Sans lui, le serveur est ouvert (avec quotas).
+    /// Private server: only the members listed in this file (one hex public key per line, `#` for
+    /// comments) are admitted. Without it, the server is open (with quotas).
     #[arg(long)]
     allow_file: Option<PathBuf>,
-    /// Nombre maximal de membres connus.
+    /// Maximum number of known members.
     #[arg(long, default_value_t = 10_000)]
     max_members: usize,
 }
@@ -47,7 +47,7 @@ fn read_allowlist(path: &PathBuf) -> Result<HashSet<amana_identity::MemberId>, S
         }
         out.insert(
             member_from_hex(line)
-                .map_err(|_| format!("{}:{}: clé de membre illisible", path.display(), i + 1))?,
+                .map_err(|_| format!("{}:{}: unreadable member key", path.display(), i + 1))?,
         );
     }
     Ok(out)
@@ -58,10 +58,10 @@ async fn main() -> Result<(), String> {
     let args = Args::parse();
     let allow = args.allow_file.as_ref().map(read_allowlist).transpose()?;
     if let Some(allow) = &allow {
-        eprintln!("Serveur privé: {} membre(s) admis.", allow.len());
+        eprintln!("Private server: {} member(s) admitted.", allow.len());
     }
     let store =
-        SqliteStore::open(&args.db).map_err(|e| format!("base {}: {e}", args.db.display()))?;
+        SqliteStore::open(&args.db).map_err(|e| format!("database {}: {e}", args.db.display()))?;
     let service = Arc::new(Service::new(
         Box::new(store),
         Arc::new(SystemClock),
@@ -73,12 +73,12 @@ async fn main() -> Result<(), String> {
     ));
     let listener = tokio::net::TcpListener::bind(args.listen)
         .await
-        .map_err(|e| format!("écoute sur {}: {e}", args.listen))?;
+        .map_err(|e| format!("listening on {}: {e}", args.listen))?;
     let bound = listener.local_addr().map_err(|e| e.to_string())?;
-    eprintln!("Rendez-vous à l'écoute sur http://{bound}");
+    eprintln!("Rendezvous listening on http://{bound}");
     if !args.listen.ip().is_loopback() && !args.trust_proxy {
         eprintln!(
-            "Attention: écoute hors boucle locale, en HTTP clair. Placez un proxy TLS devant."
+            "Warning: listening outside loopback, over plain HTTP. Put a TLS proxy in front."
         );
     }
     serve(listener, service, args.trust_proxy, async {

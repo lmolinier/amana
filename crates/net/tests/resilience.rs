@@ -1,12 +1,12 @@
-//! Le réseau dans de mauvaises conditions: perte, latence, débit faible, coupures.
+//! The network under bad conditions: loss, latency, low throughput, outages.
 //!
-//! Chaque test fait passer de vrais nœuds par un [`Proxy`] qui dégrade le trafic UDP.
+//! Each test routes real nodes through a [`Proxy`] that degrades UDP traffic.
 //!
-//! **Le simulateur ne peut pas être contourné.** iroh découvre en parallèle des chemins directs et
-//! s'en sert dès qu'il en connaît un, y compris après une reconnexion. Ici le serveur n'écoute
-//! qu'en IPv4 et le client qu'en IPv6: ils ne peuvent se joindre que par la passerelle du
-//! simulateur (`Proxy::bridge`). Un garde-fou vérifie en plus, après coup, que les octets du
-//! transfert y sont bien passés.
+//! **The simulator cannot be bypassed.** iroh discovers direct paths in parallel and uses them
+//! as soon as it knows one, including after a reconnection. Here the server listens on IPv4
+//! only and the client on IPv6 only: they can only reach each other through the simulator's
+//! bridge (`Proxy::bridge`). A safeguard also checks, afterwards, that the transfer's bytes
+//! really went through it.
 
 mod common;
 
@@ -20,13 +20,13 @@ use amana_netsim::{Conditions, Proxy};
 use amana_storage::{ChunkId, ChunkStore};
 use common::{blob, FakeNode};
 
-/// Une passerelle devant `server`, et l'adresse à donner au client pour passer par elle.
+/// A bridge in front of `server`, and the address to give the client to go through it.
 async fn via_proxy(server: &Network, conditions: Conditions, seed: u64) -> (Proxy, EndpointAddr) {
     let real = server.addr();
     let target = *real
         .ip_addrs()
         .find(|a| a.ip().is_loopback())
-        .expect("adresse locale");
+        .expect("local address");
     let proxy = Proxy::bridge(target, conditions, seed).await.unwrap();
     let addr = EndpointAddr::new(real.id).with_ip_addr(proxy.addr());
     (proxy, addr)
@@ -36,12 +36,12 @@ fn assert_through_proxy_since(proxy: &Proxy, before: u64, useful: usize) {
     let seen = (proxy.stats().bytes - before) as usize;
     assert!(
         seen >= useful,
-        "banc invalide: {seen} octets passés par le simulateur depuis la reconnexion (attendu ≥ {useful})"
+        "invalid test bench: {seen} bytes went through the simulator since the reconnection (expected >= {useful})"
     );
-    // Et pas beaucoup plus: une reprise ne retransfère pas le début.
+    // And not much more: a resume does not retransfer the beginning.
     assert!(
         seen < useful + useful / 2 + 512 * 1024,
-        "{seen} octets échangés pour {useful} utiles: la reprise a retransféré ce qu'elle avait déjà"
+        "{seen} bytes exchanged for {useful} useful: the resume retransferred what it already had"
     );
 }
 
@@ -49,11 +49,11 @@ fn assert_through_proxy(proxy: &Proxy, at_least: usize) {
     let seen = proxy.stats().bytes as usize;
     assert!(
         seen >= at_least,
-        "banc invalide: {seen} octets seulement sont passés par le simulateur (attendu ≥ {at_least}); le trafic l'a contourné"
+        "invalid test bench: only {seen} bytes went through the simulator (expected >= {at_least}); the traffic bypassed it"
     );
 }
 
-/// Délais courts: une connexion coupée est déclarée morte en 4 s au lieu de 30.
+/// Short timeouts: a cut connection is declared dead in 4 s instead of 30.
 fn quick_death() -> Timeouts {
     Timeouts {
         connect: Duration::from_secs(8),
@@ -74,7 +74,7 @@ async fn pair_with(timeouts: Timeouts) -> Pair {
     let alice = FakeNode::with_quota(256 * 1024 * 1024);
     let bob = FakeNode::new();
     alice.found_family(&[&bob]);
-    // Alice (serveur) en IPv4, Bob (client) en IPv6: seule la passerelle les relie.
+    // Alice (server) on IPv4, Bob (client) on IPv6: only the bridge connects them.
     let (net_a, net_b) = (
         alice.start_with(timeouts).await,
         bob.start_v6(timeouts).await,
@@ -93,23 +93,23 @@ impl Pair {
     }
 }
 
-/// Télécharge puis dépose `size` octets à travers `conditions`. Renvoie les durées.
+/// Downloads then uploads `size` bytes through `conditions`. Returns the durations.
 async fn round_trip_under(conditions: Conditions, size: usize, seed: u64) -> (Duration, Duration) {
     let p = pair_with(Timeouts::default()).await;
     let (proxy, addr) = via_proxy(&p.net_a, conditions, seed).await;
-    let peer = p.net_b.connect(addr).await.expect("connexion");
+    let peer = p.net_b.connect(addr).await.expect("connection");
 
     let down = blob(size, seed);
     let down_id = p.alice.chunks.put_bytes(&down).unwrap();
     let t = Instant::now();
-    let got = peer.get_chunk(&down_id).await.expect("téléchargement");
+    let got = peer.get_chunk(&down_id).await.expect("download");
     let down_time = t.elapsed();
     assert_eq!(got.as_deref(), Some(down.as_slice()));
 
     let up = blob(size, seed + 1);
     let up_id = ChunkId::of(&up);
     let t = Instant::now();
-    peer.put_chunk(up_id, &up).await.expect("dépôt");
+    peer.put_chunk(up_id, &up).await.expect("upload");
     let up_time = t.elapsed();
     assert_eq!(p.alice.chunks.get(&up_id).unwrap(), up);
     assert_through_proxy(&proxy, 2 * size);
@@ -117,14 +117,14 @@ async fn round_trip_under(conditions: Conditions, size: usize, seed: u64) -> (Du
     (down_time, up_time)
 }
 
-// ----- Dégradations continues ---------------------------------------------------------------
+// ----- Continuous degradations --------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]
 async fn survives_packet_loss() {
     for loss in [0.05, 0.20, 0.30] {
         let (down, up) = round_trip_under(Conditions::perfect().loss(loss), 512 * 1024, 7).await;
         eprintln!(
-            "perte {:>2.0} % dans chaque sens, 512 Kio: descente {down:?}, montée {up:?}",
+            "loss {:>2.0} % in each direction, 512 KiB: down {down:?}, up {up:?}",
             loss * 100.0
         );
         assert!(down < Duration::from_secs(90) && up < Duration::from_secs(90));
@@ -137,20 +137,20 @@ async fn survives_high_latency_and_jitter() {
         .latency(Duration::from_millis(250))
         .jitter(Duration::from_millis(100));
     let (down, up) = round_trip_under(conditions, 1024 * 1024, 11).await;
-    eprintln!("latence 250 ms + gigue 100 ms, 1 Mio: descente {down:?}, montée {up:?}");
+    eprintln!("latency 250 ms + jitter 100 ms, 1 MiB: down {down:?}, up {up:?}");
     assert!(down < Duration::from_secs(60) && up < Duration::from_secs(60));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn survives_a_slow_link() {
-    // 256 Kio/s par sens, soit environ 2 Mbit/s.
+    // 256 KiB/s per direction, i.e. about 2 Mbit/s.
     let conditions = Conditions::perfect()
         .bandwidth(256 * 1024)
         .queue_limit(Duration::from_secs(1))
         .latency(Duration::from_millis(40));
     let (down, up) = round_trip_under(conditions, 1024 * 1024, 13).await;
-    eprintln!("débit 256 Kio/s, 1 Mio: descente {down:?}, montée {up:?}");
-    // Le minimum théorique est de 4 s: on ne doit pas être loin.
+    eprintln!("throughput 256 KiB/s, 1 MiB: down {down:?}, up {up:?}");
+    // The theoretical minimum is 4 s: we should not be far off.
     assert!(down < Duration::from_secs(20) && up < Duration::from_secs(20));
 }
 
@@ -165,14 +165,14 @@ async fn survives_everything_at_once() {
         .duplicate(0.05)
         .corrupt(0.02);
     let (down, up) = round_trip_under(conditions, 256 * 1024, 17).await;
-    eprintln!("tout à la fois (10 % de perte, 320 ms d'A/R, 512 Kio/s, doublons, corruption), 256 Kio: descente {down:?}, montée {up:?}");
+    eprintln!("everything at once (10 % loss, 320 ms RTT, 512 KiB/s, duplicates, corruption), 256 KiB: down {down:?}, up {up:?}");
     assert!(down < Duration::from_secs(90) && up < Duration::from_secs(90));
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_very_slow_but_steady_link_does_not_time_out() {
-    // 48 Kio/s avec des délais de stagnation de 4 s: 1 Mio dure plus de 20 s, bien au-delà de
-    // n'importe quel délai global de 4 s, mais des octets arrivent en continu.
+    // 48 KiB/s with stall timeouts of 4 s: 1 MiB takes more than 20 s, well beyond any global
+    // timeout of 4 s, but bytes keep arriving continuously.
     let timeouts = Timeouts {
         stall: Duration::from_secs(4),
         ..Timeouts::default()
@@ -189,24 +189,24 @@ async fn a_very_slow_but_steady_link_does_not_time_out() {
     let got = peer
         .get_chunk(&id)
         .await
-        .expect("un lien lent mais vivant ne doit pas échouer");
+        .expect("a slow but alive link must not fail");
     let took = started.elapsed();
-    eprintln!("1 Mio à 48 Kio/s avec une tolérance de 4 s: {took:?}");
+    eprintln!("1 MiB at 48 KiB/s with a 4 s tolerance: {took:?}");
     assert!(
         took > Duration::from_secs(15),
-        "le banc doit avoir ralenti le transfert"
+        "the test bench must have slowed the transfer"
     );
     assert_eq!(got.unwrap(), data);
     assert_through_proxy(&proxy, data.len());
     p.shutdown().await;
 }
 
-// ----- Coupures -----------------------------------------------------------------------------
+// ----- Outages ------------------------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_short_partition_during_a_transfer_is_ridden_out() {
     let p = pair_with(Timeouts::default()).await;
-    // 512 Kio/s: 4 Mio prennent environ 8 s; une coupure de 4 s tombe en plein transfert.
+    // 512 KiB/s: 4 MiB take about 8 s; a 4 s outage lands mid-transfer.
     let conditions = Conditions::perfect()
         .bandwidth(512 * 1024)
         .queue_limit(Duration::from_secs(1));
@@ -229,9 +229,9 @@ async fn a_short_partition_during_a_transfer_is_ridden_out() {
     let got = peer
         .get_chunk(&id)
         .await
-        .expect("le transfert doit survivre à la coupure");
+        .expect("the transfer must survive the outage");
     eprintln!(
-        "coupure de 4 s en plein transfert de 4 Mio: terminé en {:?}",
+        "4 s outage in the middle of a 4 MiB transfer: finished in {:?}",
         started.elapsed()
     );
     assert_eq!(got.unwrap(), data);
@@ -249,25 +249,22 @@ async fn a_dead_link_fails_fast_and_a_new_connection_works_once_it_is_back() {
     let id = p.alice.chunks.put_bytes(&data).unwrap();
     assert!(peer.get_chunk(&id).await.unwrap().is_some());
 
-    // Coupure franche: la requête échoue en quelques secondes, elle ne pend pas.
+    // Hard outage: the request fails within a few seconds, it does not hang.
     proxy.blackhole(true);
     let started = Instant::now();
     let err = peer.get_chunk(&id).await.unwrap_err();
-    eprintln!("lien mort: échec en {:?} ({err})", started.elapsed());
+    eprintln!("dead link: failed in {:?} ({err})", started.elapsed());
     assert!(
         started.elapsed() < Duration::from_secs(15),
         "{:?}",
         started.elapsed()
     );
 
-    // La connexion est déclarée morte; une fois le lien revenu, une nouvelle connexion marche.
+    // The connection is declared dead; once the link is back, a new connection works.
     tokio::time::sleep(Duration::from_secs(2)).await;
-    assert!(
-        !peer.is_open(),
-        "la connexion coupée doit être déclarée morte"
-    );
+    assert!(!peer.is_open(), "the cut connection must be declared dead");
     proxy.blackhole(false);
-    let again = p.net_b.connect(addr).await.expect("reconnexion");
+    let again = p.net_b.connect(addr).await.expect("reconnection");
     assert_eq!(again.get_chunk(&id).await.unwrap().unwrap(), data);
     p.shutdown().await;
 }
@@ -275,7 +272,7 @@ async fn a_dead_link_fails_fast_and_a_new_connection_works_once_it_is_back() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_download_resumes_where_it_stopped_after_the_connection_died() {
     let p = pair_with(quick_death()).await;
-    // 512 Kio/s: 4 Mio prennent environ 8 s.
+    // 512 KiB/s: 4 MiB take about 8 s.
     let conditions = Conditions::perfect()
         .bandwidth(512 * 1024)
         .queue_limit(Duration::from_secs(1));
@@ -285,7 +282,7 @@ async fn a_download_resumes_where_it_stopped_after_the_connection_died() {
     let data = blob(4 * 1024 * 1024, 31);
     let id = p.alice.chunks.put_bytes(&data).unwrap();
 
-    // Coupure de 8 s (plus que le délai d'inactivité de 4 s) après 3 s de transfert.
+    // 8 s outage (longer than the 4 s idle timeout) after 3 s of transfer.
     let cutter = {
         let proxy = proxy.clone();
         tokio::spawn(async move {
@@ -299,30 +296,30 @@ async fn a_download_resumes_where_it_stopped_after_the_connection_died() {
     let err = peer
         .resume_chunk(&mut partial)
         .await
-        .expect_err("la connexion doit mourir en plein transfert");
+        .expect_err("the connection must die mid-transfer");
     let kept = partial.received();
     eprintln!(
-        "coupure: {err}; {kept} octets déjà reçus sur {}",
+        "outage: {err}; {kept} bytes already received out of {}",
         data.len()
     );
     assert!(kept > 0 && (kept as usize) < data.len(), "{kept}");
 
-    // Le lien revient: nouvelle connexion, et on reprend sans tout retélécharger.
+    // The link comes back: new connection, and we resume without redownloading everything.
     cutter.await.unwrap();
     let mark = p.alice.range_log.lock().unwrap().len();
     let bytes_before = proxy.stats().bytes;
-    let fresh = p.net_b.connect(addr).await.expect("reconnexion");
+    let fresh = p.net_b.connect(addr).await.expect("reconnection");
     assert!(fresh.resume_chunk(&mut partial).await.unwrap());
     assert_eq!(partial.into_bytes().unwrap(), data);
-    // Le transfert repris est bien passé par le simulateur (aucun chemin direct possible).
+    // The resumed transfer did go through the simulator (no direct path possible).
     assert_through_proxy_since(&proxy, bytes_before, data.len() - kept as usize);
 
-    // Preuve (indépendante du réseau): le serveur n'a été interrogé qu'à partir de l'octet
-    // où l'on s'était arrêté, et a servi exactement ce qui manquait.
+    // Proof (independent of the network): the server was only queried from the byte where we
+    // had stopped, and served exactly what was missing.
     let asked: Vec<(u64, usize)> = p.alice.range_log.lock().unwrap()[mark..].to_vec();
     let served: usize = asked.iter().map(|(_, len)| *len).sum();
     eprintln!(
-        "reprise: première demande {:?}, soit {served} octets demandés pour les {} restants",
+        "resume: first request {:?}, i.e. {served} bytes requested for the {} remaining",
         asked.first(),
         data.len() as u64 - kept
     );
@@ -355,7 +352,7 @@ async fn an_upload_resumes_where_the_host_stopped() {
     let err = peer
         .put_chunk(id, &data)
         .await
-        .expect_err("la connexion doit mourir en plein dépôt");
+        .expect_err("the connection must die mid-upload");
     let kept = p
         .alice
         .partials
@@ -366,36 +363,36 @@ async fn an_upload_resumes_where_the_host_stopped() {
         .max()
         .unwrap_or(0);
     eprintln!(
-        "coupure: {err}; l'hébergeur a déjà {kept} octets sur {}",
+        "outage: {err}; the host already has {kept} bytes out of {}",
         data.len()
     );
     assert!(kept > 0 && kept < data.len(), "{kept}");
     assert!(
         p.alice.chunks.get(&id).is_err(),
-        "un chunk incomplet ne doit jamais être servi comme hébergé"
+        "an incomplete chunk must never be served as hosted"
     );
 
     cutter.await.unwrap();
     let mark = p.alice.put_log.lock().unwrap().len();
     let bytes_before = proxy.stats().bytes;
-    let fresh = p.net_b.connect(addr).await.expect("reconnexion");
+    let fresh = p.net_b.connect(addr).await.expect("reconnection");
     assert!(
         fresh.put_chunk(id, &data).await.unwrap(),
-        "le dépôt doit se terminer"
+        "the upload must complete"
     );
     assert_eq!(p.alice.chunks.get(&id).unwrap(), data);
     assert_through_proxy_since(&proxy, bytes_before, data.len() - kept);
 
-    // Preuve (indépendante du réseau): on sonde d'abord où en est l'hébergeur, puis on n'envoie
-    // que la suite. Rien de ce qu'il avait déjà n'est renvoyé.
+    // Proof (independent of the network): we first probe where the host currently is, then send
+    // only the rest. Nothing it already had is resent.
     let sent: Vec<(u64, usize)> = p.alice.put_log.lock().unwrap()[mark..].to_vec();
     let payload: usize = sent.iter().map(|(_, len)| *len).sum();
     eprintln!(
-        "reprise: premières parts {:?}, soit {payload} octets pour les {} restants",
+        "resume: first parts {:?}, i.e. {payload} bytes for the {} remaining",
         &sent[..sent.len().min(2)],
         data.len() - kept
     );
-    assert_eq!(sent.first(), Some(&(0, 0)), "sonde attendue: {sent:?}");
+    assert_eq!(sent.first(), Some(&(0, 0)), "probe expected: {sent:?}");
     assert!(
         sent[1..].iter().all(|(o, _)| *o as usize >= kept),
         "{sent:?}"
@@ -404,7 +401,7 @@ async fn an_upload_resumes_where_the_host_stopped() {
     p.shutdown().await;
 }
 
-// ----- Pairs défaillants ou menteurs --------------------------------------------------------
+// ----- Failing or lying peers ---------------------------------------------------------------
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_that_never_answers_times_out_instead_of_hanging() {
@@ -417,7 +414,7 @@ async fn a_server_that_never_answers_times_out_instead_of_hanging() {
     let peer = p.net_b.connect(addr).await.unwrap();
     let id = p.alice.chunks.put_bytes(&blob(64 * 1024, 41)).unwrap();
 
-    // Le serveur est bloqué (disque en panne, par exemple): 8 s de traînée par morceau.
+    // The server is stalled (failing disk, for example): 8 s of delay per piece.
     p.alice
         .stall_ms
         .store(8_000, std::sync::atomic::Ordering::SeqCst);
@@ -430,7 +427,7 @@ async fn a_server_that_never_answers_times_out_instead_of_hanging() {
         started.elapsed()
     );
 
-    // La connexion reste saine: sans blocage, la même requête passe.
+    // The connection stays healthy: without the stall, the same request goes through.
     p.alice
         .stall_ms
         .store(0, std::sync::atomic::Ordering::SeqCst);
@@ -452,14 +449,10 @@ async fn a_peer_that_lies_about_the_bytes_is_caught_and_its_progress_discarded()
     let mut partial = PartialChunk::new(id);
     let err = peer.resume_chunk(&mut partial).await.unwrap_err();
     assert!(matches!(err, NetError::HashMismatch), "{err}");
-    assert_eq!(
-        partial.received(),
-        0,
-        "les octets douteux doivent être jetés"
-    );
+    assert_eq!(partial.received(), 0, "the dubious bytes must be discarded");
     assert!(partial.clone().into_bytes().is_none());
 
-    // Un pair honnête prend le relais avec le même état de reprise.
+    // An honest peer takes over with the same resume state.
     p.alice
         .corrupt_chunks
         .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -478,13 +471,13 @@ async fn a_download_continues_with_another_peer_from_the_same_offset() {
         bob.start_v6(timeouts).await,
         dave.start_with(timeouts).await,
     );
-    // Alice est joignable par un lien lent qui finit par être coupé; Dave par un lien normal.
+    // Alice is reachable through a slow link that eventually gets cut; Dave through a normal link.
     let conditions = Conditions::perfect()
         .bandwidth(512 * 1024)
         .queue_limit(Duration::from_secs(1));
     let (proxy, addr_a) = via_proxy(&net_a, conditions, 53).await;
     let proxy = Arc::new(proxy);
-    // Dave est aussi en IPv4: Bob le joint par une passerelle, mais sans dégradation.
+    // Dave is also on IPv4: Bob reaches him through a bridge, but without degradation.
     let (_dave_bridge, addr_d) = via_proxy(&net_d, Conditions::perfect(), 54).await;
     let from_alice = net_b.connect(addr_a).await.unwrap();
     let from_dave = net_b.connect(addr_d).await.unwrap();
@@ -504,13 +497,13 @@ async fn a_download_continues_with_another_peer_from_the_same_offset() {
     from_alice
         .resume_chunk(&mut partial)
         .await
-        .expect_err("le lien d'Alice est coupé en plein transfert");
+        .expect_err("Alice's link is cut mid-transfer");
     cutter.await.unwrap();
     let kept = partial.received();
-    eprintln!("Alice coupée après {kept} octets sur {}", data.len());
+    eprintln!("Alice cut off after {kept} bytes out of {}", data.len());
     assert!(kept > 0 && (kept as usize) < data.len());
 
-    // Dave prend le relais, exactement là où Alice s'est arrêtée.
+    // Dave takes over, exactly where Alice stopped.
     assert!(from_dave.resume_chunk(&mut partial).await.unwrap());
     assert_eq!(partial.into_bytes().unwrap(), data);
     let asked: Vec<u64> = dave
@@ -523,46 +516,46 @@ async fn a_download_continues_with_another_peer_from_the_same_offset() {
     assert_eq!(asked.first(), Some(&kept), "{asked:?}");
     assert!(
         asked.iter().all(|o| *o >= kept),
-        "Dave n'a pas à resservir le début: {asked:?}"
+        "Dave must not serve the beginning again: {asked:?}"
     );
     net_a.shutdown().await;
     net_b.shutdown().await;
     net_d.shutdown().await;
 }
 
-/// Mesure comparative CUBIC / BBR (lente: à lancer à la main avec `--ignored --nocapture`).
+/// CUBIC / BBR comparison (slow: run by hand with `--ignored --nocapture`).
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "mesure comparative, lente"]
+#[ignore = "comparison measurement, slow"]
 async fn compare_congestion_controllers() {
     let scenarios: Vec<(&str, Conditions)> = vec![
-        ("réseau local propre", Conditions::perfect()),
+        ("clean local network", Conditions::perfect()),
         (
-            "ADSL propre: 1 Mio/s, 40 ms d'A/R",
+            "clean ADSL: 1 MiB/s, 40 ms RTT",
             Conditions::perfect()
                 .bandwidth(1024 * 1024)
                 .latency(Duration::from_millis(20))
                 .queue_limit(Duration::from_millis(300)),
         ),
         (
-            "perte 2 %, 100 ms d'A/R",
+            "2 % loss, 100 ms RTT",
             Conditions::perfect()
                 .loss(0.02)
                 .latency(Duration::from_millis(50)),
         ),
         (
-            "perte 5 %, 100 ms d'A/R",
+            "5 % loss, 100 ms RTT",
             Conditions::perfect()
                 .loss(0.05)
                 .latency(Duration::from_millis(50)),
         ),
         (
-            "perte 10 %, 100 ms d'A/R",
+            "10 % loss, 100 ms RTT",
             Conditions::perfect()
                 .loss(0.10)
                 .latency(Duration::from_millis(50)),
         ),
         (
-            "mobile: 10 % de perte, 1 Mio/s, 100 ms d'A/R, gigue",
+            "mobile: 10 % loss, 1 MiB/s, 100 ms RTT, jitter",
             Conditions::perfect()
                 .loss(0.10)
                 .bandwidth(1024 * 1024)
@@ -572,7 +565,7 @@ async fn compare_congestion_controllers() {
         ),
     ];
     for controller in ["cubic", "bbr"] {
-        std::env::set_var("AMANA_TEST_CONGESTION", controller); // "cubic" force CUBIC, tout autre valeur: BBR
+        std::env::set_var("AMANA_TEST_CONGESTION", controller); // "cubic" forces CUBIC, any other value: BBR
         eprintln!("== {controller}");
         for (name, conditions) in &scenarios {
             let mut times = Vec::new();
@@ -582,7 +575,7 @@ async fn compare_congestion_controllers() {
             }
             times.sort_by(|a, b| a.partial_cmp(b).unwrap());
             eprintln!(
-                "   {name:<56} médiane {:>6.2} s  (min {:.2}, max {:.2})",
+                "   {name:<56} median {:>6.2} s  (min {:.2}, max {:.2})",
                 times[1], times[0], times[2]
             );
         }

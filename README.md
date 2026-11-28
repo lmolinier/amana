@@ -1,644 +1,643 @@
 # Amana
 
-[![CI](https://github.com/lmolinier/amana/actions/workflows/ci.yml/badge.svg)](https://github.com/lmolinier/amana/actions/workflows/ci.yml) · licence [AGPL-3.0-or-later](LICENSE) · [journal des versions](CHANGELOG.md) · [sécurité](SECURITY.md) · **[premiers pas](docs/premiers-pas.md)**
+[![CI](https://github.com/lmolinier/amana/actions/workflows/ci.yml/badge.svg)](https://github.com/lmolinier/amana/actions/workflows/ci.yml) | license [AGPL-3.0-or-later](LICENSE) | [changelog](CHANGELOG.md) | [security](SECURITY.md) | **[getting started](docs/getting-started.md)**
 
-Stockage de fichiers chiffré, auto-hébergé, partagé au sein d'une communauté
-(famille, amis). Chaque membre héberge les sauvegardes chiffrées des autres.
+Encrypted, self-hosted file storage shared within a community (family, friends). Each member
+hosts the others' encrypted backups.
 
-> **État: partage en réseau fonctionnel entre nœuds, non audité: ne pas y mettre de données réelles.**
-> Les nœuds se joignent par adresse directe ou, derrière une box, par un **relais** qui aide au
-> perçage de NAT et sert de repli (voir « Franchir les box » et [deploy/README.md](deploy/README.md)). Comptes et liens de partage viendront
-> avec le service de rendez-vous.
+> **Status: network sharing between nodes works, not audited: do not put real data in it.**
+> Nodes reach each other by direct address or, behind a router, through a **relay** that helps with
+> NAT hole punching and serves as a fallback (see "Crossing routers" and [deploy/README.md](deploy/README.md)).
+> Accounts and share links will come with the rendezvous service.
 
-## Essayer
+## Try it
 
 ```sh
-cargo build --release          # produit target/release/amana et target/release/amanad
+cargo build --release          # produces target/release/amana and target/release/amanad
 
-# 1. Créer le nœud. Notez les 24 mots sur papier: ils ne seront plus affichés.
+# 1. Create the node. Write the 24 words down on paper: they will not be shown again.
 amana init
 
-# 2. Démarrer le daemon (il demande la phrase secrète et garde la clé en mémoire).
+# 2. Start the daemon (it asks for the passphrase and keeps the key in memory).
 amanad run &
 
-# 3. Utiliser.
+# 3. Use it.
 amana space create docs
-amana files add docs ~/Documents/lettre.pdf --as lettres/lettre.pdf
-amana files ls docs lettres
-amana files get docs lettres/lettre.pdf ./lettre-retrouvee.pdf
+amana files add docs ~/Documents/letter.pdf --as letters/letter.pdf
+amana files ls docs letters
+amana files get docs letters/letter.pdf ./letter-recovered.pdf
 amana files history docs
-amana community create Famille
+amana community create Family
 amana status
 amana stop
 ```
 
-### Inviter quelqu'un et partager un espace
+### Invite someone and share a space
 
-Les invitations et les partages s'échangent par **jetons** à copier-coller (message, mail, QR…).
-En mode texte, un jeton sort seul sur la sortie standard et les consignes sur la sortie d'erreur:
-`amana … > invitation.txt` ou `$(amana …)` fonctionnent. Passer `-` à la place d'un jeton le lit
-sur l'entrée standard.
+Invitations and shares are exchanged as **tokens** to copy and paste (message, mail, QR...).
+In text mode, a token goes alone to standard output and the instructions to standard error, so
+`amana ... > invitation.txt` or `$(amana ...)` work. Passing `-` in place of a token reads it from
+standard input.
 
 ```sh
-# Alice (administratrice de « Famille »)
-amana community invite Famille                 # -> amana-invite:…   (à usage unique, 60 min)
+# Alice (administrator of "Family")
+amana community invite Family                  # -> amana-invite:...   (single use, 60 min)
 
 # Bob
-amana community join <invitation>              # -> amana-join:…     + son empreinte
+amana community join <invitation>              # -> amana-join:...     + his fingerprint
 
-# Alice vérifie l'empreinte que Bob lui annonce par un autre canal (voix, message)
-amana community admit Famille <demande>        # demande confirmation; ou --fingerprint "…"
-                                               # -> amana-welcome:…
+# Alice checks the fingerprint Bob tells her through another channel (voice, message)
+amana community admit Family <request>         # asks for confirmation (y/yes); or --fingerprint "..."
+                                               # -> amana-welcome:...
 
 # Bob
-amana community accept <certificat>
+amana community accept <certificate>
 
-# Partager un espace en lecture
-amana whoami                                   # Bob: son jeton amana-member:…
-amana space share photos <jeton-de-Bob>        # Alice -> amana-grant:…
-amana space accept <partage> --name photos-alice   # Bob
+# Share a space read-only
+amana whoami                                   # Bob: his amana-member:... token
+amana space share photos <Bob's-token>         # Alice -> amana-grant:...
+amana space accept <share> --name photos-alice # Bob
 
-# Retirer un lecteur ou un membre
-amana space revoke photos <début-de-son-identifiant>
-amana community remove Famille <début-de-son-identifiant>   # -> mise à jour à faire importer
-amana community import Famille <mise-à-jour>
+# Remove a reader or a member
+amana space revoke photos <start-of-their-id>
+amana community remove Family <start-of-their-id>   # -> an update to have imported
+amana community import Family <update>
 ```
 
-L'admission exige l'**empreinte** du demandeur (8 groupes de 4 caractères). Sans elle, un
-intermédiaire qui aurait remplacé la clé de Bob pendant l'échange des jetons serait admis à sa
+Admission requires the applicant's **fingerprint** (8 groups of 4 characters). Without it, a
+man in the middle who replaced Bob's key during the token exchange would be admitted in his
 place.
 
-### Se connecter et partager par le réseau
+### Connect and share over the network
 
-Chaque nœud a une identité réseau (la clé de son appareil) et se joint à partir d'un **billet**.
-
-```sh
-amanad run                         # écoute en UDP sur le port 7653 (--listen pour en changer)
-
-amana net info                     # identité réseau, adresses, pairs, et votre billet amana-peer:…
-amana net add <billet-de-Alice>    # Bob se connecte à Alice (elle doit être de confiance)
-amana net add <billet> --via <ip:port>   # même chose, en passant par une adresse donnée
-                                   # (redirection de port sur la box)
-amana net remove <début-d'id>
-amana net sync                     # synchronise maintenant (sinon: toutes les 60 s et après
-                                   # chaque écriture)
-amana space pull photos-alice      # copie locale complète d'un espace partagé
-amana hosting                      # ce que ce nœud héberge pour les autres membres
-```
-
-Ce que le réseau fait, sans autre commande:
-
-- **Lecture à la demande.** Bob lit `photos-alice` comme un dossier local: les versions et les
-  chunks manquants sont récupérés chez les pairs, en parallèle, vérifiés par leur hash, puis
-  conservés (et resservis aux autres).
-- **Sauvegarde croisée.** Chaque espace dont vous êtes propriétaire est répliqué chez 2 membres
-  de la communauté (`--replication`), qui l'hébergent **sans pouvoir le lire**, dans la limite d'un
-  quota par membre (`--hosting-quota-gib`, 50 par défaut). Si vous êtes éteint, vos lecteurs lisent
-  la copie de vos hébergeurs.
-- **Annuaire.** Les révocations de membres se propagent d'elles-mêmes.
-
-Un pair n'est accepté que s'il est **membre d'une de vos communautés**, **propriétaire d'un espace
-que vous lisez**, **lecteur d'un de vos espaces** (lecture seule, aucun hébergement), ou un autre
-appareil de **votre propre identité** (par exemple votre téléphone). Les droits sont revérifiés à
-chaque requête: retirer un membre coupe aussi ses connexions déjà ouvertes.
-
-Les données sont dans `~/.amana` (ou `--data-dir`, ou `$AMANA_DATA_DIR`). Toutes les commandes
-acceptent `--json` pour les scripts. Codes de sortie: 0 succès, 1 erreur, 2 usage incorrect,
-3 daemon injoignable. La phrase secrète se saisit au terminal, ou par `--passphrase-file` /
-`--passphrase-stdin`; elle n'est jamais passée en argument.
-
-Perdu l'appareil ? `amana recover` recrée l'identité depuis les 24 mots et retrouve les espaces
-dont les versions sont encore présentes dans le répertoire.
-
-### Franchir les box (perçage de NAT et relais)
-
-Deux nœuds derrière des box différentes ne peuvent pas se joindre directement. On ajoute un
-**relais** (`--relay`), puis tout est automatique:
-
-1. Chaque nœud se connecte au relais, qui l'aide à découvrir son adresse publique. Le billet
-   (`amana net info`) contient l'URL du relais.
-2. La première connexion passe **par le relais** (repli chiffré de bout en bout: il ne voit que
-   des octets chiffrés, leurs tailles et qui parle à qui).
-3. Pendant ce temps, les deux nœuds tentent un **perçage de NAT** (QUIC multi-chemins d'iroh).
-   S'il réussit, le trafic bascule sur la liaison directe, sans coupure. Sinon il reste sur le
-   relais. `amana net info` indique le chemin de chaque pair: `direct` ou `relais`.
-4. Si le relais tombe, une liaison directe déjà établie continue; sans relais joignable au
-   démarrage, le nœud démarre quand même et les liaisons directes restent possibles.
+Each node has a network identity (its device key) and is joined from a **ticket**.
 
 ```sh
-amanad run --relay https://relay.exemple.org
-# options: --relay-quic-port <port UDP de découverte d'adresse>  --relay-token-file <fichier>
-#          --relay-ca <certificat PEM d'une autorité privée>
+amanad run                         # listens on UDP port 7653 (change it with --listen)
+
+amana net info                     # network identity, addresses, peers, and your amana-peer:... ticket
+amana net add <Alice's-ticket>     # Bob connects to Alice (she must be trusted)
+amana net add <ticket> --via <ip:port>   # same, through a given address
+                                   # (port forward on the router)
+amana net remove <start-of-id>
+amana net sync                     # synchronize now (otherwise: every 60 s and after
+                                   # each write)
+amana space pull photos-alice      # full local copy of a shared space
+amana hosting                      # what this node hosts for the other members
 ```
 
-Le relais est le serveur officiel `iroh-relay` (open source, aucune donnée ni secret: il peut être
-hébergé par le projet, par vous, ou par un membre de la communauté):
+What the network does, with no further command:
+
+- **Read on demand.** Bob reads `photos-alice` like a local folder: missing versions and chunks
+  are fetched from peers, in parallel, verified by their hash, then kept (and served again to
+  others).
+- **Cross backup.** Each space you own is replicated to 2 members of the community
+  (`--replication`), who host it **without being able to read it**, within a per-member quota
+  (`--hosting-quota-gib`, 50 by default). If you are off, your readers read your hosts' copy.
+- **Roster.** Member revocations propagate by themselves.
+
+A peer is accepted only if it is **a member of one of your communities**, **the owner of a space
+you read**, **a reader of one of your spaces** (read-only, no hosting), or another device of
+**your own identity** (your phone, for example). Rights are rechecked on every request: removing a
+member also cuts their already-open connections.
+
+Data lives in `~/.amana` (or `--data-dir`, or `$AMANA_DATA_DIR`). Every command accepts `--json`
+for scripts. Exit codes: 0 success, 1 error, 2 incorrect usage, 3 daemon unreachable. The
+passphrase is typed at the terminal, or given by `--passphrase-file` / `--passphrase-stdin`; it is
+never passed as an argument.
+
+Lost the device? `amana recover` recreates the identity from the 24 words and finds the spaces
+whose versions are still present in the directory.
+
+### Crossing routers (NAT hole punching and relay)
+
+Two nodes behind different routers cannot reach each other directly. You add a **relay**
+(`--relay`), then everything is automatic:
+
+1. Each node connects to the relay, which helps it discover its public address. The ticket
+   (`amana net info`) contains the relay's URL.
+2. The first connection goes **through the relay** (end-to-end encrypted fallback: it only sees
+   encrypted bytes, their sizes and who talks to whom).
+3. Meanwhile, the two nodes attempt **NAT hole punching** (iroh's multipath QUIC). If it
+   succeeds, traffic switches to the direct link with no interruption. Otherwise it stays on the
+   relay. `amana net info` shows each peer's path: `direct` or `relay`.
+4. If the relay goes down, an already established direct link keeps working; with no reachable
+   relay at startup, the node starts anyway and direct links remain possible.
+
+```sh
+amanad run --relay https://relay.example.org
+# options: --relay-quic-port <UDP address-discovery port>  --relay-token-file <file>
+#          --relay-ca <PEM certificate of a private authority>
+```
+
+The relay is the official `iroh-relay` server (open source, no data or secrets: it can be hosted
+by the project, by you, or by a community member):
 
 ```sh
 cargo install iroh-relay --features server
-iroh-relay --dev                   # essai local en HTTP clair (port 3340)
-iroh-relay --config-path relay.toml  # production: TLS (certificat manuel ou Let's Encrypt),
-                                   # port UDP de découverte d'adresse QUIC, jeton d'accès
+iroh-relay --dev                   # local test over plain HTTP (port 3340)
+iroh-relay --config-path relay.toml  # production: TLS (manual certificate or Let's Encrypt),
+                                   # QUIC address-discovery UDP port, access token
 ```
 
-**Redirection automatique (UPnP, NAT-PMP, PCP).** Le daemon demande à la box d'ouvrir son port
-UDP, ce qu'iroh fait déjà par défaut. Si la box accepte, l'adresse publique obtenue entre dans le
-billet et un pair peut se connecter directement, sans relais ni perçage. `amana net info` affiche
-`Publique:` quand c'est le cas. `amanad run --no-portmap` désactive cette demande (découverte
-multicast gênante pour un pare-feu, ou refus que le daemon modifie la box). Beaucoup de box
-désactivent UPnP, et un CGNAT d'opérateur l'ignore: la redirection n'est donc qu'un bonus.
-Constaté une fois sur une vraie box (une box grand public française): la redirection a été obtenue
-en moins d'une seconde et l'adresse publique est entrée dans le billet. Le mécanisme est donc
-réel, mais ce n'est qu'un seul réseau; le reste (box qui refuse, CGNAT) n'est pas testé. Les tests
-automatiques désactivent la redirection pour ne pas solliciter le routeur de la machine.
+**Automatic port mapping (UPnP, NAT-PMP, PCP).** The daemon asks the router to open its UDP
+port, which iroh already does by default. If the router accepts, the public address obtained goes
+into the ticket and a peer can connect directly, with no relay or hole punching. `amana net info`
+shows `Public:` with an address when that is the case. `amanad run --no-portmap` disables the
+request (multicast discovery that bothers a firewall, or refusing to let the daemon modify the
+router). Many routers disable UPnP, and a carrier CGNAT ignores it: port mapping is therefore only
+a bonus. Observed once on a real router (a mainstream French ISP box): the mapping was obtained in
+under a second and the public address entered the ticket. The mechanism is therefore real, but it
+is a single network; the rest (a router that refuses, CGNAT) is untested. The automated tests
+disable port mapping so as not to bother the machine's router.
 
-**Ce qui est testé et ce qui ne l'est pas.** Les tests (`crates/net/tests/relay.rs`,
-`crates/node/tests/relay.rs`) prouvent, avec un vrai relais local: la connexion entre deux nœuds
-qui n'ont aucun chemin direct (IPv4 contre IPv6), le transfert de plusieurs Mio par le relais, la
-bascule vers le direct, la survie à l'arrêt du relais, et le démarrage avec un relais injoignable.
-Ils **ne** prouvent **pas** le perçage face à de vrais NAT: un NAT symétrique ou un CGNAT d'opérateur
-(courant en 4G) empêche souvent le perçage, et le trafic reste alors sur le relais, plus lent et
-dépendant de lui. À valider sur de vraies box avant de s'y fier.
+**What is tested and what is not.** The tests (`crates/net/tests/relay.rs`,
+`crates/node/tests/relay.rs`) prove, with a real local relay: the connection between two nodes
+that have no direct path (IPv4 versus IPv6), the transfer of several MiB through the relay, the
+switch to direct, surviving the relay's shutdown, and starting with an unreachable relay. They do
+**not** prove hole punching against real NATs: a symmetric NAT or a carrier CGNAT (common on 4G)
+often prevents punching, and traffic then stays on the relay, slower and dependent on it. Validate
+on real routers before relying on it.
 
-Limites du relais mesurées (`crates/net/tests/relay_limits.rs`, boucle locale, build release):
-16 Mio en 0,67 s par le relais contre 0,51 s en direct (le surcoût du relais est faible; sur
-Internet, c'est la bande passante du relais qui borne). Des adresses directes mortes dans le billet
-(cas d'un NAT qui n'ouvre rien) retardent la connexion de ~20 ms seulement: elle se fait par le
-relais. Si le relais tombe en plein transfert, la connexion relayée est perdue (« connection
-lost »); une fois le relais revenu, la reconnexion reprend le chunk là où il s'était arrêté.
+Measured relay limits (`crates/net/tests/relay_limits.rs`, loopback, release build):
+16 MiB in 0.67 s through the relay against 0.51 s direct (the relay overhead is small; on the
+Internet, the relay's bandwidth is the bound). Dead direct addresses in the ticket (the case of a
+NAT that opens nothing) delay the connection by only ~20 ms: it goes through the relay. If the
+relay goes down mid-transfer, the relayed connection is lost ("connection lost"); once the relay
+is back, reconnection resumes the chunk where it stopped.
 
-## Limites de débit et plages horaires
+## Rate limits and time windows
 
-On borne ce que le daemon envoie et reçoit, en permanence ou selon l'heure (heure locale du nœud,
-changements d'heure compris). Les changements s'appliquent **à chaud**, y compris aux transferts
-en cours (en moins d'une seconde pour une commande, 15 s au plus pour un changement de plage).
+You can bound what the daemon sends and receives, permanently or by time of day (node local time,
+daylight saving changes included). Changes apply **live**, including to transfers in progress
+(within a second for a command, 15 s at most for a window change).
 
 ```sh
-amana limits show                              # en vigueur, plages, volume transféré
-amana limits set --up 500K --down 5M           # par défaut, hors plage (K/M/G = 1024, par seconde)
-amana limits set --up unlimited                # retire une limite
-amana limits add bureau --days lun-ven --from 08:00 --to 18:00 --up 100K
-amana limits add nuit --from 23:00 --to 06:00 --pause   # passe minuit: finit le lendemain
-amana limits remove bureau
+amana limits show                              # in effect, windows, volume transferred
+amana limits set --up 500K --down 5M           # default, outside windows (K/M/G = 1024, per second)
+amana limits set --up unlimited                # removes a limit
+amana limits add office --days mon-fri --from 08:00 --to 18:00 --up 100K
+amana limits add night --from 23:00 --to 06:00 --pause   # crosses midnight: ends the next day
+amana limits remove office
 amana limits clear
 ```
 
-- **Deux sens, indépendants.** `--up`: ce que le nœud sert aux autres et dépose chez eux.
-  `--down`: ce qu'il reçoit. Un sens non précisé dans une plage est illimité.
-- **Première plage qui correspond gagne** (l'ordre est celui de `limits show`); hors plage, les
-  limites par défaut s'appliquent. Jusqu'à 32 plages, `from`/`to` de 00:00 à 24:00.
-- **Pause.** Les données ne circulent plus dans le sens suspendu: le pair reçoit « occupé » et
-  réessaie plus tard, sans compter d'échec de connexion. Si les deux sens sont suspendus, la
-  synchronisation automatique ne se lance même pas. Annuaires, versions et messages de contrôle
-  continuent de passer (ils sont petits), donc les révocations ne sont jamais retardées.
-- **Un budget par nœud**, partagé équitablement entre toutes les connexions (pas de limite par
-  pair ni par espace). Les lectures demandées par l'utilisateur sont limitées comme le reste.
-- Les limites sont enregistrées dans `state/limits.json` (en clair, droits `0600`: elles ne
-  contiennent aucun secret) et survivent au redémarrage.
+- **Two directions, independent.** `--up`: what the node serves to others and deposits with
+  them. `--down`: what it receives. A direction not specified in a window is unlimited.
+- **The first matching window wins** (the order is that of `limits show`); outside windows, the
+  default limits apply. Up to 32 windows, `from`/`to` from 00:00 to 24:00. Days: `mon-fri`,
+  `sat,sun`, `all` (default).
+- **Pause.** Data stops flowing in the suspended direction: the peer receives "busy" and retries
+  later, without counting a connection failure. If both directions are suspended, automatic
+  synchronization does not even start. Rosters, versions and control messages keep flowing (they
+  are small), so revocations are never delayed.
+- **One budget per node**, shared fairly among all connections (no per-peer or per-space limit).
+  Reads requested by the user are limited like everything else.
+- Limits are stored in `state/limits.json` (in clear, mode `0600`: they contain no secret) and
+  survive a restart.
 
-**Ce que le débit mesure.** Les octets de chunks (les données utiles). L'en-tête QUIC/TLS, les
-retransmissions après perte et les petits messages de contrôle ne sont pas comptés: le trafic réel
-sur le fil dépasse donc la limite de quelques pour cent, davantage sur un lien qui perd beaucoup.
-Pour une borne stricte du fil, utilisez aussi la limitation de votre box.
+**What the rate measures.** Chunk bytes (the payload). The QUIC/TLS header, retransmissions after
+loss and small control messages are not counted: real traffic on the wire therefore exceeds the
+limit by a few percent, more on a link that loses a lot. For a strict bound on the wire, also use
+your router's rate limiting.
 
-## Auditer les hébergeurs
+## Auditing hosts
 
-Un hébergeur qui répond « je l'ai » ne prouve rien: son disque a pu perdre ou abîmer le fichier.
-`amana audit` (et le daemon, toutes les 6 h par défaut, `--audit-interval-hours`) tire au hasard
-des chunks de vos espaces et **défie** chaque hébergeur de prouver qu'il les détient *maintenant*:
+A host that answers "I have it" proves nothing: its disk may have lost or damaged the file.
+`amana audit` (and the daemon, every 6 h by default, `--audit-interval-hours`) randomly draws
+chunks of your spaces and **challenges** each host to prove it holds them *now*:
 
-- Le défi porte sur une fenêtre d'au plus 256 Kio du chunk et sur un nonce neuf. La preuve est
-  un hash BLAKE3 à clé (le nonce) de l'identifiant, de la position et des octets: impossible à
-  précalculer ou à rejouer. Vous avez les chunks en local, donc vous recalculez la bonne réponse.
-- L'hébergeur relit le chunk **en entier** et en vérifie le hash. S'il est altéré, il le
-  supprime (quota recalculé) et répond « absent »: un disque qui s'abîme se répare.
-- **Réparation.** Ce qui manque est renvoyé tout de suite, puis re-défié pour le constater.
-  Sans audit, la synchronisation ne s'en apercevrait pas: elle ne renvoie que ce qui change.
-- **Rétrogradation.** Un hébergeur pris en défaut à deux audits de suite n'est plus choisi qu'en
-  dernier recours: l'espace est alors répliqué chez un autre membre. Une panne réseau pendant
-  l'audit n'est pas une faute de l'hébergeur et ne compte pas.
-- `amana audit` indique, par espace, combien de copies saines existent sur le nombre voulu.
+- The challenge covers a window of at most 256 KiB of the chunk and a fresh nonce. The proof is a
+  keyed BLAKE3 hash (the nonce) of the identifier, the position and the bytes: impossible to
+  precompute or replay. You have the chunks locally, so you recompute the right answer.
+- The host rereads the **whole** chunk and checks its hash. If it is damaged, it deletes it
+  (quota recomputed) and answers "missing": a disk that degrades heals itself.
+- **Repair.** What is missing is resent right away, then challenged again to confirm. Without an
+  audit, synchronization would not notice: it only resends what changes.
+- **Demotion.** A host caught at fault in two audits in a row is chosen only as a last resort:
+  the space is then replicated to another member. A network failure during the audit is not the
+  host's fault and does not count.
+- `amana audit` reports, per space, how many healthy copies exist out of the number wanted.
 
 ```sh
-amana audit                # tous les chunks jusqu'à --sample (16) par hébergeur et par espace
-amana audit --sample 500   # audit approfondi
+amana audit                # all chunks up to --sample (16) per host and per space
+amana audit --sample 500   # thorough audit
 ```
 
-**Ce que ça garantit, et ce que ça ne garantit pas.** Un échantillon aléatoire détecte vite la
-perte de nombreux chunks, pas celle d'un seul chunk sur des milliers (compter 16 sur 1000 chunks:
-~1,6 % de chances de tomber dessus par audit; l'audit répété l'attrape avec le temps, ou utilisez
-`--sample` plus grand). Le défi ne porte que sur une fenêtre du chunk, mais l'hébergeur vérifie
-le chunk entier avant de répondre, donc une altération ailleurs dans le chunk est aussi corrigée.
-Un hébergeur malveillant qui relaierait les défis vers un complice qui détient les données
-passerait l'audit: la preuve établit que *quelqu'un* peut produire les octets, pas que c'est
-ce disque. Seuls vos propres espaces sont audités; vous ne vérifiez pas ce que les autres vous
-confient.
+**What this guarantees, and what it does not.** A random sample quickly detects the loss of many
+chunks, not of a single chunk among thousands (counting 16 out of 1000 chunks: ~1.6% chance of
+hitting it per audit; repeated audits catch it over time, or use a larger `--sample`). The
+challenge covers only a window of the chunk, but the host checks the whole chunk before answering,
+so damage elsewhere in the chunk is also fixed. A malicious host that relayed the challenges to an
+accomplice who holds the data would pass the audit: the proof establishes that *someone* can
+produce the bytes, not that it is this disk. Only your own spaces are audited; you do not verify
+what others entrust to you.
 
-## Intégrité du stockage, nettoyage et ressources
+## Storage integrity, garbage collection and resources
 
-Un chunk est nommé par son hash: il se vérifie sans rien stocker de plus. Ce qui manquait, c'était
-de **relire** les fichiers régulièrement, de signaler les problèmes et de les réparer.
+A chunk is named by its hash: it can be verified without storing anything more. What was missing
+was **rereading** files regularly, reporting problems and repairing them.
 
 ```sh
-amana verify              # état: dernière passe, chunks altérés/récupérés/perdus, budget disque
-amana verify --now        # lance une passe complète et attend la fin
-amana gc --dry-run        # combien de chunks orphelins, sans rien supprimer
-amana gc                  # supprime les chunks locaux que plus aucune version ne référence
-amana gc --hosted         # demande aussi aux hébergeurs d'oublier vos orphelins
-amana limits set --disk 10M     # débit disque des tâches de fond (défaut 20M, `pause` possible)
+amana verify              # state: last pass, damaged/recovered/lost chunks, disk budget
+amana verify --now        # runs a full pass and waits for it to finish
+amana gc --dry-run        # how many orphan chunks, without deleting anything
+amana gc                  # deletes local chunks that no version references any more
+amana gc --hosted         # also asks hosts to forget your orphans
+amana limits set --disk 10M     # disk rate of background tasks (default 20M, `pause` possible)
 ```
 
-**Vérification en tâche de fond** (une passe complète tous les 7 jours, `--scrub-interval-days`,
-0 pour la couper). Elle relit et re-hashe le stockage local **et** ce que vous hébergez pour les
-autres:
+**Background verification** (a full pass every 7 days, `--scrub-interval-days`, 0 to turn it
+off). It rereads and rehashes local storage **and** what you host for others:
 
-- chunk local altéré: supprimé puis récupéré chez un hébergeur (le hash fait foi);
-- chunk de vos espaces absent du disque: détecté en parcourant vos espaces, récupéré de même;
-- chunk hébergé altéré: supprimé; son propriétaire le renvoie à son prochain audit;
-- ce que **personne** ne peut rendre est listé par `amana verify` (⚠), à chaque passe, jusqu'à
-  ce qu'une copie saine réapparaisse;
-- la passe est **reprenable**: le curseur est enregistré (`state/maintenance.json`), un
-  redémarrage la reprend au lieu de tout relire.
+- damaged local chunk: deleted then recovered from a host (the hash is authoritative);
+- chunk of your spaces missing from disk: detected by walking your spaces, recovered the same way;
+- damaged hosted chunk: deleted; its owner resends it at their next audit;
+- what **nobody** can return is listed by `amana verify` (⚠), at every pass, until a healthy copy
+  reappears;
+- the pass is **resumable**: the cursor is saved (`state/maintenance.json`), a restart resumes it
+  instead of rereading everything.
 
-**Ressources.** Un seul thread travaille. Chaque lecture « paie » sa taille à un budget d'octets
-par seconde (20 Mio/s par défaut, réglable à chaud, ou en pause): comme le hash coûte autant que
-la lecture, cela borne aussi le CPU. La vérification cède la place pendant 1 s quand le réseau
-vient de transférer plus de 256 Kio. Les mesures: au budget de 2 Mio/s, 6 Mo mettent bien plus de
-2,5 s à être vérifiés; sans limite, moins de 5 s (test). Le taux de CPU réel n'est pas mesuré
-(seul le débit l'est), et le budget ne suit pas les plages horaires (une seule valeur).
+**Resources.** A single thread works. Each read "pays" its size to a bytes-per-second budget
+(20 MiB/s by default, adjustable live, or paused): since hashing costs as much as reading, this
+also bounds the CPU. Verification yields for 1 s when the network has just transferred more than
+256 KiB. Measurements: at a 2 MiB/s budget, 6 MB take well over 2.5 s to verify; with no limit,
+under 5 s (test). Actual CPU usage is not measured (only the rate is), and the budget does not
+follow time windows (a single value).
 
-**Nettoyage.** Il ne supprime jamais dans le doute:
+**Garbage collection.** It never deletes when in doubt:
 
-- il abandonne, sans rien supprimer, si l'un de **vos** espaces ne peut pas être parcouru en
-  local (donc: un dossier disparu → `amana verify --now` d'abord);
-- un espace que vous lisez à la demande a un cache incomplet par nature: il est parcouru
-  « au mieux » et son cache n'est pas touché;
-- les écritures sont suspendues pendant le calcul, et un chunk arrivé depuis moins d'une heure
-  (`--grace-hours`) est conservé;
-- `--hosted` est volontairement à part: l'hébergeur ne peut pas lire vos arbres, c'est vous qui
-  lui désignez ce qu'il peut oublier. **Si un autre de vos appareils crée un espace que ce nœud ne
-  connaît pas encore, ses chunks hébergés passeraient pour orphelins.** À ne lancer que si tous
-  vos espaces sont connus de ce nœud.
+- it gives up, deleting nothing, if one of **your** spaces cannot be walked locally (so: a
+  missing folder -> `amana verify --now` first);
+- a space you read on demand has an incomplete cache by nature: it is walked "best-effort" and its
+  cache is not touched;
+- writes are suspended during the computation, and a chunk that arrived less than an hour ago
+  (`--grace-hours`) is kept;
+- `--hosted` is deliberately separate: the host cannot read your trees, you are the one telling it
+  what it may forget. **If another of your devices creates a space that this node does not know
+  about yet, its hosted chunks would look orphaned.** Run it only if all your spaces are known to
+  this node.
 
-### Rétention des versions et plafond du cache
+### Version retention and cache cap
 
-Chaque écriture crée une version. Par défaut **tout est conservé**; la rétention permet d'oublier
-les *données* des anciennes versions pour libérer de la place:
+Each write creates a version. By default **everything is kept**; retention lets you forget the
+*data* of old versions to free space:
 
 ```sh
-amana retention show                              # politique, et par espace: versions / gardées
-amana retention set --versions 20 --days 90       # garder les 20 dernières OU celles de moins de 90 j
-amana retention set --cache-max 20G               # plafonner le cache de lecture
-amana retention set --versions all                # retirer une limite (`clear` retire tout)
+amana retention show                              # policy, and per space: versions / kept
+amana retention set --versions 20 --days 90       # keep the last 20 OR those under 90 days old
+amana retention set --cache-max 20G               # cap the read cache
+amana retention set --versions all                # remove a limit (`clear` removes everything)
 ```
 
-- Une version est gardée si elle est **la dernière**, **ou** parmi les N dernières, **ou** plus
-  récente que D jours. La dernière version n'est jamais oubliée.
-- **L'historique reste entier.** Les versions (dates, auteur, chaîne de signatures) sont minuscules
-  et conservées: `amana files history` liste toujours tout. Ce qui disparaît, ce sont les chunks
-  qui ne servent qu'à d'anciennes versions, donc **ces anciennes versions ne sont plus lisibles**.
-- Les copies chez les hébergeurs suivent: la réplication, l'audit et la vérification ne
-  considèrent que les versions gardées. Les hébergeurs oublient le reste avec `amana gc --hosted`.
-- L'application est automatique: après chaque passe de vérification, le daemon lance le nettoyage
-  (local seulement) si une politique est définie. Un chunk n'est supprimé qu'après le délai de
-  grâce (1 h), donc l'espace d'une réécriture n'est libéré qu'une heure plus tard.
-- **Plafond du cache.** Ne concerne que les chunks d'espaces **d'autres membres** (jamais vos
-  propres données). Au-delà du plafond, les chunks **utilisés le moins récemment** sont évincés (LRU).
-  La date d'usage est la date de modification du fichier, rafraîchie quand le chunk est lu ou servi
-  à un pair, **à 5 minutes près** (pour ne pas écrire à chaque lecture); un chunk utilisé dans la
-  dernière heure n'est pas évincé (délai de grâce). Les chunks évincés se récupèrent chez le
-  propriétaire ou un hébergeur, vérifiés par leur hash. **Attention:** si le propriétaire et tous les hébergeurs ont
-  perdu un chunk, votre copie évincée était peut-être la dernière.
+- A version is kept if it is **the latest**, **or** among the last N, **or** newer than D days. The
+  latest version is never forgotten.
+- **The history stays whole.** Versions (dates, author, signature chain) are tiny and kept:
+  `amana files history` always lists everything. What disappears is the chunks that only serve old
+  versions, so **those old versions can no longer be read**.
+- Copies at hosts follow: replication, audit and verification only consider the kept versions.
+  Hosts forget the rest with `amana gc --hosted`.
+- Enforcement is automatic: after each verification pass, the daemon runs garbage collection
+  (local only) if a policy is set. A chunk is deleted only after the grace period (1 h), so the
+  space from a rewrite is freed only an hour later.
+- **Cache cap.** It applies only to chunks of spaces **owned by other members** (never your own
+  data). Beyond the cap, the **least recently used** chunks are evicted (LRU). The usage date is
+  the file's modification date, refreshed when the chunk is read or served to a peer, **within 5
+  minutes** (to avoid writing on every read); a chunk used in the last hour is not evicted (grace
+  period). Evicted chunks are fetched again from the owner or a host, verified by their hash.
+  **Beware:** if the owner and all hosts have lost a chunk, your evicted copy may have been the
+  last one.
 
-### Fichiers pack
+### Pack files
 
-Un chunk par fichier est coûteux quand les chunks sont petits (dossiers, fins de fichiers, petits
-fichiers): un inode et au moins un bloc de disque chacun. Les **packs** regroupent beaucoup de
-petits chunks dans un seul fichier.
+One chunk per file is costly when chunks are small (folders, file tails, small files): an inode
+and at least one disk block each. **Packs** group many small chunks into a single file.
 
 ```sh
-amana pack --stats        # chunks isolés / en packs, octets morts, local et hébergé
-amana pack                # regroupe maintenant (le daemon le fait seul après chaque vérification)
+amana pack --stats        # loose / packed chunks, dead bytes, local and hosted
+amana pack                # group now (the daemon does it by itself after each verification)
 ```
 
-- Seuls les chunks d'au plus **128 Kio** et arrivés **depuis plus d'une heure** sont regroupés,
-  par paquets d'environ 32 Mio; un pack n'est écrit que s'il contient au moins 16 chunks ou 1 Mio.
-- **Mesuré** (test, 1500 chunks de 1 à 9 Kio, disque ext4/APFS à blocs de 4 Kio): 6000 fichiers
-  → 2 fichiers et ~28 % d'espace alloué en moins (41 → 30 Mio pour 29 Mio de données utiles).
-  Le gain dépend du système de fichiers; les gros chunks (256 Kio à 4 Mio) ne sont pas concernés.
-- **Aucun changement visible**: lecture, vérification, audit, nettoyage, quota et hébergement
-  fonctionnent à l'identique sur un chunk isolé ou en pack. Chaque lecture revérifie le hash du
-  chunk: un pack abîmé ne peut pas rendre de mauvais octets. La vérification d'intégrité relit
-  aussi les packs, et un chunk abîmé dans un pack est supprimé puis récupéré chez un hébergeur.
-- **Format.** Un pack (`packs/pk-….pack`) est **immuable**; un index (`.idx`) dit quels chunks y
-  sont vivants. Index perdu, illisible ou incohérent: il est reconstruit en relisant le pack.
-  Supprimer un chunk ne réécrit pas le pack; l'espace n'est rendu que par le **compactage**
-  (un pack dont moins de 60 % est vivant est réécrit, ou supprimé s'il est vide). Un index non
-  enregistré avant une coupure peut faire revenir des chunks supprimés: le nettoyage les
-  supprimera de nouveau.
-- **Limites.** La date de dernière utilisation d'un chunk en pack n'est tenue qu'en mémoire (perdue
-  au redémarrage, on retombe sur la date du pack), donc l'éviction LRU du cache est moins précise
-  pour les petits chunks. Les écritures et lectures du regroupement passent par le budget disque.
+- Only chunks of at most **128 KiB** that arrived **more than an hour ago** are grouped, in
+  batches of about 32 MiB; a pack is written only if it holds at least 16 chunks or 1 MiB.
+- **Measured** (test, 1500 chunks of 1 to 9 KiB, ext4/APFS disk with 4 KiB blocks): 6000 files
+  -> 2 files and ~28% less allocated space (41 -> 30 MiB for 29 MiB of useful data). The gain
+  depends on the file system; large chunks (256 KiB to 4 MiB) are not affected.
+- **No visible change**: reading, verification, audit, garbage collection, quota and hosting work
+  identically on a loose chunk or a packed one. Every read rechecks the chunk's hash: a damaged
+  pack cannot return wrong bytes. The integrity check also rereads packs, and a damaged chunk in a
+  pack is deleted then recovered from a host.
+- **Format.** A pack (`packs/pk-....pack`) is **immutable**; an index (`.idx`) says which chunks
+  in it are live. Index lost, unreadable or inconsistent: it is rebuilt by rereading the pack.
+  Deleting a chunk does not rewrite the pack; space is returned only by **compaction** (a pack
+  less than 60% live is rewritten, or deleted if empty). An index not saved before a power cut can
+  bring deleted chunks back: garbage collection will delete them again.
+- **Limits.** The last-use date of a packed chunk is kept only in memory (lost on restart, we fall
+  back to the pack's date), so LRU cache eviction is less precise for small chunks. The grouping's
+  reads and writes go through the disk budget.
 
-## Service de rendez-vous
+## Rendezvous service
 
-Sans lui, deux nœuds ne se joignent qu'avec un **billet** échangé à la main, qui se périme dès
-qu'une adresse change. Le service de rendez-vous est un **annuaire de routes**: chaque nœud y
-publie « voici mon certificat d'appareil, mon relais et mes adresses », et un autre membre le
-retrouve par son **identité** (sa clé publique).
+Without it, two nodes can only reach each other with a **ticket** exchanged by hand, which goes
+stale as soon as an address changes. The rendezvous service is a **route directory**: each node
+publishes "here are my device certificate, my relay and my addresses" there, and another member
+finds it by its **identity** (its public key).
 
 ```sh
-# Le service (derrière un proxy inverse qui termine le TLS: Caddy, nginx…).
-# Recette complète prête à l'emploi (service + Caddy + relais): deploy/README.md
+# The service (behind a reverse proxy that terminates TLS: Caddy, nginx...).
+# Complete ready-to-use recipe (service + Caddy + relay): deploy/README.md
 rendezvous --listen 127.0.0.1:8080 --db /var/lib/amana/rendezvous.sqlite --trust-proxy
 
-# Chaque nœud
-amanad run --rendezvous https://rendezvous.exemple.org
-amana net add --member <clé publique du membre, ou jeton amana-member:…>
+# Each node
+amanad run --rendezvous https://rendezvous.example.org
+amana net add --member <member's public key, or amana-member:... token>
 ```
 
-**Ce qu'il garde:** des routes (certificat d'appareil signé par le membre, URL de relais, adresses
-`ip:port`), qui **expirent en 15 minutes** (le nœud republie toutes les 5), et la liste des
-membres qui se sont fait connaître (oubliés après 30 jours de silence). **Rien d'autre**: ni
-fichier, ni clé de déchiffrement, ni liste de communautés, ni adresse IP des clients (la
-limitation de débit est en mémoire).
+**What it keeps:** routes (device certificate signed by the member, relay URL, `ip:port`
+addresses), which **expire in 15 minutes** (the node republishes every 5), and the list of members
+who made themselves known (forgotten after 30 days of silence). **Nothing else**: no file, no
+decryption key, no list of communities, no client IP address (rate limiting is in memory).
 
-**Ce qu'il n'est pas:** une racine de confiance. Il ne dit pas *qui est digne de confiance*, il
-dit *où joindre* quelqu'un. La connexion (QUIC, clé de l'appareil) authentifie le pair et les
-certificats de communauté décident s'il est admis, exactement comme avec un billet: un membre
-trouvé dans l'annuaire mais étranger à votre communauté est refusé. Un serveur malveillant ou
-piraté peut donc refuser de répondre ou donner de mauvaises adresses; il ne peut pas faire passer
-un appareil pour un autre (le client revalide chaque certificat) ni lire quoi que ce soit.
+**What it is not:** a root of trust. It does not say *who is trustworthy*, it says *where to reach*
+someone. The connection (QUIC, device key) authenticates the peer and the community certificates
+decide whether it is admitted, exactly as with a ticket: a member found in the directory but
+foreign to your community is refused. A malicious or hacked server can therefore refuse to answer
+or give wrong addresses; it cannot pass one device off as another (the client revalidates every
+certificate) or read anything.
 
-**Authentification.** Chaque requête est signée par la clé du membre (Ed25519), liée à l'opération,
-à un horodatage (±2 min) et à un nonce neuf (un rejeu est refusé; les nonces ne sont retenus
-qu'après vérification de la signature, donc un inconnu ne peut pas saturer la mémoire). Pas de
-compte à créer: l'identité *est* la clé.
+**Authentication.** Each request is signed by the member's key (Ed25519), bound to the operation,
+to a timestamp (+/-2 min) and to a fresh nonce (a replay is refused; nonces are retained only
+after the signature is verified, so a stranger cannot exhaust memory). No account to create: the
+identity *is* the key.
 
-**Abus.** Limitation par adresse IP (avant même de lire le corps, donc aussi pour les requêtes mal
-formées) et par membre; corps limité à 48 Kio; au plus 8 appareils par membre et 10 000 membres
-(`--max-members`); chercher dans l'annuaire exige de s'y être fait connaître (pas d'aspiration
-anonyme); `--allow-file` en fait un **serveur privé** réservé à une liste de membres (par exemple
-une famille). `--trust-proxy` n'est à activer que si le serveur n'est joignable que par le proxy
-(sinon n'importe qui peut usurper une adresse et contourner la limite).
+**Abuse.** Rate limiting per IP address (before even reading the body, so also for malformed
+requests) and per member; body limited to 48 KiB; at most 8 devices per member and 10,000 members
+(`--max-members`); searching the directory requires having made oneself known to it (no anonymous
+scraping); `--allow-file` makes it a **private server** restricted to a list of members (a family,
+for example). `--trust-proxy` should be enabled only if the server is reachable only through the
+proxy (otherwise anyone can spoof an address and bypass the limit).
 
-**Relais.** Le service ne remplace pas le relais (`iroh-relay`, voir « Franchir les box ») mais
-l'annonce: l'URL du relais de chaque nœud est publiée avec sa route.
+**Relay.** The service does not replace the relay (`iroh-relay`, see "Crossing routers") but
+announces it: each node's relay URL is published with its route.
 
-**Confidentialité, honnêtement.** Le service voit les adresses IP des nœuds (publiées par eux, et
-celles des clients qui l'interrogent, en mémoire seulement), quels membres s'interrogent, et à
-quelle fréquence. N'importe quel membre connu peut demander les adresses d'un autre membre dont il
-connaît la clé: l'annuaire n'est pas secret pour ses membres. Un serveur privé (`--allow-file`),
-voire auto-hébergé par la communauté, réduit cette exposition.
+**Privacy, honestly.** The service sees the nodes' IP addresses (published by them, and those of
+the clients that query it, in memory only), which members query each other, and how often. Any
+known member can ask for the addresses of another member whose key they know: the directory is not
+secret from its members. A private server (`--allow-file`), even one self-hosted by the community,
+reduces this exposure.
 
-**Pas encore fait** (le service est volontairement minimal): connexion sociale (OIDC) liée à la clé
-du membre, coffre de clés chiffré (OPAQUE), liens de partage par URL (il faut d'abord les espaces
-de partage et la page de lecture servie par le nœud), passerelle de notifications chiffrées, et la
-republication automatique d'un billet périmé: un pair déjà connu dont l'adresse a changé n'est pas
-re-cherché tout seul, relancez `amana net add --member`.
+**Not done yet** (the service is deliberately minimal): social login (OIDC) bound to the member's
+key, encrypted key vault (OPAQUE), share links by URL (the sharing spaces and the reading page
+served by the node are needed first), encrypted notification gateway, and automatic republishing
+of a stale ticket: an already-known peer whose address changed is not looked up again on its own,
+rerun `amana net add --member`.
 
-## Résilience réseau
+## Network resilience
 
-Le réseau est conçu pour des liens qui perdent des paquets, sont lents, instables ou se coupent.
-Tout cela est **testé** avec un simulateur (`amana-netsim`) qui dégrade le trafic UDP entre de vrais
-nœuds: perte, latence, gigue, débit limité, doublons, corruption, coupures totales.
+The network is designed for links that lose packets, are slow, unstable or drop. All of this is
+**tested** with a simulator (`amana-netsim`) that degrades UDP traffic between real nodes: loss,
+latency, jitter, limited bandwidth, duplicates, corruption, full outages.
 
-Ce que le code fait:
+What the code does:
 
-- **Des délais de stagnation, pas des délais globaux.** Un transfert lent mais vivant n'échoue pas
-  (1 Mio à 48 Kio/s, soit 22 s, passe avec une tolérance de 4 s); un transfert immobile échoue
-  vite (une connexion coupée est détectée en 4 à 30 s selon les réglages, un serveur qui ne répond
-  plus en `--stall-timeout`, 60 s par défaut).
-- **Transferts reprenables par morceaux de 512 Kio.** Après une coupure, un téléchargement repart
-  de l'octet où il s'était arrêté (même auprès d'un autre pair), et un dépôt chez un hébergeur
-  reprend là où celui-ci en est. Les octets douteux (hash faux) sont jetés.
-- **Reconnexion et nouvelles tentatives** (4 tours, attente croissante) quand une connexion casse
-  en plein transfert; un refus définitif (quota, droits) interrompt tout de suite.
-- **Un pair lent n'est pas un pair éteint**, et un pair éteint ne retarde pas les autres: dès
-  qu'un pair répond, les retardataires n'ont qu'un court délai de grâce.
-- **BBR par défaut** (`--congestion cubic` pour l'autre choix).
+- **Stall timeouts, not global timeouts.** A slow but alive transfer does not fail (1 MiB at
+  48 KiB/s, i.e. 22 s, passes with a tolerance of 4 s); a stuck transfer fails fast (a dropped
+  connection is detected in 4 to 30 s depending on settings, a server that stops answering in
+  `--stall-timeout`, 60 s by default).
+- **Transfers resumable in 512 KiB pieces.** After an outage, a download restarts from the byte
+  where it stopped (even from another peer), and a deposit with a host resumes where that host
+  is. Dubious bytes (wrong hash) are discarded.
+- **Reconnection and retries** (4 rounds, growing wait) when a connection breaks mid-transfer; a
+  definitive refusal (quota, rights) interrupts immediately.
+- **A slow peer is not a dead peer**, and a dead peer does not delay the others: as soon as one
+  peer answers, the stragglers get only a short grace period.
+- **BBR by default** (`--congestion cubic` for the other choice).
 
-Mesures du simulateur (médiane de 3, 1 Mio):
+Simulator measurements (median of 3, 1 MiB):
 
-| Lien | CUBIC | BBR (défaut) |
+| Link | CUBIC | BBR (default) |
 |---|---|---|
-| réseau local, ou ADSL sans perte | 0,15 s / 1,3 s | identique |
-| perte 2 % / 5 % / 10 % (100 ms d'aller-retour) | 8 / 16 / 23 s | **1,2 / 1,4 / 2,0 s** |
-| mobile (10 % de perte, 1 Mio/s, gigue) | 37 s | 27 s |
-| 500 ms d'aller-retour, forte gigue, sans perte | 13 s | 17 à 20 s |
+| local network, or lossless ADSL | 0.15 s / 1.3 s | identical |
+| 2% / 5% / 10% loss (100 ms round trip) | 8 / 16 / 23 s | **1.2 / 1.4 / 2.0 s** |
+| mobile (10% loss, 1 MiB/s, jitter) | 37 s | 27 s |
+| 500 ms round trip, heavy jitter, no loss | 13 s | 17 to 20 s |
 
-Au niveau du nœud (BBR, délais courts): une coupure de 8 s en pleine lecture de 6 Mio est absorbée
-(26 s de bout en bout pour 12 s de transfert utile), une coupure d'une seconde toutes les quatre
-secondes n'empêche pas de lire 4 Mio (9 s), un aller-retour de 2,4 s (type satellite) n'est pas pris
-pour une panne, et un hébergeur éteint est signalé en 4 s sans gêner les autres.
+At the node level (BBR, short timeouts): an 8 s outage during a 6 MiB read is absorbed (26 s end to
+end for 12 s of useful transfer), a one-second outage every four seconds does not prevent reading
+4 MiB (9 s), a 2.4 s round trip (satellite-like) is not mistaken for a failure, and a host that is
+off is reported in 4 s without hindering the others.
 
-Limites de cette résilience:
+Limits of this resilience:
 
-- **Le plancher existe.** Avec 10 % de perte *et* de la gigue *et* un plafond de débit, on tombe
-  vers 30 Kio/s (30 s par Mio), quel que soit l'algorithme: la lecture aboutit, lentement.
-- BBR est un peu moins bon que CUBIC avec une forte gigue **sans** perte, et **son équité envers
-  les autres flux de la connexion (une visioconférence pendant une sauvegarde) n'a pas été mesurée.**
-  Si la sauvegarde gêne la maison, passez à `--congestion cubic`.
-- Pas encore de limitation de débit par l'utilisateur ni de plages horaires.
-- Une coupure plus longue que les 4 tours de reprise (de l'ordre de 1 à 2 minutes avec les délais
-  par défaut) fait échouer l'opération en cours; elle reprend à la synchronisation suivante, sans
-  rien retransférer de ce qui est déjà passé.
+- **The floor exists.** With 10% loss *and* jitter *and* a bandwidth cap, you drop to about
+  30 KiB/s (30 s per MiB), whatever the algorithm: the read succeeds, slowly.
+- BBR is slightly worse than CUBIC with heavy jitter **without** loss, and **its fairness toward
+  the connection's other flows (a video call during a backup) has not been measured.** If the
+  backup bothers the household, switch to `--congestion cubic`.
+- An outage longer than the 4 recovery rounds (on the order of 1 to 2 minutes with the default
+  timeouts) makes the current operation fail; it resumes at the next synchronization, without
+  retransferring anything that already went through.
 
-Pour rejouer les mesures: `cargo test -p amana-net --test resilience -- --nocapture`, et la
-comparaison complète CUBIC/BBR (13 min): `cargo test -p amana-net --test resilience
+To replay the measurements: `cargo test -p amana-net --test resilience -- --nocapture`, and the
+full CUBIC/BBR comparison (13 min): `cargo test -p amana-net --test resilience
 compare_congestion -- --ignored --nocapture`.
 
-## Organisation
+## Layout
 
-| Crate | Rôle |
+| Crate | Role |
 |---|---|
-| `amana-shared-kernel` | `Timestamp`, `Clock`, sérialisation canonique (postcard) |
+| `amana-shared-kernel` | `Timestamp`, `Clock`, canonical serialization (postcard) |
 | `amana-crypto` | BLAKE3, XChaCha20-Poly1305, Ed25519, HPKE (RFC 9180), HKDF |
-| `amana-identity` | Graine de 24 mots, clés de membre dérivées, certificats d'appareil |
-| `amana-community` | Fondation, invitation à usage unique, admission, révocation, vérification des pairs |
-| `amana-storage` | Port `ChunkStore` (stockage adressé par hash) et adaptateur mémoire (tests). **Aucune entrée-sortie** |
-| `amana-store-fs` | Adaptateur disque du port: un fichier par chunk, **packs** pour les petits chunks, aides d'écriture privée/atomique |
-| `amana-library` | Espaces, partage (`Grant`), manifest en arbre Merkle chiffré, versions |
-| `amana-netsim` | Simulateur de mauvais réseau (proxy UDP: perte, latence, gigue, débit, coupures), pour les tests de résilience |
-| `amana-net` | Transport (iroh, QUIC), poignée de main par certificats, droits d'accès, protocole d'échange de chunks, versions, annuaire et hébergement |
-| `amana-node` | Couche application: coffre à phrase secrète (Argon2id), état chiffré au repos, heads sur disque, façade `Node`, réseau (lecture à la demande, réplication, synchronisation), audit, vérification et nettoyage, limites, rétention, protocole de contrôle |
-| `amana-rendezvous-proto` | Protocole du service de rendez-vous: requêtes signées (clé du membre), routes, vérifications. Sans entrée-sortie |
-| `amana-rendezvous` | Service de rendez-vous: politique (authentification, rejeu, quotas, admission), stockage SQLite, HTTP (axum) |
-| `amana-rendezvous-client` | Client synchrone du service; revalide tout ce que le serveur renvoie |
-| `amana` (apps) | Binaires `amana` (CLI: arguments → requêtes de contrôle, sans logique métier) et `amanad` (daemon); `render` met les réponses en forme |
+| `amana-identity` | 24-word seed, derived member keys, device certificates |
+| `amana-community` | Foundation, single-use invitation, admission, revocation, peer verification |
+| `amana-storage` | `ChunkStore` port (hash-addressed storage) and in-memory adapter (tests). **No I/O** |
+| `amana-store-fs` | Disk adapter for the port: one file per chunk, **packs** for small chunks, private/atomic write helpers |
+| `amana-library` | Spaces, sharing (`Grant`), encrypted Merkle-tree manifest, versions |
+| `amana-netsim` | Bad-network simulator (UDP proxy: loss, latency, jitter, bandwidth, outages), for resilience tests |
+| `amana-net` | Transport (iroh, QUIC), certificate handshake, access rights, chunk exchange protocol, versions, roster and hosting |
+| `amana-node` | Application layer: passphrase vault (Argon2id), state encrypted at rest, on-disk heads, `Node` facade, network (read on demand, replication, synchronization), audit, verification and garbage collection, limits, retention, control protocol |
+| `amana-rendezvous-proto` | Rendezvous service protocol: signed requests (member key), routes, checks. No I/O |
+| `amana-rendezvous` | Rendezvous service: policy (authentication, replay, quotas, admission), SQLite storage, HTTP (axum) |
+| `amana-rendezvous-client` | Synchronous client of the service; revalidates everything the server returns |
+| `amana` (apps) | `amana` binaries (CLI: arguments -> control requests, no business logic) and `amanad` (daemon); `render` formats the replies |
 
 ```text
-amana / amanad ──► node ──► net ─────────┐         (domaine: library, community, identity,
-                     │ │         │          ▼          crypto, storage — aucune entrée-sortie)
-                     │ │         └──► library ──► storage ◄── store-fs (adaptateur disque)
+amana / amanad ──► node ──► net ─────────┐         (domain: library, community, identity,
+                     │ │         │          ▼          crypto, storage — no I/O)
+                     │ │         └──► library ──► storage ◄── store-fs (disk adapter)
                      │ │                  │            ▲
-                     │ └──────────────────┼────────────┘   seul `node` câble les adaptateurs
+                     │ └──────────────────┼────────────┘   only `node` wires the adapters
                      │                    └──► identity ──► crypto
                      └──► community ──────┘
 ```
 
-**Règle de dépendance** (vérifiée par `cargo metadata`, voir plus bas): les crates du domaine ne
-dépendent d'aucun adaptateur. `library` ne connaît que le port `ChunkStore` (crate `storage`, sans
-entrée-sortie) et jamais `store-fs`; l'adaptateur disque n'est dépendance de `library` qu'en test.
-Les ports sont déclarés côté domaine (`ChunkStore`, `HeadStore`, `Clock`, `Backend`) et
-implémentés par les adaptateurs; le nœud les assemble.
+**Dependency rule** (checked with `cargo metadata`, see below): domain crates depend on no adapter.
+`library` knows only the `ChunkStore` port (`storage` crate, no I/O) and never `store-fs`; the disk
+adapter is a dependency of `library` only in tests. Ports are declared on the domain side
+(`ChunkStore`, `HeadStore`, `Clock`, `Backend`) and implemented by the adapters; the node
+assembles them.
 
-## Sur le disque
+## On disk
 
 ```text
-<données>/                 0700
-├─ identity.vault          graine chiffrée par la phrase secrète (Argon2id, 64 Mio, 3 passes)
-├─ state/state.bin         espaces, communautés, clé de l'appareil, pairs: chiffrés
-├─ chunks/ab/cd/<hash>     chunks chiffrés, un fichier chacun (les vôtres et le cache des pairs)
-├─ heads/<espace>/<n>.head versions signées et chaînées, publication exclusive
-├─ hosted/<membre>/        chunks et versions hébergés pour ce membre, avec son quota
-├─ run/amanad.sock         socket de contrôle, dans un dossier 0700
-└─ lock                    un seul processus à la fois
+<data>/                    0700
+├─ identity.vault          seed encrypted by the passphrase (Argon2id, 64 MiB, 3 passes)
+├─ state/state.bin         spaces, communities, device key, peers: encrypted
+├─ chunks/ab/cd/<hash>     encrypted chunks, one file each (yours and the peer cache)
+├─ heads/<space>/<n>.head  signed, chained versions, exclusive publication
+├─ hosted/<member>/        chunks and versions hosted for this member, with their quota
+├─ run/amanad.sock         control socket, in a 0700 folder
+└─ lock                    a single process at a time
 ```
 
-Tout est écrit de façon atomique (fichier temporaire, `fsync`, renommage) et en `0600`.
-Aucun nom de fichier, d'espace ou de communauté n'apparaît en clair sur le disque.
+Everything is written atomically (temporary file, `fsync`, rename) and with mode `0600`.
+No file, space or community name appears in clear on disk.
 
 ## Tests
 
 ```sh
-cargo test --workspace                       # ~5 min (les tests de résilience simulent des pannes)
-cargo test --release -p amana-node --test perf -- --ignored --nocapture   # mesures de performance
+cargo test --workspace                       # ~5 min (the resilience tests simulate failures)
+cargo test --release -p amana-node --test perf -- --ignored --nocapture   # performance measurements
 ```
 
-Plusieurs centaines de scénarios servent de documentation: `crates/library/tests/e2e.rs`
-(fichiers, versions, partage, rotation de clé, corruption), `crates/node/tests/persistence.rs`
-(redémarrage, verrou, chiffrement au repos, récupération), `crates/node/tests/control.rs` (chaque
-requête du protocole de contrôle, en processus, et sa forme JSON figée),
-`crates/store-fs/tests/packs.rs` (packs: pannes, concurrence) et `apps/amana/tests/cli.rs` (les
-vrais binaires `amana` et `amanad`). Les aides communes des tests du nœud sont dans
+Several hundred scenarios serve as documentation: `crates/library/tests/e2e.rs`
+(files, versions, sharing, key rotation, corruption), `crates/node/tests/persistence.rs`
+(restart, lock, encryption at rest, recovery), `crates/node/tests/control.rs` (every
+control protocol request, in process, and its frozen JSON shape),
+`crates/store-fs/tests/packs.rs` (packs: failures, concurrency) and `apps/amana/tests/cli.rs` (the
+real `amana` and `amanad` binaries). The node tests' shared helpers are in
 `crates/node/tests/support/`.
 
-**Espace disque:** les compilations de test sont volumineuses (plusieurs dizaines de Go avec la
-couverture); `CARGO_INCREMENTAL=0` évite l'accumulation des caches incrémentaux, `cargo clean` les
-vide.
+**Disk space:** test builds are large (several tens of GB with coverage); `CARGO_INCREMENTAL=0`
+avoids accumulating incremental caches, `cargo clean` empties them.
 
-**Couverture** (lignes, mesurée avec `cargo llvm-cov --workspace`): voir « Revue de qualité » ci-dessous.
+**Coverage** (lines, measured with `cargo llvm-cov --workspace`): see "Quality review" below.
 
-## Décisions de conception
+## Design decisions
 
-- **Tout est un chunk.** Données et dossiers sont des objets chiffrés identifiés par le hash de
-  leur contenu chiffré. Seul le `Head` (pointeur signé et chaîné) est mutable.
-- **Une clé aléatoire par chunk**, rangée dans le dossier qui le référence. Pas de chiffrement
-  convergent.
-- **Un `Space` est l'unité de partage.** Ses clés (une par époque) sont dérivées de l'identité du
-  propriétaire: les 24 mots suffisent à les retrouver (`Space::recover`).
-- **La communauté ne donne aucun accès aux données**, seulement le droit d'héberger et
-  d'échanger. L'accès passe par les clés (`Grant`).
-- **Le fondateur est la racine de confiance** de la communauté. Les révocations sont monotones.
-- **Les fichiers ne passent pas par le socket**: la CLI donne un chemin, le daemon lit ou écrit
-  lui-même. Cela suppose que client et daemon partagent le système de fichiers (SSH sur le NAS).
+- **Everything is a chunk.** Data and folders are encrypted objects identified by the hash of
+  their encrypted content. Only the `Head` (signed, chained pointer) is mutable.
+- **One random key per chunk**, stored in the folder that references it. No convergent
+  encryption.
+- **A `Space` is the unit of sharing.** Its keys (one per epoch) are derived from the owner's
+  identity: the 24 words are enough to recover them (`Space::recover`).
+- **The community grants no access to data**, only the right to host and exchange. Access goes
+  through keys (`Grant`).
+- **The founder is the community's root of trust.** Revocations are monotonic.
+- **Files do not go through the socket**: the CLI gives a path, the daemon reads or writes
+  itself. This assumes client and daemon share the file system (SSH on the NAS).
 
-## Limites connues
+## Known limits
 
-- **Perçage de NAT non validé sur de vraies box.** Sans `--relay`, on se joint par adresse directe
-  (réseau local, ou redirection de port UDP 7653 avec `--advertise`). Avec un relais, le perçage
-  est tenté, mais seul le mécanisme est testé localement. Le relais n'a pas de bascule de secours:
-  un seul `--relay`, et le service de rendez-vous (comptes, annuaire) n'est pas encore écrit.
-- Les invitations, les partages et les billets s'échangent toujours à la main (jetons). Seuls les
-  chunks, les versions et l'annuaire circulent automatiquement.
-- Pas de protection contre un membre qui sature un hébergeur de requêtes (le quota borne l'espace,
-  pas le trafic), ni de limite par pair: le budget de débit est partagé par tout le nœud.
-- Un hébergeur voit des métadonnées: tailles, nombre et dates de dépôt des chunks, identité du
-  déposant. Il ne voit ni contenu, ni noms, ni arborescence.
-- Un hébergeur malveillant ne peut pas falsifier vos données, mais il peut les supprimer ou
-  servir une ancienne version valide: la réplication sur plusieurs hébergeurs le compense, et un
-  lecteur ne recule jamais sur une version qu'il a déjà vue.
-- Le plafond du cache évince le moins récemment utilisé (à 5 minutes près) mais ne vérifie pas qu'une autre copie existe.
-- La confirmation interactive de l'empreinte (`community admit` sans `--fingerprint`, au
-  terminal) n'est pas couverte par les tests, qui n'ont pas de terminal. Le mode avec
-  `--fingerprint` l'est.
-- Les partages ne désignent un destinataire que par sa clé: rien ne lie encore un membre de la
-  communauté à sa clé de partage. Comparez les empreintes.
-- Le format de l'état local évolue: l'ancien format est relu et migré automatiquement.
-- Un seul écrivain par espace (le propriétaire).
-- Retirer un lecteur protège ce qui est publié ensuite (`revoke_reader` puis `reseal_tree`).
-  Ce qu'il a déjà lu lui reste acquis.
-- Un administrateur compromis peut antidater des certificats. Le fondateur doit alors retirer
-  les membres concernés un par un. Le fondateur ne peut pas être remplacé.
-- Pas encore de nettoyage des chunks orphelins ni de fichiers pack. Un fichier est lu en mémoire
-  chunk par chunk, mais l'envoi ne reprend pas après une interruption.
-- Unix uniquement pour l'instant (socket Unix, droits `0600`).
-- Pas de gestion de signaux dans le daemon: `amana stop` l'arrête proprement, un `kill` laisse un
-  socket périmé, nettoyé au démarrage suivant.
-- Le daemon garde la clé en mémoire tant qu'il tourne.
-- Aucune relecture externe de la cryptographie. À faire avant tout usage réel.
+- **NAT hole punching not validated on real routers.** Without `--relay`, nodes reach each other
+  by direct address (local network, or UDP port 7653 forward with `--advertise`). With a relay,
+  punching is attempted, but only the mechanism is tested locally. The relay has no failover:
+  a single `--relay`, and the rendezvous service (accounts, directory) is not written yet.
+- Invitations, shares and tickets are still exchanged by hand (tokens). Only chunks, versions and
+  the roster flow automatically.
+- No protection against a member who floods a host with requests (the quota bounds space, not
+  traffic), nor a per-peer limit: the rate budget is shared by the whole node.
+- A host sees metadata: sizes, number and deposit dates of chunks, the depositor's identity. It
+  sees neither content, nor names, nor tree structure.
+- A malicious host cannot forge your data, but it can delete it or serve an older valid version:
+  replication across several hosts compensates, and a reader never goes back to a version they
+  have already seen.
+- The cache cap evicts the least recently used (within 5 minutes) but does not check that another
+  copy exists.
+- The interactive fingerprint confirmation (`community admit` without `--fingerprint`, at a
+  terminal) is not covered by tests, which have no terminal. The `--fingerprint` mode is.
+- Shares designate a recipient only by their key: nothing yet ties a community member to their
+  sharing key. Compare fingerprints.
+- The local state format evolves: the old format is read and migrated automatically.
+- A single writer per space (the owner).
+- Removing a reader protects what is published afterwards (`revoke_reader` then `reseal_tree`).
+  What they have already read remains theirs.
+- A compromised administrator can backdate certificates. The founder must then remove the
+  affected members one by one. The founder cannot be replaced.
+- A file is read into memory one chunk at a time, never in one piece, but a single chunk (up to 4 MiB)
+  is held in memory while it is processed.
+- Unix only for now (Unix socket, `0600` permissions).
+- No signal handling in the daemon: `amana stop` stops it cleanly, a `kill` leaves a stale
+  socket, cleaned up at the next start.
+- The daemon keeps the key in memory as long as it runs.
+- No external review of the cryptography. To be done before any real use.
 
-## Suite prévue
+## Roadmap
 
-1. Service de rendez-vous: comptes, liens de partage, coffre de clés (le relais existe déjà).
-2. Audit des hébergeurs plus poussé (preuves sur tout un chunk par fenêtres, audit d'un hébergeur qui relaierait les défis).
-3. Fichiers pack (regrouper les petits chunks).
-4. Lier la clé de partage d'un membre à son certificat de communauté.
-5. Interface web Vue, applications mobiles.
+1. Rendezvous service, remaining pieces: social login bound to the member key, encrypted key vault
+   (OPAQUE), share links by URL (they need share spaces and a read page served by the node), and
+   the encrypted notification gateway.
+2. Automatic refresh of a stale ticket (a known peer whose address changed is not looked up again
+   by itself).
+3. Deeper host auditing (proofs over a whole chunk by windows, auditing a host that relays the
+   challenges).
+4. Tie a member's sharing key to their community certificate.
+5. Parallel encryption of chunks (the single-core XChaCha20-Poly1305 speed is the throughput
+   ceiling).
+6. Vue web interface, mobile applications.
 
-## Revue de qualité
+## Quality review
 
-Relecture faite avant d'ajouter le service de rendez-vous, l'interface web et les applications
-mobiles. Quatre volets, avec ce qui a été trouvé et corrigé, et ce qui reste.
+A review done before adding the rendezvous service, the web interface and the mobile
+applications. Four parts, with what was found and fixed, and what remains.
 
-**1. Conformité à l'architecture.** Écarts trouvés et corrigés:
+**1. Architecture conformance.** Deviations found and fixed:
 
-- `library` (domaine) dépendait de `storage`, qui contenait aussi l'adaptateur disque: le domaine
-  héritait donc d'entrées-sorties. Le crate est coupé en `storage` (port + adaptateur mémoire) et
-  `store-fs` (disque); seul `node` dépend de l'adaptateur.
-- La CLI contenait de la logique métier (lire la politique, la modifier, la renvoyer: non atomique,
-  deux modifications simultanées pouvaient s'écraser). Chaque modification est maintenant un cas
-  d'usage du nœud, **sous verrou** (testé avec 12 ajouts concurrents); la CLI ne fait que traduire
-  ses arguments en requêtes, et le rendu lisible est dans `amana_app::render`, testable.
-- `netnode.rs` (1500 lignes) est découpé en modules (`peers`, `fetch`, `sync`, `backend`).
-- Écarts **laissés tels quels**: `SystemClock` vit dans le noyau partagé (un appel à l'horloge
-  système dans un crate de domaine, assumé: c'est l'adaptateur de `Clock`); le transport (iroh) est
-  dans `amana-net` avec le protocole, pas dans un crate d'adaptateur séparé; les métadonnées sont en
-  fichiers (JSON/postcard) et non en SQLite comme dans le plan initial.
+- `library` (domain) depended on `storage`, which also contained the disk adapter: the domain
+  therefore inherited I/O. The crate is split into `storage` (port + in-memory adapter) and
+  `store-fs` (disk); only `node` depends on the adapter.
+- The CLI contained business logic (read the policy, modify it, send it back: not atomic, two
+  simultaneous changes could overwrite each other). Each change is now a node use case, **under
+  lock** (tested with 12 concurrent additions); the CLI only translates its arguments into
+  requests, and the readable rendering is in `amana_app::render`, which is testable.
+- `netnode.rs` (1500 lines) is split into modules (`peers`, `fetch`, `sync`, `backend`).
+- Deviations **left as they are**: `SystemClock` lives in the shared kernel (a system clock call in
+  a domain crate, accepted: it is the `Clock` adapter); the transport (iroh) is in `amana-net`
+  with the protocol, not in a separate adapter crate; metadata is in files (JSON/postcard) and not
+  in SQLite as in the initial plan.
 
-**2. Mise en commun.** Aides d'écriture privée/atomique dupliquées dans trois crates → un module
-(`amana_store_fs::private`); lecture/écriture des réglages JSON dupliquée → `config_file`; aides de
-test (membres, données aléatoires, parcours de chunks, admission) copiées dans six fichiers →
-`crates/node/tests/support/` et `crates/net/tests/common/`. Une recherche de blocs de 8 lignes
-identiques ne trouve plus que des doublons mineurs dans les tests.
+**2. Sharing code.** Private/atomic write helpers duplicated in three crates -> one module
+(`amana_store_fs::private`); JSON settings read/write duplicated -> `config_file`; test helpers
+(members, random data, chunk walks, admission) copied into six files ->
+`crates/node/tests/support/` and `crates/net/tests/common/`. A search for identical 8-line blocks
+now finds only minor duplicates in tests.
 
-**3. Performance** (mesures, `--release`, voir `crates/node/tests/perf.rs`):
+**3. Performance** (measurements, `--release`, see `crates/node/tests/perf.rs`):
 
-- **Défaut corrigé: la vérification relisait le répertoire à chaque pas** (coût quadratique):
-  4000 chunks passaient de 3,4 s à 0,9 s. La liste des chunks est lue une fois par passe.
-- **Défaut corrigé: lister ce qu'on héberge parcourait tout le stockage à chaque page.** Les pages
-  suivent maintenant l'ordre des répertoires (par préfixe de hash) et lisent seulement ce qu'il faut.
-- **Défaut corrigé: la réplication recalculait les chunks atteignables pour chaque hébergeur**;
-  c'est fait une fois par espace.
-- Lecture de 2000 petits chunks: 0,9 s isolés, 0,04 s en pack (24× plus rapide).
-- Débit fichier: écriture ~80 Mio/s et lecture ~210 Mio/s sur disque, 176 et 219 Mio/s en mémoire.
-  Le goulot est **XChaCha20-Poly1305 sur un seul cœur** (376 Mio/s, contre 1480 pour BLAKE3 et 2400
-  pour le découpage). Paralléliser le chiffrement par chunk multiplierait le débit sur un NAS à
-  plusieurs cœurs; ce n'est pas fait, car le réseau et les disques de NAS sont en dessous de ce
-  plafond. À reprendre si un cœur ARM lent devient le facteur limitant.
+- **Defect fixed: verification reread the directory at every step** (quadratic cost):
+  4000 chunks went from 3.4 s to 0.9 s. The chunk list is read once per pass.
+- **Defect fixed: listing what is hosted walked all the storage on every page.** Pages now
+  follow directory order (by hash prefix) and read only what is needed.
+- **Defect fixed: replication recomputed the reachable chunks for each host**; it is now done once
+  per space.
+- Reading 2000 small chunks: 0.9 s loose, 0.04 s in a pack (24x faster).
+- File throughput: write ~80 MiB/s and read ~210 MiB/s on disk, 176 and 219 MiB/s in memory.
+  The bottleneck is **XChaCha20-Poly1305 on a single core** (376 MiB/s, against 1480 for BLAKE3
+  and 2400 for chunking). Parallelizing per-chunk encryption would multiply throughput on a
+  multi-core NAS; it is not done, because NAS networks and disks are below this ceiling. To
+  revisit if a slow ARM core becomes the limiting factor.
 
-**4. Couverture des tests** (`cargo llvm-cov --workspace`, hors fichiers de test): **94,6 % des
-lignes** (91,6 % des fonctions, 93,4 % des régions), 388 tests. Par crate: community 97 %, netsim
-98 %, library 97 %, crypto 97 %, store-fs 96 %, identity 96 %, node 95 %, storage 94 %, net 91 %,
-apps 88 %. Ajouts de cette revue: tout le protocole de contrôle en processus et sa forme JSON, les
-codes d'erreur, les arrêts et reprises du thread d'entretien, le rendu de toutes les réponses.
-Ce qui n'est **pas** couvert: l'audit d'un hébergeur qui répond une mauvaise preuve (il faudrait un
-faux hébergeur menteur), une partie des chemins d'erreur réseau de `link.rs`/`fetch.rs`, les saisies
-interactives (phrase secrète au terminal), et le démarrage réel de `amanad`/`amana` par les tests de
-la CLI (les processus lancés comptent pour la CLI mais pas toujours pour la couverture mesurée).
-Pour mesurer: `cargo install cargo-llvm-cov`, puis `cargo llvm-cov --workspace`; avec un `rustc`
-Homebrew, pointer `LLVM_COV` et `LLVM_PROFDATA` vers la même version de LLVM que `rustc -vV`.
+**4. Test coverage** (`cargo llvm-cov --workspace`, excluding test files): **94.6% of
+lines** (91.6% of functions, 93.4% of regions, measured at 388 tests; the suite now has 426). Per crate: community 97%, netsim
+98%, library 97%, crypto 97%, store-fs 96%, identity 96%, node 95%, storage 94%, net 91%,
+apps 88%. Additions in this review: the whole control protocol in process and its JSON shape, the
+error codes, the maintenance thread's stops and resumes, the rendering of all replies.
+What is **not** covered: auditing a host that answers a wrong proof (a lying fake host would be
+needed), some of the network error paths in `link.rs`/`fetch.rs`, interactive input (passphrase
+at the terminal), and the real startup of `amanad`/`amana` by the CLI tests (the spawned processes
+count for the CLI but not always for the measured coverage).
+To measure: `cargo install cargo-llvm-cov`, then `cargo llvm-cov --workspace`; with a Homebrew
+`rustc`, point `LLVM_COV` and `LLVM_PROFDATA` at the same LLVM version as `rustc -vV`.
 
-## Licence
+## License
 
-[GNU AGPL-3.0 ou ultérieure](LICENSE). Si vous faites tourner une version modifiée comme service
-accessible par le réseau, vous devez en proposer le code source à ses utilisateurs.
+[GNU AGPL-3.0 or later](LICENSE). If you run a modified version as a network-accessible service,
+you must offer its source code to its users.
 
-## Publier une version
+## Publishing a release
 
-1. Mettre à jour `version` dans `Cargo.toml` (workspace et crates) et `CHANGELOG.md`.
+1. Update `version` in `Cargo.toml` (workspace and crates) and in `CHANGELOG.md`.
 2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
-3. Le workflow `Release` vérifie que l'étiquette égale la version du code, compile `amana` et
-   `amanad` (Linux x86_64 et arm64, macOS arm64), et publie une release avec les archives et
-   `SHA256SUMS`. Les notes sont celles de `CHANGELOG.md`.
+3. The `Release` workflow checks that the tag equals the code's version, builds `amana` and
+   `amanad` (Linux x86_64 and arm64, macOS arm64), and publishes a release with the archives and
+   `SHA256SUMS`. The notes are those of `CHANGELOG.md`.

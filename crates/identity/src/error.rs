@@ -1,13 +1,13 @@
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum IdentityError {
-    #[error("phrase de récupération invalide")]
+    #[error("invalid recovery phrase")]
     InvalidMnemonic,
-    #[error("signature invalide")]
+    #[error("invalid signature")]
     InvalidSignature,
-    #[error("certificat expiré")]
+    #[error("certificate expired")]
     Expired,
-    #[error("nom d'appareil invalide (1 à 64 caractères)")]
+    #[error("invalid device name (1 to 64 characters)")]
     InvalidDeviceName,
-    #[error("sérialisation impossible")]
+    #[error("serialization failed")]
     Encoding,
 }

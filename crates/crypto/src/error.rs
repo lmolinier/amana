@@ -1,16 +1,16 @@
-/// Erreurs cryptographiques. Volontairement peu détaillées: ne pas aider un attaquant.
+/// Cryptographic errors. Deliberately terse: do not help an attacker.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CryptoError {
-    /// Déchiffrement refusé: mauvaise clé, données altérées ou contexte différent.
-    #[error("déchiffrement impossible")]
+    /// Decryption refused: wrong key, tampered data or different context.
+    #[error("decryption failed")]
     Decrypt,
-    /// Signature invalide.
-    #[error("signature invalide")]
+    /// Invalid signature.
+    #[error("invalid signature")]
     InvalidSignature,
-    /// Clé ou donnée de forme incorrecte.
-    #[error("format invalide: {0}")]
+    /// Malformed key or data.
+    #[error("invalid format: {0}")]
     InvalidFormat(&'static str),
-    /// Échec de l'enveloppe de clé.
-    #[error("enveloppe de clé invalide")]
+    /// Key envelope failure.
+    #[error("invalid key envelope")]
     Seal,
 }

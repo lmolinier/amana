@@ -1,5 +1,5 @@
-//! Petites aides pour écrire des fichiers locaux de façon sûre (droits `0600`/`0700`, écriture
-//! atomique). Partagées par tous les adaptateurs disque.
+//! Small helpers to write local files safely (`0600`/`0700` permissions, atomic write).
+//! Shared by all disk adapters.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -9,7 +9,7 @@ use std::{
 
 use amana_crypto::random_bytes;
 
-/// Crée un répertoire (et ses parents) lisible par le seul propriétaire.
+/// Creates a directory (and its parents) readable only by the owner.
 pub fn create_private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -25,7 +25,7 @@ pub fn create_private_dir(path: &Path) -> io::Result<()> {
     }
 }
 
-/// Ouvre un nouveau fichier en écriture, lisible par le seul propriétaire.
+/// Opens a new file for writing, readable only by the owner.
 pub fn create_new_private(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -37,9 +37,9 @@ pub fn create_new_private(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Écrit `bytes` de façon atomique: fichier temporaire, `fsync`, renommage, `fsync` du dossier.
+/// Writes `bytes` atomically: temporary file, `fsync`, rename, directory `fsync`.
 ///
-/// Un lecteur voit soit l'ancien contenu, soit le nouveau, jamais un fichier tronqué.
+/// A reader sees either the old content or the new one, never a truncated file.
 pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let tmp = dir.join(format!(".tmp-{}", hex::encode(random_bytes::<8>())));
@@ -48,7 +48,7 @@ pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&tmp, path)?;
-        // Rend le renommage durable. Sans effet sur les systèmes qui ne le permettent pas.
+        // Makes the rename durable. No effect on systems that do not support it.
         if let Ok(d) = File::open(dir) {
             let _ = d.sync_all();
         }

@@ -1,4 +1,4 @@
-//! Les limites du relais, mesurées: débit, adresses directes mortes, panne et reprise du relais.
+//! The relay's limits, measured: throughput, dead direct addresses, relay outage and recovery.
 
 mod common;
 
@@ -19,7 +19,7 @@ fn quick() -> Timeouts {
     }
 }
 
-/// Débit par le relais comparé au direct, sur 16 Mio.
+/// Throughput through the relay compared to direct, over 16 MiB.
 #[tokio::test(flavor = "multi_thread")]
 async fn relay_throughput_vs_direct() {
     let (relay, url) = local_relay().await;
@@ -43,7 +43,7 @@ async fn relay_throughput_vs_direct() {
     let relay_time = t.elapsed();
     assert_eq!(got, data);
 
-    // Même chose en direct (deux nœuds IPv4, sans relais).
+    // Same thing direct (two IPv4 nodes, no relay).
     let (c, d) = (FakeNode::new(), FakeNode::new());
     c.found_family(&[&d]);
     let (net_c, net_d) = (c.start().await, d.start().await);
@@ -53,7 +53,7 @@ async fn relay_throughput_vs_direct() {
     peer2.get_chunk(&id2).await.unwrap().unwrap();
     let direct_time = t.elapsed();
     println!(
-        "16 Mio: relais {:.2} s ({:.1} Mio/s), direct {:.2} s ({:.1} Mio/s)",
+        "16 MiB: relay {:.2} s ({:.1} MiB/s), direct {:.2} s ({:.1} MiB/s)",
         relay_time.as_secs_f64(),
         16.0 / relay_time.as_secs_f64(),
         direct_time.as_secs_f64(),
@@ -65,8 +65,8 @@ async fn relay_throughput_vs_direct() {
     relay.shutdown().await.unwrap();
 }
 
-/// Cas du NAT symétrique / CGNAT: les adresses directes publiées sont mortes (trou noir). La
-/// connexion doit se faire quand même par le relais, sans attente démesurée.
+/// Symmetric NAT / CGNAT case: the published direct addresses are dead (black hole). The
+/// connection must still succeed through the relay, without an excessive wait.
 #[tokio::test(flavor = "multi_thread")]
 async fn dead_direct_addresses_fall_back_to_relay() {
     let (relay, url) = local_relay().await;
@@ -80,7 +80,7 @@ async fn dead_direct_addresses_fall_back_to_relay() {
         .start_relayed(true, quick(), RelaySettings::new(&url))
         .await;
 
-    // Le billet annonce une adresse publique qui ne répond pas (le NAT n'a rien ouvert).
+    // The ticket advertises a public address that does not answer (the NAT opened nothing).
     let dead = Proxy::start(([127, 0, 0, 1], 9).into(), Conditions::perfect(), 1)
         .await
         .unwrap();
@@ -89,9 +89,9 @@ async fn dead_direct_addresses_fall_back_to_relay() {
         .with_relay_url(url.parse().unwrap())
         .with_ip_addr(dead.addr());
     let t = Instant::now();
-    let peer = net_b.connect(addr).await.expect("connexion");
+    let peer = net_b.connect(addr).await.expect("connection");
     let connect_time = t.elapsed();
-    println!("connexion malgré adresse morte: {connect_time:?}");
+    println!("connection despite dead address: {connect_time:?}");
     assert!(connect_time < Duration::from_secs(10));
     assert_eq!(peer.path_kind(), PathKind::Relay);
     let data = blob(2 << 20, 6);
@@ -102,8 +102,8 @@ async fn dead_direct_addresses_fall_back_to_relay() {
     relay.shutdown().await.unwrap();
 }
 
-/// Le relais tombe en plein transfert puis revient à la même adresse: le transfert reprend là
-/// où il en était (reconnexion par le relais, reprise par morceaux).
+/// The relay goes down mid-transfer then comes back at the same address: the transfer resumes
+/// where it left off (reconnection through the relay, resumption by pieces).
 #[tokio::test(flavor = "multi_thread")]
 async fn relay_restart_mid_transfer_resumes() {
     let (relay, url) = local_relay().await;
@@ -135,13 +135,16 @@ async fn relay_restart_mid_transfer_resumes() {
     let first = peer.resume_chunk(&mut partial).await;
     killer.await.unwrap();
     println!(
-        "coupure du relais: premier essai {:?}, {} octets reçus",
-        first.as_ref().map(|_| "terminé").map_err(|e| e.to_string()),
+        "relay cut: first attempt {:?}, {} bytes received",
+        first
+            .as_ref()
+            .map(|_| "finished")
+            .map_err(|e| e.to_string()),
         partial.received()
     );
     let relay = local_relay_on(port).await;
 
-    // Reconnexion (le relais est revenu) puis reprise.
+    // Reconnect (the relay is back) then resume.
     let mut done = first.unwrap_or(false);
     let before = partial.received();
     let mut attempts = 0;
@@ -154,10 +157,10 @@ async fn relay_restart_mid_transfer_resumes() {
     }
     assert!(
         done,
-        "le transfert n'a pas repris après le retour du relais"
+        "the transfer did not resume after the relay came back"
     );
     assert_eq!(partial.into_bytes().unwrap(), data);
-    println!("repris après {attempts} tentative(s), depuis {before} octets");
+    println!("resumed after {attempts} attempt(s), from {before} bytes");
     net_a.shutdown().await;
     net_b.shutdown().await;
     relay.shutdown().await.unwrap();

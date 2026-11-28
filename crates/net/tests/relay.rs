@@ -1,8 +1,8 @@
-//! Traversée de NAT: repli par relais, puis liaison directe (perçage).
+//! NAT traversal: relay fallback, then direct link (hole punching).
 //!
-//! Limite honnête: ces tests tournent sur la machine locale. Ils prouvent la mécanique (relais,
-//! bascule vers le direct, tolérance à la panne du relais), pas le comportement face à de vrais
-//! NAT (symétrique, CGNAT) qu'on ne peut pas simuler ici.
+//! Honest limitation: these tests run on the local machine. They prove the mechanics (relay,
+//! switch to direct, tolerance to relay failure), not the behavior against real NATs
+//! (symmetric, CGNAT), which cannot be simulated here.
 
 mod common;
 
@@ -27,8 +27,8 @@ async fn wait_for_path(peer: &Peer, wanted: PathKind, max: Duration) -> bool {
     false
 }
 
-/// Deux nœuds qui n'ont AUCUN chemin direct (l'un en IPv4, l'autre en IPv6): seul le relais les
-/// relie. Le transfert doit marcher, et le chemin doit être le relais.
+/// Two nodes with NO direct path (one on IPv4, the other on IPv6): only the relay connects
+/// them. The transfer must work, and the path must be the relay.
 #[tokio::test(flavor = "multi_thread")]
 async fn relay_connects_nodes_without_direct_path() {
     let (relay, url) = local_relay().await;
@@ -42,32 +42,35 @@ async fn relay_connects_nodes_without_direct_path() {
         .start_relayed(true, Timeouts::default(), RelaySettings::new(&url))
         .await;
 
-    // Le billet d'Alice contient l'URL du relais: c'est tout ce que Bob reçoit.
+    // Alice's ticket contains the relay URL: that is all Bob receives.
     let ticket = net_a.addr();
-    assert!(ticket.relay_urls().next().is_some(), "billet sans relais");
+    assert!(ticket.relay_urls().next().is_some(), "ticket without relay");
     let addr =
         EndpointAddr::new(ticket.id).with_relay_url(ticket.relay_urls().next().unwrap().clone());
-    let peer = net_b.connect(addr).await.expect("connexion par le relais");
+    let peer = net_b
+        .connect(addr)
+        .await
+        .expect("connection through the relay");
     assert_eq!(peer.path_kind(), PathKind::Relay);
 
     let data = blob(3 * 1024 * 1024, 7);
     let id = alice.chunks.put_bytes(&data).unwrap();
-    let got = peer.get_chunk(&id).await.expect("lecture").unwrap();
+    let got = peer.get_chunk(&id).await.expect("read").unwrap();
     assert_eq!(got, data);
 
     let up = blob(2 * 1024 * 1024, 8);
     let up_id = amana_storage::ChunkId::of(&up);
-    peer.put_chunk(up_id, &up).await.expect("dépôt");
+    peer.put_chunk(up_id, &up).await.expect("upload");
     assert_eq!(alice.chunks.get(&up_id).unwrap(), up);
-    assert_eq!(peer.path_kind(), PathKind::Relay, "toujours le relais");
+    assert_eq!(peer.path_kind(), PathKind::Relay, "still the relay");
 
     net_a.shutdown().await;
     net_b.shutdown().await;
     relay.shutdown().await.unwrap();
 }
 
-/// Connexion démarrée par le relais seul, puis perçage: le chemin passe en direct et la liaison
-/// survit à l'arrêt du relais.
+/// Connection started through the relay alone, then hole punching: the path becomes direct and
+/// the link survives the relay shutting down.
 #[tokio::test(flavor = "multi_thread")]
 async fn relay_upgrades_to_direct_and_survives_relay_loss() {
     let (relay, url) = local_relay().await;
@@ -84,17 +87,17 @@ async fn relay_upgrades_to_direct_and_survives_relay_loss() {
     let peer = net_b
         .connect(relay_only_addr(&net_a, &url))
         .await
-        .expect("connexion");
+        .expect("connection");
     assert!(
         wait_for_path(&peer, PathKind::Direct, Duration::from_secs(20)).await,
-        "le perçage n'a pas établi de chemin direct (chemin: {:?})",
+        "hole punching did not establish a direct path (path: {:?})",
         peer.path_kind()
     );
 
     relay.shutdown().await.unwrap();
     let data = blob(2 * 1024 * 1024, 9);
     let id = alice.chunks.put_bytes(&data).unwrap();
-    let got = peer.get_chunk(&id).await.expect("lecture sans relais");
+    let got = peer.get_chunk(&id).await.expect("read without relay");
     assert_eq!(got.as_deref(), Some(data.as_slice()));
     assert_eq!(peer.path_kind(), PathKind::Direct);
 
@@ -102,10 +105,10 @@ async fn relay_upgrades_to_direct_and_survives_relay_loss() {
     net_b.shutdown().await;
 }
 
-/// Un relais injoignable ne doit pas empêcher de démarrer ni de joindre un pair en direct.
+/// An unreachable relay must not prevent starting up or reaching a peer directly.
 #[tokio::test(flavor = "multi_thread")]
 async fn unreachable_relay_does_not_block_direct_connections() {
-    let dead = "http://127.0.0.1:9"; // port fermé
+    let dead = "http://127.0.0.1:9"; // closed port
     let mut settings = RelaySettings::new(dead);
     settings.online_wait = Duration::from_millis(500);
     let alice = FakeNode::new();
@@ -118,12 +121,12 @@ async fn unreachable_relay_does_not_block_direct_connections() {
     let net_b = bob
         .start_relayed(false, Timeouts::default(), settings)
         .await;
-    assert!(t.elapsed() < Duration::from_secs(10), "démarrage bloqué");
+    assert!(t.elapsed() < Duration::from_secs(10), "startup blocked");
 
     let peer = net_b
         .connect(net_a.addr())
         .await
-        .expect("connexion directe");
+        .expect("direct connection");
     assert_eq!(peer.path_kind(), PathKind::Direct);
     let data = blob(256 * 1024, 3);
     let id = alice.chunks.put_bytes(&data).unwrap();
@@ -133,7 +136,7 @@ async fn unreachable_relay_does_not_block_direct_connections() {
     net_b.shutdown().await;
 }
 
-/// Sans relais ni adresse joignable, l'échec est net et rapide (pas de blocage).
+/// Without a relay or reachable address, failure is clean and fast (no hang).
 #[tokio::test(flavor = "multi_thread")]
 async fn no_route_fails_cleanly() {
     let alice = FakeNode::new();

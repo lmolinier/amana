@@ -1,7 +1,7 @@
-//! `amanad`: le daemon du nœud.
+//! `amanad`: the node daemon.
 //!
-//! Il déverrouille le nœud une fois (phrase secrète), garde la clé en mémoire, sert la CLI sur
-//! un socket Unix privé et, sauf `--no-network`, parle aux autres nœuds de confiance.
+//! It unlocks the node once (passphrase), keeps the key in memory, serves the CLI on a private
+//! Unix socket and, unless `--no-network`, talks to the other trusted nodes.
 
 use std::{
     fs,
@@ -17,9 +17,9 @@ use amana_node::{control, NetOptions, Node};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "amanad", version, about = "Daemon du nœud Amana")]
+#[command(name = "amanad", version, about = "Amana node daemon")]
 struct Cli {
-    /// Répertoire de données (défaut: $AMANA_DATA_DIR ou ~/.amana).
+    /// Data directory (default: $AMANA_DATA_DIR or ~/.amana).
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
 
@@ -29,78 +29,79 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Déverrouille le nœud et sert les requêtes de la CLI et des pairs.
+    /// Unlock the node and serve requests from the CLI and from peers.
     Run(RunArgs),
 }
 
 #[derive(clap::Args)]
 struct RunArgs {
-    /// Lit la phrase secrète dans ce fichier (première ligne).
+    /// Read the passphrase from this file (first line).
     #[arg(long)]
     passphrase_file: Option<PathBuf>,
-    /// Lit la phrase secrète sur l'entrée standard.
+    /// Read the passphrase from standard input.
     #[arg(long)]
     passphrase_stdin: bool,
-    /// Socket de contrôle (défaut: <données>/run/amanad.sock).
+    /// Control socket (default: <data>/run/amanad.sock).
     #[arg(long)]
     socket: Option<PathBuf>,
 
-    /// Adresse UDP d'écoute du réseau, répétable (défaut: 0.0.0.0:7653).
+    /// UDP address to listen on for the network, repeatable (default: 0.0.0.0:7653).
     #[arg(long = "listen")]
     listen: Vec<SocketAddr>,
-    /// Adresse publique à ajouter au billet, répétable (redirection de port sur la box).
+    /// Public address to add to the ticket, repeatable (port forward on the router).
     #[arg(long = "advertise")]
     advertise: Vec<SocketAddr>,
-    /// Ne pas démarrer le réseau: le nœud ne parle à personne.
+    /// Do not start the network: the node talks to nobody.
     #[arg(long)]
     no_network: bool,
-    /// Secondes entre deux synchronisations automatiques (0: désactivées).
+    /// Seconds between two automatic synchronizations (0: disabled).
     #[arg(long, default_value_t = 60)]
     sync_interval: u64,
-    /// Espace offert à chaque membre pour héberger ses sauvegardes, en Gio.
+    /// Space offered to each member to host their backups, in GiB.
     #[arg(long, default_value_t = 50)]
     hosting_quota_gib: u64,
-    /// Nombre d'hébergeurs chez qui répliquer chaque espace.
+    /// Number of hosts to replicate each space to.
     #[arg(long, default_value_t = 2)]
     replication: usize,
-    /// Contrôle de congestion: `bbr` (défaut, bien plus rapide quand le lien perd des paquets) ou
-    /// `cubic` (plus courtois avec les autres flux de la connexion, mais lent sous perte).
+    /// Congestion control: `bbr` (default, much faster when the link drops packets) or `cubic`
+    /// (more polite to the connection's other flows, but slow under loss).
     #[arg(long, value_enum, default_value_t = CongestionArg::Bbr)]
     congestion: CongestionArg,
-    /// Silence toléré (en secondes) avant d'abandonner un échange. Un transfert lent mais continu
-    /// n'est jamais abandonné.
+    /// Silence tolerated (in seconds) before giving up on an exchange. A slow but continuous
+    /// transfer is never abandoned.
     #[arg(long, default_value_t = 60)]
     stall_timeout: u64,
-    /// Ne pas demander à la box d'ouvrir un port (UPnP, NAT-PMP, PCP). À utiliser si la découverte
-    /// multicast gêne (pare-feu) ou si l'on ne veut pas que le daemon modifie la box.
+    /// Do not ask the router to open a port (UPnP, NAT-PMP, PCP). Use this if multicast
+    /// discovery gets in the way (firewall) or if you do not want the daemon to modify the
+    /// router.
     #[arg(long)]
     no_portmap: bool,
-    /// Heures entre deux audits des hébergeurs (0: pas d'audit automatique; `amana audit` reste
-    /// disponible).
+    /// Hours between two audits of the hosts (0: no automatic audit; `amana audit` remains
+    /// available).
     #[arg(long, default_value_t = 6)]
     audit_interval_hours: u64,
-    /// Jours entre deux passes complètes de vérification d'intégrité du stockage (0: aucune
-    /// passe automatique; `amana verify --now` reste disponible). Le débit disque de la
-    /// vérification se règle avec `amana limits set --disk`.
+    /// Days between two full storage integrity check passes (0: no automatic pass;
+    /// `amana verify --now` remains available). The check's disk rate is set with
+    /// `amana limits set --disk`.
     #[arg(long, default_value_t = 7)]
     scrub_interval_days: u64,
-    /// Service de rendez-vous (`https://rendezvous.exemple.org`): ce nœud y publie ses routes
-    /// (certificat d'appareil, adresses, relais), et `amana net add --member <identité>` y
-    /// retrouve celles d'un autre membre sans billet. Le service ne voit aucune donnée.
+    /// Rendezvous service (`https://rendezvous.example.org`): this node publishes its routes
+    /// there (device certificate, addresses, relay), and `amana net add --member <identity>`
+    /// finds another member's routes there without a ticket. The service sees no data.
     #[arg(long)]
     rendezvous: Option<String>,
-    /// URL du relais de traversée de NAT (`https://relay.exemple.org`). Il aide au perçage et sert
-    /// de repli chiffré de bout en bout quand aucune liaison directe n'est possible.
+    /// URL of the NAT traversal relay (`https://relay.example.org`). It helps with hole punching
+    /// and serves as an end-to-end encrypted fallback when no direct link is possible.
     #[arg(long)]
     relay: Option<String>,
-    /// Certificat (PEM) d'une autorité à faire confiance pour le relais, en plus des autorités
-    /// habituelles: pour un relais à certificat auto-signé ou d'une autorité privée.
+    /// Certificate (PEM) of an authority to trust for the relay, in addition to the usual
+    /// authorities: for a relay with a self-signed certificate or one from a private authority.
     #[arg(long, requires = "relay")]
     relay_ca: Option<PathBuf>,
-    /// Port UDP de découverte d'adresse du relais (QUIC), s'il en propose.
+    /// UDP address-discovery port of the relay (QUIC), if it offers one.
     #[arg(long, requires = "relay")]
     relay_quic_port: Option<u16>,
-    /// Fichier contenant le jeton d'accès du relais, s'il en exige un.
+    /// File containing the relay's access token, if it requires one.
     #[arg(long, requires = "relay")]
     relay_token_file: Option<PathBuf>,
 }
@@ -127,7 +128,7 @@ fn main() -> ExitCode {
 
 fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
     let source = PassphraseSource::from_flags(args.passphrase_file, args.passphrase_stdin);
-    let passphrase = read_passphrase(&source, "Phrase secrète: ", false)?;
+    let passphrase = read_passphrase(&source, "Passphrase: ", false)?;
     let node = Arc::new(Node::open(data_dir, &passphrase).map_err(|e| e.to_string())?);
     drop(passphrase);
     node.set_hosting_quota(args.hosting_quota_gib.saturating_mul(1024 * 1024 * 1024));
@@ -136,7 +137,7 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
     node.start_maintenance(amana_node::MaintenanceOptions {
         scrub_interval: Duration::from_secs(args.scrub_interval_days * 24 * 3600),
     })
-    .map_err(|e| format!("démarrage de l'entretien: {e}"))?;
+    .map_err(|e| format!("starting maintenance: {e}"))?;
 
     let socket = args.socket.unwrap_or_else(|| socket_path(data_dir));
     let listener =
@@ -144,12 +145,12 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
 
     let status = node.status();
     eprintln!(
-        "amanad: nœud {} déverrouillé, à l'écoute sur {}",
+        "amanad: node {} unlocked, listening on {}",
         &status.member_id[..8],
         socket.display()
     );
 
-    // Le runtime asynchrone du réseau vit autant que le daemon.
+    // The network's async runtime lives as long as the daemon.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_name("amana-net")
@@ -176,13 +177,13 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
             relay.quic_port = args.relay_quic_port;
             if let Some(file) = &args.relay_token_file {
                 let token = std::fs::read_to_string(file)
-                    .map_err(|e| format!("lecture du jeton du relais: {e}"))?;
+                    .map_err(|e| format!("reading the relay token: {e}"))?;
                 relay.auth_token = Some(token.trim().to_string());
             }
             if let Some(file) = &args.relay_ca {
                 relay.extra_ca_pem = Some(
                     std::fs::read(file)
-                        .map_err(|e| format!("lecture du certificat du relais: {e}"))?,
+                        .map_err(|e| format!("reading the relay certificate: {e}"))?,
                 );
             }
             options.relay = Some(relay);
@@ -191,26 +192,26 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
             .start_network(runtime.handle().clone(), options)
             .map_err(|e| {
                 format!(
-                    "démarrage du réseau: {e}\n\
-                 (un autre nœud écoute-t-il déjà ce port ? choisissez-en un avec --listen, \
-                 ou désactivez le réseau avec --no-network)"
+                    "starting the network: {e}\n\
+                 (is another node already listening on this port? choose one with --listen, \
+                 or disable the network with --no-network)"
                 )
             })?;
         eprintln!(
-            "amanad: réseau actif, appareil {}, adresses: {}",
+            "amanad: network active, device {}, addresses: {}",
             &info.device[..8],
             info.addresses.join(", ")
         );
-        eprintln!("amanad: pour vous joindre, donnez le billet de `amana net info`");
+        eprintln!("amanad: to be reached, give out the ticket from `amana net info`");
     } else {
-        eprintln!("amanad: réseau désactivé (--no-network)");
+        eprintln!("amanad: network disabled (--no-network)");
     }
 
     let shutdown = Arc::new(AtomicBool::new(false));
     let result =
-        control::serve(node.clone(), listener, shutdown).map_err(|e| format!("serveur: {e}"));
+        control::serve(node.clone(), listener, shutdown).map_err(|e| format!("server: {e}"));
     node.stop_network();
     let _ = fs::remove_file(&socket);
-    eprintln!("amanad: arrêté");
+    eprintln!("amanad: stopped");
     result
 }

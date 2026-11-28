@@ -1,5 +1,5 @@
-# Relais de traversée de NAT: le serveur officiel `iroh-relay` (open source), version épinglée sur
-# celle qu'utilise Amana.
+# NAT traversal relay: the official `iroh-relay` server (open source), version pinned to the
+# one Amana uses.
 FROM rust:1-bookworm AS build
 RUN cargo install iroh-relay --version 1.5.0 --locked --features server
 

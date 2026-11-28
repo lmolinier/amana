@@ -1,5 +1,5 @@
-//! Un faux nœud: un `Backend` en mémoire avec une vraie identité, de vraies communautés et de
-//! vrais certificats. Assez fidèle pour exercer toute la politique d'accès du réseau.
+//! A fake node: an in-memory `Backend` with a real identity, real communities and real
+//! certificates. Faithful enough to exercise the network's whole access policy.
 #![allow(dead_code)]
 
 use std::{
@@ -27,32 +27,32 @@ pub struct FakeNode {
     pub device: DeviceIdentity,
     pub device_cert: Mutex<DeviceCert>,
     pub communities: Mutex<Vec<Community>>,
-    /// Membres qui lisent mes espaces (partages accordés).
+    /// Members who read my spaces (granted shares).
     pub my_readers: Mutex<BTreeSet<MemberId>>,
-    /// Espaces que je possède, lisibles par mes lecteurs.
+    /// Spaces I own, readable by my readers.
     pub my_spaces: Mutex<BTreeSet<SpaceId>>,
-    /// Propriétaires des espaces que je lis (partages reçus).
+    /// Owners of the spaces I read (received shares).
     pub reads_from: Mutex<BTreeSet<MemberId>>,
-    /// Accepte n'importe qui (serveur malveillant, pour tester la vérification côté client).
+    /// Accepts anyone (malicious server, to test client-side verification).
     pub lenient: AtomicBool,
-    /// Remplace mon message d'ouverture (usurpation, pour les tests).
+    /// Replaces my opening message (spoofing, for tests).
     pub hello_override: Mutex<Option<Hello>>,
     pub chunks: MemoryChunkStore,
     pub heads: MemoryHeadStore,
-    /// Hébergement: octets utilisés par propriétaire.
+    /// Hosting: bytes used per owner.
     pub hosted: Mutex<HashMap<MemberId, u64>>,
-    /// Hébergement: chunks et espaces confiés par chaque propriétaire.
+    /// Hosting: chunks and spaces entrusted by each owner.
     pub hosted_chunks: Mutex<HashMap<MemberId, BTreeSet<ChunkId>>>,
     pub hosted_spaces: Mutex<HashMap<MemberId, BTreeSet<SpaceId>>>,
-    /// Fait traîner chaque lecture de morceau de ce nombre de millisecondes (serveur bloqué).
+    /// Delays each piece read by this many milliseconds (stalled server).
     pub stall_ms: AtomicU64,
-    /// Journal des morceaux demandés: (offset, longueur).
+    /// Log of requested pieces: (offset, length).
     pub range_log: Mutex<Vec<(u64, usize)>>,
-    /// Journal des morceaux déposés: (offset, longueur), sondes vides comprises.
+    /// Log of uploaded pieces: (offset, length), empty probes included.
     pub put_log: Mutex<Vec<(u64, usize)>>,
-    /// Altère les octets servis (pair qui ment).
+    /// Corrupts the served bytes (lying peer).
     pub corrupt_chunks: AtomicBool,
-    /// Dépôts en cours (morceaux déjà reçus).
+    /// Uploads in progress (pieces already received).
     pub partials: Mutex<HashMap<(MemberId, ChunkId), Vec<u8>>>,
     pub quota: u64,
     clock: SystemClock,
@@ -107,13 +107,13 @@ impl FakeNode {
             .await
     }
 
-    /// Écoute en IPv6 loopback seulement: ce nœud ne peut joindre un nœud IPv4 que par une
-    /// passerelle (voir `Proxy::bridge`).
+    /// Listens on IPv6 loopback only: this node can only reach an IPv4 node through a gateway
+    /// (see `Proxy::bridge`).
     pub async fn start_v6(self: &Arc<Self>, timeouts: Timeouts) -> Network {
         self.start_on("[::1]:0".parse().unwrap(), timeouts).await
     }
 
-    /// Comme `start_with`/`start_v6`, avec un relais.
+    /// Like `start_with`/`start_v6`, with a relay.
     pub async fn start_relayed(
         self: &Arc<Self>,
         v6: bool,
@@ -142,7 +142,7 @@ impl FakeNode {
         config.listen = vec![listen];
         config.timeouts = timeouts;
         config.relay = relay;
-        // Les tests ne sollicitent pas la vraie box du réseau local.
+        // Tests do not hit the real router on the local network.
         config.portmap = false;
         if std::env::var("AMANA_TEST_CONGESTION").as_deref() == Ok("cubic") {
             config.congestion = amana_net::Congestion::Cubic;
@@ -150,10 +150,10 @@ impl FakeNode {
         Network::start(config, self.clone()).await.unwrap()
     }
 
-    /// Fonde une communauté et y admet les `others` (ils reçoivent la communauté complète).
+    /// Founds a community and admits the `others` (they receive the full community).
     pub fn found_family(self: &Arc<Self>, others: &[&Arc<FakeNode>]) {
         let now = self.clock.now();
-        let mut mine = Community::found(&self.member, "Famille", now).unwrap();
+        let mut mine = Community::found(&self.member, "Family", now).unwrap();
         for other in others {
             let inv = mine.invite(&self.member, now, 3600).unwrap();
             let req = amana_community::JoinRequest::new(&inv, &other.member).unwrap();
@@ -348,7 +348,7 @@ impl Backend for FakeNode {
         let end = offset
             .checked_add(len as u64)
             .filter(|end| *end <= bytes.len() as u64)
-            .ok_or_else(|| BackendError::Invalid("fenêtre hors du chunk".into()))?;
+            .ok_or_else(|| BackendError::Invalid("window outside the chunk".into()))?;
         Ok(Some(amana_net::challenge_proof(
             nonce,
             id,
@@ -392,7 +392,7 @@ impl Backend for FakeNode {
         let partial = partials.entry((*owner, id)).or_default();
         let have = partial.len() as u64;
         if offset != have {
-            // Reprise: on dit où l'on en est.
+            // Resume: say where we currently are.
             return Ok(PutProgress {
                 next_offset: have,
                 complete: false,
@@ -410,7 +410,7 @@ impl Backend for FakeNode {
         let complete = partials.remove(&(*owner, id)).unwrap();
         if !id.matches(&complete) {
             return Err(BackendError::Invalid(
-                "les octets ne correspondent pas à l'identifiant".into(),
+                "the bytes do not match the identifier".into(),
             ));
         }
         self.chunks
@@ -475,7 +475,7 @@ impl Backend for FakeNode {
                 .entry(*owner)
                 .or_default()
                 .insert(head.body.space);
-            // Déjà connu: sans effet.
+            // Already known: no effect.
             if self
                 .heads
                 .get(&head.body.space, &head.hash())
@@ -524,7 +524,7 @@ impl Backend for FakeNode {
     }
 }
 
-/// Un relais local en HTTP clair (le trafic des pairs reste chiffré de bout en bout).
+/// A local relay over plain HTTP (peer traffic stays end-to-end encrypted).
 pub async fn local_relay() -> (iroh_relay::server::Server, String) {
     let mut relay = iroh_relay::server::testing::relay_config();
     relay.tls = None;
@@ -535,7 +535,7 @@ pub async fn local_relay() -> (iroh_relay::server::Server, String) {
     (server, url)
 }
 
-/// Relais local en HTTP clair sur un port imposé (pour le redémarrer à la même adresse).
+/// Local relay over plain HTTP on a fixed port (to restart it at the same address).
 pub async fn local_relay_on(port: u16) -> iroh_relay::server::Server {
     let mut relay = iroh_relay::server::testing::relay_config();
     relay.tls = None;
@@ -545,8 +545,8 @@ pub async fn local_relay_on(port: u16) -> iroh_relay::server::Server {
     iroh_relay::server::Server::spawn(config).await.unwrap()
 }
 
-/// Données pseudo-aléatoires incompressibles (le chiffrement ne l'est pas non plus). Les graines
-/// `2k` et `2k+1` donnent les mêmes octets.
+/// Incompressible pseudo-random data (encryption output is not compressible either). Seeds
+/// `2k` and `2k+1` yield the same bytes.
 pub fn blob(len: usize, seed: u64) -> Vec<u8> {
     let mut state = seed | 1;
     (0..len)

@@ -5,10 +5,10 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::{IdentityError, MemberIdentity};
 
-/// Secret racine d'un membre (256 bits).
+/// A member's root secret (256 bits).
 ///
-/// Toutes les clés d'identité en dérivent: la perdre, c'est perdre l'identité. Elle se
-/// sauvegarde sous forme de 24 mots (BIP39, anglais), à conserver hors ligne.
+/// All identity keys derive from it: losing it means losing the identity. It is
+/// backed up as 24 words (BIP39, English), to be kept offline.
 #[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct MemberSeed([u8; 32]);
 
@@ -21,14 +21,14 @@ impl MemberSeed {
         Self(bytes)
     }
 
-    /// Phrase de récupération de 24 mots. À afficher une fois, jamais à journaliser.
+    /// 24-word recovery phrase. Display once, never log.
     pub fn to_mnemonic(&self) -> String {
         bip39::Mnemonic::from_entropy(&self.0)
-            .expect("32 octets donnent une phrase BIP39 valide")
+            .expect("32 bytes yield a valid BIP39 phrase")
             .to_string()
     }
 
-    /// Reconstruit la graine depuis la phrase de 24 mots (somme de contrôle vérifiée).
+    /// Rebuilds the seed from the 24-word phrase (checksum verified).
     pub fn from_mnemonic(phrase: &str) -> Result<Self, IdentityError> {
         let mnemonic =
             bip39::Mnemonic::parse(phrase).map_err(|_| IdentityError::InvalidMnemonic)?;
@@ -38,7 +38,7 @@ impl MemberSeed {
         result.map(Self).map_err(|_| IdentityError::InvalidMnemonic)
     }
 
-    /// Dérive les clés d'identité du membre.
+    /// Derives the member's identity keys.
     pub fn identity(&self) -> MemberIdentity {
         MemberIdentity::from_seed(self)
     }
@@ -47,10 +47,10 @@ impl MemberSeed {
         &self.0
     }
 
-    /// Accès aux octets de la graine, pour la chiffrer dans le coffre local.
+    /// Access to the seed bytes, to encrypt it in the local vault.
     ///
-    /// À réserver au stockage chiffré par phrase secrète: ne jamais journaliser ni
-    /// transmettre ces octets.
+    /// Reserve for storage encrypted with a passphrase: never log or
+    /// transmit these bytes.
     pub fn expose_secret(&self) -> &[u8; 32] {
         &self.0
     }
@@ -58,7 +58,7 @@ impl MemberSeed {
 
 impl fmt::Debug for MemberSeed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("MemberSeed(<masquée>)")
+        f.write_str("MemberSeed(<redacted>)")
     }
 }
 
@@ -78,10 +78,10 @@ mod tests {
     #[test]
     fn invalid_phrases_are_rejected() {
         assert_eq!(
-            MemberSeed::from_mnemonic("pas une phrase valide").err(),
+            MemberSeed::from_mnemonic("not a valid phrase").err(),
             Some(IdentityError::InvalidMnemonic)
         );
-        // 12 mots valides: longueur différente de 24.
+        // 12 valid words: length differs from 24.
         let short = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
         assert_eq!(
             MemberSeed::from_mnemonic(short).err(),

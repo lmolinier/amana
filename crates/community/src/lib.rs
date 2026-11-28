@@ -1,31 +1,30 @@
-//! Contexte **Community**: le cercle de confiance.
+//! Contexte **Community**: the circle of trust.
 //!
-//! Une communauté décide *qui a le droit d'héberger et d'échanger des chunks*. Elle ne
-//! donne aucun accès aux données: celui-ci passe par les clés d'espaces (contexte
-//! Library).
+//! A community decides *who may host and exchange chunks*. It grants no
+//! access to data: that goes through space keys (Library context).
 //!
-//! # Modèle de confiance
+//! # Trust model
 //!
-//! - Le **fondateur** est la racine de confiance (comme une autorité de certification).
-//!   L'identifiant de la communauté est calculé depuis sa clé publique, le nom et un
-//!   nonce: on ne peut pas le falsifier sans changer d'identifiant.
-//! - Le fondateur nomme les **administrateurs**. Un administrateur peut inviter,
-//!   admettre et retirer des membres ordinaires. Seul le fondateur retire un
-//!   administrateur, et personne ne retire le fondateur.
-//! - Chaque membre détient un [`MembershipCert`] signé par un administrateur. Les pairs se
-//!   vérifient entre eux avec [`Community::authorize_peer`], sans serveur central.
-//! - Les révocations sont **monotones**: une clé révoquée ne peut pas revenir.
+//! - The **founder** is the root of trust (like a certificate authority).
+//!   The community identifier is computed from the founder's public key, the name and a
+//!   nonce: it cannot be forged without changing the identifier.
+//! - The founder appoints the **admins**. An admin can invite,
+//!   admit and remove ordinary members. Only the founder removes an
+//!   admin, and nobody removes the founder.
+//! - Each member holds a [`MembershipCert`] signed by an admin. Peers
+//!   verify each other with [`Community::authorize_peer`], with no central server.
+//! - Revocations are **monotonic**: a revoked key cannot come back.
 //!
 //! # Invitation
 //!
-//! 1. Un administrateur crée une [`Invitation`] (jeton secret à usage unique, à transmettre
-//!    hors bande, par exemple en QR).
-//! 2. Le futur membre répond par une [`JoinRequest`] qui prouve la connaissance du jeton
-//!    et la possession de sa clé.
-//! 3. L'administrateur compare l'empreinte du demandeur
-//!    ([`amana_identity::MemberPublic::fingerprint`]) avec celle annoncée à voix haute
-//!    ou par QR, puis appelle [`Community::admit`].
-//! 4. Le nouveau membre vérifie le certificat reçu avec [`Community::join`].
+//! 1. An admin creates an [`Invitation`] (single-use secret token, to be passed
+//!    out of band, for example as a QR code).
+//! 2. The prospective member replies with a [`JoinRequest`] that proves knowledge of the token
+//!    and possession of their key.
+//! 3. The admin compares the applicant's fingerprint
+//!    ([`amana_identity::MemberPublic::fingerprint`]) with the one announced aloud
+//!    or via QR, then calls [`Community::admit`].
+//! 4. The new member verifies the received certificate with [`Community::join`].
 
 mod community;
 mod error;

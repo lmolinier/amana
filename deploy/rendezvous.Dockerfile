@@ -1,4 +1,4 @@
-# Service de rendez-vous d'Amana. Contexte de construction: la racine du dépôt.
+# Amana rendezvous service. Build context: the repository root.
 FROM rust:1-bookworm AS build
 WORKDIR /src
 COPY . .

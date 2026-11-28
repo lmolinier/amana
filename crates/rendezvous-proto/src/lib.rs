@@ -1,22 +1,19 @@
-//! Protocole du service de rendez-vous: ce que les nœuds et le serveur échangent, et comment les
-//! requêtes sont authentifiées. Aucune entrée-sortie: le serveur et le client en dépendent tous
-//! deux.
+//! Rendezvous service protocol: what nodes and the server exchange, and how requests are
+//! authenticated. No I/O: the server and the client both depend on it.
 //!
-//! # Ce que le service est, et n'est pas
+//! # What the service is, and is not
 //!
-//! Un **annuaire de routes**: « où joindre en ce moment les appareils de ce membre ». Il n'est
-//! **pas** une racine de confiance. Une route ne contient que des indications (adresses, relais) et
-//! un certificat d'appareil signé par le membre; le client revérifie tout, et la connexion
-//! elle-même (QUIC, clé de l'appareil) authentifie le pair. Un serveur malveillant peut donc
-//! refuser de répondre ou donner de mauvaises adresses, jamais faire passer un appareil pour un
-//! autre.
+//! A **route directory**: "where to currently reach this member's devices". It is **not** a root
+//! of trust. A route only contains hints (addresses, relay) and a device certificate signed by the
+//! member; the client re-verifies everything, and the connection itself (QUIC, device key)
+//! authenticates the peer. A malicious server can therefore refuse to answer or give wrong
+//! addresses, but never make one device pass for another.
 //!
-//! # Authentification
+//! # Authentication
 //!
-//! Chaque requête est signée par la clé du **membre** (Ed25519), avec un horodatage et un nonce
-//! (rejeu refusé côté serveur). Le membre est identifié par sa clé publique: pas de compte à
-//! créer, pas de mot de passe. La connexion sociale viendra se *lier* à cette clé; elle ne la
-//! remplace pas.
+//! Each request is signed by the **member** key (Ed25519), with a timestamp and a nonce (replay
+//! is refused server-side). The member is identified by its public key: no account to create, no
+//! password. Social login will *link* to this key; it will not replace it.
 
 use amana_crypto::{Signature, VerifyingKey};
 use amana_identity::{DeviceCert, MemberId, MemberIdentity};
@@ -27,20 +24,20 @@ use serde::{Deserialize, Serialize};
 pub const API_VERSION: u16 = 1;
 const CONTEXT: &str = "amana/rendezvous/v1";
 
-/// Écart d'horloge toléré entre le client et le serveur.
+/// Clock skew tolerated between the client and the server.
 pub const MAX_CLOCK_SKEW_SECS: u64 = 120;
-/// Durée de validité d'une route publiée: le client la republie avant.
+/// Validity period of a published route: the client republishes before it expires.
 pub const ROUTE_TTL_SECS: u64 = 900;
-/// Appareils qu'un membre peut publier.
+/// Devices a member may publish.
 pub const MAX_DEVICES: usize = 8;
-/// Adresses par route.
+/// Addresses per route.
 pub const MAX_ADDRS: usize = 8;
 pub const MAX_URL_LEN: usize = 256;
-/// Taille maximale d'un corps de requête.
+/// Maximum size of a request body.
 pub const MAX_BODY_BYTES: usize = 16 * 1024;
 
-/// Opération demandée (liée à la signature: une signature de publication ne peut pas être rejouée
-/// comme une recherche).
+/// Requested operation (bound to the signature: a publish signature cannot be replayed as a
+/// lookup).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Op {
     Publish,
@@ -56,31 +53,31 @@ impl Op {
     }
 }
 
-/// Une requête signée.
+/// A signed request.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Envelope {
-    /// Clé publique du membre, en hexadécimal.
+    /// Member's public key, hex-encoded.
     pub member: String,
-    /// Horodatage du client (secondes Unix).
+    /// Client timestamp (Unix seconds).
     pub ts: u64,
-    /// 16 octets aléatoires, en hexadécimal: chaque requête en a un neuf.
+    /// 16 random bytes, hex-encoded: each request has a fresh one.
     pub nonce: String,
-    /// Corps de la requête (postcard), en base64 sans remplissage.
+    /// Request body (postcard), base64 without padding.
     pub body: String,
-    /// Signature Ed25519, en hexadécimal.
+    /// Ed25519 signature, hex-encoded.
     pub sig: String,
 }
 
-/// Une route: comment joindre un appareil du membre.
+/// A route: how to reach one of the member's devices.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Route {
-    /// Prouve (signature du membre) que cet appareil agit pour lui.
+    /// Proves (member signature) that this device acts for the member.
     pub cert: DeviceCert,
-    /// Relais à utiliser (`https://relais.exemple.org`), s'il y en a un.
+    /// Relay to use (`https://relay.example.org`), if any.
     pub relay: Option<String>,
-    /// Adresses directes connues (`ip:port`).
+    /// Known direct addresses (`ip:port`).
     pub addrs: Vec<String>,
-    /// Quand l'appareil a publié cette route (secondes Unix).
+    /// When the device published this route (Unix seconds).
     pub published_at: u64,
 }
 
@@ -91,7 +88,7 @@ pub struct PublishRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LookupRequest {
-    /// Membre recherché (clé publique en hexadécimal).
+    /// Member being looked up (public key, hex-encoded).
     pub member: String,
 }
 
@@ -103,11 +100,11 @@ pub struct LookupResponse {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PublishResponse {
     pub accepted: usize,
-    /// Durée pendant laquelle la route reste servie.
+    /// How long the route keeps being served.
     pub ttl_secs: u64,
 }
 
-/// Erreur renvoyée par le serveur.
+/// Error returned by the server.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiError {
     pub code: ErrorCode,
@@ -117,28 +114,28 @@ pub struct ApiError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ErrorCode {
-    /// Requête mal formée ou hors limites.
+    /// Malformed or out-of-bounds request.
     Invalid,
-    /// Signature, horodatage ou nonce refusés.
+    /// Signature, timestamp or nonce refused.
     Unauthorized,
-    /// Trop de requêtes.
+    /// Too many requests.
     RateLimited,
-    /// Le serveur est plein ou le membre a atteint son quota.
+    /// The server is full or the member has reached its quota.
     QuotaExceeded,
-    /// Le membre n'est pas admis sur ce serveur.
+    /// The member is not admitted on this server.
     Forbidden,
     Internal,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ProtoError {
-    #[error("requête mal formée: {0}")]
+    #[error("malformed request: {0}")]
     Malformed(&'static str),
-    #[error("horloge trop éloignée (plus de {MAX_CLOCK_SKEW_SECS} s)")]
+    #[error("clock too far off (more than {MAX_CLOCK_SKEW_SECS} s)")]
     ClockSkew,
-    #[error("signature invalide")]
+    #[error("invalid signature")]
     BadSignature,
-    #[error("route invalide: {0}")]
+    #[error("invalid route: {0}")]
     InvalidRoute(&'static str),
 }
 
@@ -150,13 +147,13 @@ pub fn member_from_hex(text: &str) -> Result<MemberId, ProtoError> {
     let bytes: [u8; 32] = hex::decode(text)
         .ok()
         .and_then(|v| v.try_into().ok())
-        .ok_or(ProtoError::Malformed("identifiant de membre"))?;
+        .ok_or(ProtoError::Malformed("member identifier"))?;
     Ok(MemberId::from_verifying_key(VerifyingKey::from_bytes(
         bytes,
     )))
 }
 
-/// Octets signés: tout ce qui change le sens de la requête y est lié.
+/// Signed bytes: everything that changes the meaning of the request is bound to them.
 fn signed_bytes(op: Op, member: &MemberId, ts: u64, nonce: &[u8; 16], body: &[u8]) -> Vec<u8> {
     canonical::encode(&(
         CONTEXT,
@@ -166,10 +163,10 @@ fn signed_bytes(op: Op, member: &MemberId, ts: u64, nonce: &[u8; 16], body: &[u8
         nonce.to_vec(),
         body.to_vec(),
     ))
-    .expect("encodage de valeurs simples")
+    .expect("encoding of simple values")
 }
 
-/// Signe une requête. `nonce` doit être neuf pour chaque requête.
+/// Signs a request. `nonce` must be fresh for each request.
 pub fn seal<T: Serialize>(
     identity: &MemberIdentity,
     op: Op,
@@ -177,7 +174,7 @@ pub fn seal<T: Serialize>(
     now: Timestamp,
     nonce: [u8; 16],
 ) -> Envelope {
-    let body = canonical::encode(request).expect("encodage de la requête");
+    let body = canonical::encode(request).expect("request encoding");
     let member = identity.id();
     let ts = now.as_secs();
     let sig = identity.sign(CONTEXT, &signed_bytes(op, &member, ts, &nonce, &body));
@@ -190,8 +187,8 @@ pub fn seal<T: Serialize>(
     }
 }
 
-/// Une requête dont la signature et l'horodatage sont vérifiés (le rejeu se vérifie à part,
-/// avec le nonce).
+/// A request whose signature and timestamp have been verified (replay is checked separately,
+/// using the nonce).
 #[derive(Debug, Clone)]
 pub struct Verified {
     pub member: MemberId,
@@ -201,14 +198,14 @@ pub struct Verified {
 
 impl Verified {
     pub fn decode<T: for<'de> Deserialize<'de>>(&self) -> Result<T, ProtoError> {
-        canonical::decode(&self.body).map_err(|_| ProtoError::Malformed("corps"))
+        canonical::decode(&self.body).map_err(|_| ProtoError::Malformed("body"))
     }
 }
 
-/// Vérifie l'enveloppe: forme, taille, horloge, signature.
+/// Verifies the envelope: shape, size, clock, signature.
 pub fn open(envelope: &Envelope, op: Op, now: Timestamp) -> Result<Verified, ProtoError> {
     if envelope.body.len() > MAX_BODY_BYTES * 2 {
-        return Err(ProtoError::Malformed("corps trop gros"));
+        return Err(ProtoError::Malformed("body too large"));
     }
     let member = member_from_hex(&envelope.member)?;
     let nonce: [u8; 16] = hex::decode(&envelope.nonce)
@@ -217,9 +214,9 @@ pub fn open(envelope: &Envelope, op: Op, now: Timestamp) -> Result<Verified, Pro
         .ok_or(ProtoError::Malformed("nonce"))?;
     let body = URL_SAFE_NO_PAD
         .decode(&envelope.body)
-        .map_err(|_| ProtoError::Malformed("corps (base64)"))?;
+        .map_err(|_| ProtoError::Malformed("body (base64)"))?;
     if body.len() > MAX_BODY_BYTES {
-        return Err(ProtoError::Malformed("corps trop gros"));
+        return Err(ProtoError::Malformed("body too large"));
     }
     let skew = now.as_secs().abs_diff(envelope.ts);
     if skew > MAX_CLOCK_SKEW_SECS {
@@ -245,37 +242,37 @@ pub fn open(envelope: &Envelope, op: Op, now: Timestamp) -> Result<Verified, Pro
 }
 
 impl Route {
-    /// La route est-elle recevable pour ce membre à cet instant ? Le certificat doit être valide et
-    /// signé par `member`; les champs libres sont bornés.
+    /// Is the route acceptable for this member at this instant? The certificate must be valid and
+    /// signed by `member`; free-form fields are bounded.
     pub fn validate(&self, member: &MemberId, now: Timestamp) -> Result<(), ProtoError> {
         self.cert
             .verify(now)
-            .map_err(|_| ProtoError::InvalidRoute("certificat d'appareil"))?;
+            .map_err(|_| ProtoError::InvalidRoute("device certificate"))?;
         if self.cert.body.member != *member {
             return Err(ProtoError::InvalidRoute(
-                "le certificat est celui d'un autre membre",
+                "the certificate belongs to another member",
             ));
         }
         if self.addrs.len() > MAX_ADDRS {
-            return Err(ProtoError::InvalidRoute("trop d'adresses"));
+            return Err(ProtoError::InvalidRoute("too many addresses"));
         }
         if self
             .addrs
             .iter()
             .any(|a| a.parse::<std::net::SocketAddr>().is_err())
         {
-            return Err(ProtoError::InvalidRoute("adresse illisible"));
+            return Err(ProtoError::InvalidRoute("unreadable address"));
         }
         if let Some(url) = &self.relay {
             let ok = url.len() <= MAX_URL_LEN
                 && (url.starts_with("https://") || url.starts_with("http://"))
                 && url.chars().all(|c| c.is_ascii_graphic());
             if !ok {
-                return Err(ProtoError::InvalidRoute("URL du relais"));
+                return Err(ProtoError::InvalidRoute("relay URL"));
             }
         }
         if now.as_secs().abs_diff(self.published_at) > MAX_CLOCK_SKEW_SECS + ROUTE_TTL_SECS {
-            return Err(ProtoError::InvalidRoute("date de publication"));
+            return Err(ProtoError::InvalidRoute("publication date"));
         }
         Ok(())
     }
@@ -321,12 +318,12 @@ mod tests {
         let bob = MemberSeed::generate().identity();
         let req = LookupRequest { member: "x".into() };
         let env = seal(&alice, Op::Lookup, &req, now(), [1; 16]);
-        // Une autre opération: refusée (pas de rejeu d'une requête comme une autre).
+        // Another operation: refused (a request cannot be replayed as another).
         assert_eq!(
             open(&env, Op::Publish, now()).unwrap_err(),
             ProtoError::BadSignature
         );
-        // Un autre membre, un autre horodatage, un autre nonce, un autre corps.
+        // Another member, another timestamp, another nonce, another body.
         let mut e = env.clone();
         e.member = member_to_hex(&bob.id());
         assert_eq!(
@@ -358,7 +355,7 @@ mod tests {
             open(&e, Op::Lookup, now()).unwrap_err(),
             ProtoError::BadSignature
         );
-        // Une signature d'un autre membre.
+        // A signature from another member.
         let mut e = env;
         e.sig = seal(&bob, Op::Lookup, &req, now(), [1; 16]).sig;
         assert_eq!(
@@ -394,7 +391,7 @@ mod tests {
             |e: &mut Envelope| e.member = "ab".repeat(31),
             |e: &mut Envelope| e.nonce = "00".into(),
             |e: &mut Envelope| e.sig = "00".repeat(63),
-            |e: &mut Envelope| e.body = "!!pas du base64!!".into(),
+            |e: &mut Envelope| e.body = "!!not base64!!".into(),
             |e: &mut Envelope| e.body = "a".repeat(MAX_BODY_BYTES * 3),
         ] {
             let mut e = env.clone();
@@ -412,16 +409,16 @@ mod tests {
         let mallory = MemberSeed::generate().identity();
         let good = route(&alice, now().as_secs());
         assert!(good.validate(&alice.id(), now()).is_ok());
-        // Le certificat d'un autre membre.
+        // Another member's certificate.
         assert!(matches!(
             route(&mallory, now().as_secs()).validate(&alice.id(), now()),
-            Err(ProtoError::InvalidRoute(m)) if m.contains("autre membre")
+            Err(ProtoError::InvalidRoute(m)) if m.contains("another member")
         ));
-        // Certificat falsifié.
+        // Forged certificate.
         let mut forged = good.clone();
         forged.cert.body.name = "pirate".into();
         assert!(forged.validate(&alice.id(), now()).is_err());
-        // Certificat expiré.
+        // Expired certificate.
         let mut r = good.clone();
         r.cert = alice
             .certify_device(r.cert.body.device, "nas", Timestamp::from_secs(1), Some(10))
@@ -439,7 +436,7 @@ mod tests {
             assert!(r.validate(&alice.id(), now()).is_err());
         };
         bad(|r| r.addrs = vec!["1.2.3.4:1".into(); MAX_ADDRS + 1]);
-        bad(|r| r.addrs = vec!["pas une adresse".into()]);
+        bad(|r| r.addrs = vec!["not an address".into()]);
         bad(|r| r.relay = Some("ftp://relay".into()));
         bad(|r| r.relay = Some(format!("https://{}", "a".repeat(MAX_URL_LEN))));
         bad(|r| r.relay = Some("https://re lay".into()));

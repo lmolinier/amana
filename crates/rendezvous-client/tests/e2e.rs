@@ -1,4 +1,4 @@
-//! Client et serveur réels, par HTTP, sur la boucle locale.
+//! Real client and server, over HTTP, on the loopback interface.
 
 use std::{
     io::{Read, Write},
@@ -86,8 +86,8 @@ fn route(member: &MemberIdentity, addr: &str) -> Route {
     }
 }
 
-/// POST brut, pour tester ce que le client n'enverrait jamais. `Err` si le serveur a coupé la
-/// connexion avant la fin de l'envoi (il a le droit de refuser un corps démesuré sans le lire).
+/// Raw POST, to test what the client would never send. `Err` if the server cut the connection
+/// before the end of the upload (it is allowed to refuse an oversized body without reading it).
 fn try_post(
     base: &str,
     path: &str,
@@ -148,13 +148,13 @@ fn the_server_answers_errors_with_clear_codes() {
         .publish(&alice, vec![route(&alice, "1.1.1.1:1")], now())
         .unwrap();
 
-    // Recherche par un inconnu.
+    // Lookup by a stranger.
     let err = client.lookup(&stranger, &alice.id(), now()).unwrap_err();
     assert!(
         matches!(&err, ClientError::Api(a) if a.code == ErrorCode::Forbidden),
         "{err}"
     );
-    // Horloge fausse côté client.
+    // Wrong clock on the client side.
     let skewed = Timestamp::from_secs(now().as_secs() - 3600);
     let err = client
         .publish(&alice, vec![route(&alice, "1.1.1.1:1")], skewed)
@@ -163,7 +163,7 @@ fn the_server_answers_errors_with_clear_codes() {
         matches!(&err, ClientError::Api(a) if a.code == ErrorCode::Unauthorized),
         "{err}"
     );
-    // Route d'un autre membre.
+    // Route of another member.
     let err = client
         .publish(&stranger, vec![route(&alice, "1.1.1.1:1")], now())
         .unwrap_err();
@@ -189,21 +189,21 @@ fn replays_malformed_and_oversized_requests_are_refused_over_http() {
     let json = serde_json::to_string(&env).unwrap();
     assert_eq!(post(&server.url(), "/v1/routes/publish", &json, &[]).0, 200);
     let (status, body) = post(&server.url(), "/v1/routes/publish", &json, &[]);
-    assert_eq!(status, 401, "rejeu: {body}");
+    assert_eq!(status, 401, "replay: {body}");
     assert!(body.contains("unauthorized"), "{body}");
 
-    // JSON invalide, champ manquant, route inconnue, méthode inconnue.
-    assert!(post(&server.url(), "/v1/routes/publish", "pas du json", &[]).0 >= 400);
+    // Invalid JSON, missing field, unknown route.
+    assert!(post(&server.url(), "/v1/routes/publish", "not json", &[]).0 >= 400);
     assert!(post(&server.url(), "/v1/routes/publish", "{}", &[]).0 >= 400);
-    assert_eq!(post(&server.url(), "/v1/inconnue", "{}", &[]).0, 404);
-    // Corps démesuré: refusé avant d'être lu en entier.
+    assert_eq!(post(&server.url(), "/v1/unknown", "{}", &[]).0, 404);
+    // Oversized body: refused before being read in full.
     let big = format!("{{\"member\":\"{}\"}}", "a".repeat(200_000));
     match try_post(&server.url(), "/v1/routes/lookup", &big, &[]) {
         Ok((status, _)) => assert_eq!(status, 413),
-        // Le serveur a refusé sans tout lire et fermé la connexion: tout aussi correct.
-        Err(e) => assert!(matches!(e, ureq::Error::Io(_)), "erreur inattendue: {e}"),
+        // The server refused without reading everything and closed the connection: just as correct.
+        Err(e) => assert!(matches!(e, ureq::Error::Io(_)), "unexpected error: {e}"),
     }
-    // L'état de santé répond.
+    // The health check answers.
     let mut resp = ureq::get(&format!("{}/healthz", server.url()))
         .call()
         .unwrap();
@@ -216,7 +216,7 @@ fn rate_limits_are_enforced_over_http_and_proxy_headers_are_ignored_unless_trust
         ip_rate_per_minute: 4,
         ..Config::default()
     };
-    // Sans confiance dans le proxy: X-Forwarded-For est ignoré, l'adresse vue est 127.0.0.1.
+    // Without trusting the proxy: X-Forwarded-For is ignored, the address seen is 127.0.0.1.
     let server = Server::start(cfg(), false);
     let mut limited = false;
     for i in 0..8 {
@@ -232,13 +232,10 @@ fn rate_limits_are_enforced_over_http_and_proxy_headers_are_ignored_unless_trust
             limited = true;
         }
     }
-    assert!(
-        limited,
-        "usurper une adresse ne doit pas contourner la limite"
-    );
+    assert!(limited, "spoofing an address must not bypass the limit");
     drop(server);
 
-    // Avec confiance: chaque client derrière le proxy a sa propre limite.
+    // With trust: each client behind the proxy has its own limit.
     let server = Server::start(cfg(), true);
     for i in 0..8 {
         let ip = format!("10.0.0.{i}");
@@ -248,7 +245,7 @@ fn rate_limits_are_enforced_over_http_and_proxy_headers_are_ignored_unless_trust
             "{}",
             &[("x-forwarded-for", &ip)],
         );
-        assert_ne!(status, 429, "client {i} limité à tort");
+        assert_ne!(status, 429, "client {i} wrongly limited");
     }
     let mut limited = false;
     for _ in 0..8 {
@@ -283,7 +280,7 @@ fn an_unreachable_server_is_a_clear_prompt_error() {
     assert!(t.elapsed() < Duration::from_secs(5));
 }
 
-/// Un faux serveur qui renvoie ce qu'on lui dit, une seule fois.
+/// A fake server that returns whatever it is told to, once.
 fn fake_server(json: String) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
@@ -306,14 +303,14 @@ fn fake_server(json: String) -> String {
 fn a_lying_server_cannot_make_the_client_accept_someone_elses_device() {
     let (alice, mallory, bob) = (person(), person(), person());
     let good = route(&alice, "1.1.1.1:1");
-    let others = route(&mallory, "6.6.6.6:6"); // certificat d'un autre membre
+    let others = route(&mallory, "6.6.6.6:6"); // certificate of another member
     let mut forged = route(&alice, "2.2.2.2:2");
-    forged.cert.body.name = "pirate".into(); // certificat altéré
+    forged.cert.body.name = "pirate".into(); // tampered certificate
     let expired = {
         let mut r = route(&alice, "3.3.3.3:3");
         let d = DeviceIdentity::generate();
         r.cert = alice
-            .certify_device(d.id(), "vieux", Timestamp::from_secs(1), Some(10))
+            .certify_device(d.id(), "old", Timestamp::from_secs(1), Some(10))
             .unwrap();
         r
     };
@@ -322,13 +319,13 @@ fn a_lying_server_cannot_make_the_client_accept_someone_elses_device() {
     };
     let url = fake_server(serde_json::to_string(&response).unwrap());
     let found = Client::new(&url).lookup(&bob, &alice.id(), now()).unwrap();
-    assert_eq!(found, vec![good], "seule la route authentique survit");
+    assert_eq!(found, vec![good], "only the authentic route survives");
 }
 
 #[test]
 fn garbage_from_the_server_is_a_protocol_error_not_a_crash() {
     let bob = person();
-    for body in ["pas du json", "{\"routes\": 5}", ""] {
+    for body in ["not json", "{\"routes\": 5}", ""] {
         let url = fake_server(body.to_string());
         let err = Client::new(&url)
             .lookup(&bob, &person().id(), now())

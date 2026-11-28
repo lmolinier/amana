@@ -5,37 +5,37 @@ use crate::{head::HeadStoreError, Epoch};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LibraryError {
-    #[error("chemin invalide: {0}")]
+    #[error("invalid path: {0}")]
     InvalidPath(String),
-    #[error("introuvable: {0}")]
+    #[error("not found: {0}")]
     NotFound(String),
-    #[error("ce n'est pas un fichier: {0}")]
+    #[error("not a file: {0}")]
     NotAFile(String),
-    #[error("ce n'est pas un dossier: {0}")]
+    #[error("not a directory: {0}")]
     NotADirectory(String),
-    #[error("un dossier existe déjà à cet emplacement: {0}")]
+    #[error("a directory already exists at this location: {0}")]
     IsADirectory(String),
-    #[error("seul le propriétaire de l'espace peut écrire")]
+    #[error("only the space owner can write")]
     NotOwner,
-    #[error("clé de l'époque {0:?} absente: ces données ne vous sont pas accessibles")]
+    #[error("key for epoch {0:?} missing: this data is not accessible to you")]
     MissingKey(Epoch),
-    #[error("ce document concerne un autre espace")]
+    #[error("this document belongs to another space")]
     WrongSpace,
-    #[error("ce partage ne vous est pas destiné")]
+    #[error("this grant is not meant for you")]
     GrantNotForYou,
-    #[error("partage invalide")]
+    #[error("invalid grant")]
     InvalidGrant,
-    #[error("lecteur inconnu")]
+    #[error("unknown reader")]
     UnknownReader,
-    #[error("head invalide")]
+    #[error("invalid head")]
     InvalidHead,
-    #[error("conflit: l'espace a changé entre-temps, réessayez")]
+    #[error("conflict: the space changed in the meantime, try again")]
     Conflict,
-    #[error("données corrompues: {0}")]
+    #[error("corrupted data: {0}")]
     Corrupted(String),
-    #[error("paramètres de découpage invalides")]
+    #[error("invalid chunking parameters")]
     InvalidChunking,
-    #[error("sérialisation impossible")]
+    #[error("serialization failed")]
     Encoding,
     #[error(transparent)]
     Crypto(#[from] CryptoError),
@@ -43,7 +43,7 @@ pub enum LibraryError {
     Storage(#[from] StorageError),
     #[error(transparent)]
     HeadStore(HeadStoreError),
-    #[error("erreur d'entrée-sortie: {0}")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
 

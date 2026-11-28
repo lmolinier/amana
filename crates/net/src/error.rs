@@ -2,27 +2,27 @@ use crate::{wire::ErrorKind, AuthError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum NetError {
-    #[error("connexion impossible: {0}")]
+    #[error("connection failed: {0}")]
     Connect(String),
-    #[error("erreur de protocole: {0}")]
+    #[error("protocol error: {0}")]
     Protocol(String),
-    /// Le pair a répondu par une erreur.
-    #[error("refusé par le pair ({kind:?}): {message}")]
+    /// The peer answered with an error.
+    #[error("rejected by the peer ({kind:?}): {message}")]
     Remote { kind: ErrorKind, message: String },
-    #[error("pair non autorisé: {0}")]
+    #[error("peer not authorized: {0}")]
     Auth(#[from] AuthError),
-    #[error("message trop volumineux")]
+    #[error("message too large")]
     TooLarge,
-    #[error("délai dépassé")]
+    #[error("timeout")]
     Timeout,
-    #[error("le pair a renvoyé des octets qui ne correspondent pas à l'identifiant demandé")]
+    #[error("the peer returned bytes that do not match the requested identifier")]
     HashMismatch,
-    #[error("erreur d'entrée-sortie: {0}")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
 }
 
 impl NetError {
-    /// Le pair nous a-t-il refusé faute de droits ?
+    /// Did the peer refuse us for lack of rights?
     pub fn is_not_authorized(&self) -> bool {
         matches!(
             self,

@@ -13,7 +13,7 @@ use crate::LibraryError;
 const CTX_GRANT: &str = "amana/v1/grant";
 const GRANT_INFO: &[u8] = b"amana/v1/grant";
 
-/// Identifiant d'un espace.
+/// Identifier of a space.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SpaceId(Hash);
 
@@ -22,7 +22,7 @@ impl SpaceId {
         &self.0
     }
 
-    /// Reconstruit un identifiant lu depuis un stockage (nom de répertoire, message…).
+    /// Rebuilds an identifier read from storage (directory name, message...).
     pub const fn from_hash(hash: Hash) -> Self {
         Self(hash)
     }
@@ -40,7 +40,7 @@ impl fmt::Display for SpaceId {
     }
 }
 
-/// Époque de clé: elle augmente à chaque rotation (retrait d'un lecteur).
+/// Key epoch: it increases on each rotation (removal of a reader).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Epoch(u32);
 
@@ -64,34 +64,34 @@ impl Epoch {
     }
 }
 
-/// Droit d'un destinataire sur un espace. Seule la lecture existe pour l'instant.
+/// Right of a recipient on a space. Only reading exists for now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SpaceRole {
     Reader,
 }
 
-/// Quelles époques de clés remettre au destinataire ?
+/// Which key epochs to hand to the recipient?
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HistoryAccess {
-    /// Seulement l'époque courante: le destinataire ne lit pas le passé chiffré avec
-    /// d'anciennes clés.
+    /// Only the current epoch: the recipient cannot read the past encrypted with older
+    /// keys.
     CurrentOnly,
-    /// Toutes les époques: le destinataire lit tout l'historique.
+    /// All epochs: the recipient reads the whole history.
     FullHistory,
 }
 
-/// Résultat d'une rotation de clé.
+/// Result of a key rotation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rotation {
     pub new_epoch: Epoch,
-    /// Lecteurs restants, à qui il faut émettre un nouveau [`Grant`].
+    /// Remaining readers, to whom a new [`Grant`] must be issued.
     pub remaining_readers: Vec<MemberPublic>,
 }
 
-/// Agrégat **Space**: identité de l'espace et clés dont on dispose.
+/// **Space** aggregate: the space's identity and the keys we hold.
 ///
-/// Le propriétaire détient toutes les époques. Un lecteur détient celles que son
-/// [`Grant`] contient. **Contient des clés secrètes**: à ne conserver que chiffré.
+/// The owner holds all epochs. A reader holds those their [`Grant`] contains. **Contains
+/// secret keys**: only to be stored encrypted.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Space {
     id: SpaceId,
@@ -102,10 +102,10 @@ pub struct Space {
 }
 
 impl Space {
-    /// Crée un espace dont `owner` est propriétaire, à l'époque 0.
+    /// Creates a space owned by `owner`, at epoch 0.
     ///
-    /// Les clés d'époque sont dérivées de l'identité du propriétaire
-    /// ([`MemberIdentity::derive_space_key`]): voir [`Space::recover`].
+    /// Epoch keys are derived from the owner's identity
+    /// ([`MemberIdentity::derive_space_key`]): see [`Space::recover`].
     pub fn create(owner: &MemberIdentity) -> Self {
         let id = SpaceId(Hash::of_parts(&[
             b"amana/v1/space",
@@ -115,10 +115,10 @@ impl Space {
         Self::recover(owner, id, Epoch::FIRST)
     }
 
-    /// Reconstruit un espace dont on est propriétaire à partir de l'identité seule.
+    /// Rebuilds a space we own from the identity alone.
     ///
-    /// `id` et `current` se lisent dans les heads de l'espace (publics et signés). Les
-    /// lecteurs ne sont pas retrouvés: à ré-inviter ou à reprendre de la communauté.
+    /// `id` and `current` can be read from the space's heads (public and signed). Readers
+    /// are not recovered: re-invite them or take them over from the community.
     pub fn recover(owner: &MemberIdentity, id: SpaceId, current: Epoch) -> Self {
         let keys = (0..=current.0)
             .map(|e| (Epoch(e), owner.derive_space_key(id.0.as_bytes(), e)))
@@ -148,7 +148,7 @@ impl Space {
         self.owner == *member
     }
 
-    /// Lecteurs connus (renseigné seulement chez le propriétaire).
+    /// Known readers (only populated at the owner).
     pub fn readers(&self) -> impl Iterator<Item = MemberPublic> + '_ {
         self.readers.iter().map(|(id, exchange)| MemberPublic {
             id: *id,
@@ -163,11 +163,11 @@ impl Space {
     pub(crate) fn current_key(&self) -> &SymmetricKey {
         self.keys
             .get(&self.current)
-            .expect("l'époque courante a toujours sa clé")
+            .expect("the current epoch always has its key")
     }
 
-    /// Chiffre un objet de l'espace avec la clé courante.
-    /// Sortie: `époque (4 octets) || nonce || chiffré`.
+    /// Encrypts a space object with the current key.
+    /// Output: `epoch (4 bytes) || nonce || ciphertext`.
     pub(crate) fn seal_object(&self, kind: &[u8], plaintext: &[u8]) -> Vec<u8> {
         let sealed = aead::seal(
             self.current_key(),
@@ -182,9 +182,9 @@ impl Space {
 
     pub(crate) fn open_object(&self, kind: &[u8], bytes: &[u8]) -> Result<Vec<u8>, LibraryError> {
         if bytes.len() < 4 {
-            return Err(LibraryError::Corrupted("objet trop court".into()));
+            return Err(LibraryError::Corrupted("object too short".into()));
         }
-        let epoch = Epoch::from_be_bytes(bytes[..4].try_into().expect("4 octets"));
+        let epoch = Epoch::from_be_bytes(bytes[..4].try_into().expect("4 bytes"));
         let key = self.key(epoch)?;
         Ok(aead::open(key, &bytes[4..], &self.object_aad(kind, epoch))?)
     }
@@ -197,9 +197,9 @@ impl Space {
         aad
     }
 
-    // ----- Partage --------------------------------------------------------------------
+    // ----- Sharing --------------------------------------------------------------------
 
-    /// Donne accès à l'espace à `recipient`. Réservé au propriétaire.
+    /// Gives `recipient` access to the space. Owner only.
     pub fn grant_to(
         &mut self,
         owner: &MemberIdentity,
@@ -237,11 +237,11 @@ impl Space {
         })
     }
 
-    /// Retire un lecteur et passe à une nouvelle époque de clé.
+    /// Removes a reader and moves to a new key epoch.
     ///
-    /// Les écritures futures sont chiffrées avec la nouvelle clé, que le lecteur retiré
-    /// ne reçoit pas. L'appelant doit émettre un nouveau [`Grant`] à chaque lecteur restant
-    /// (`remaining_readers`). Ce que le lecteur retiré a déjà pu lire reste lisible pour lui.
+    /// Future writes are encrypted with the new key, which the removed reader does not
+    /// receive. The caller must issue a new [`Grant`] to each remaining reader
+    /// (`remaining_readers`). What the removed reader could already read stays readable to them.
     pub fn revoke_reader(
         &mut self,
         owner: &MemberIdentity,
@@ -263,7 +263,7 @@ impl Space {
         })
     }
 
-    /// Ouvre un partage reçu et en tire un espace utilisable en lecture.
+    /// Opens a received grant and builds a read-capable space from it.
     pub fn from_grant(grant: &Grant, me: &MemberIdentity) -> Result<Self, LibraryError> {
         let (keys, body) = grant.open(me)?;
         Ok(Self {
@@ -275,7 +275,7 @@ impl Space {
         })
     }
 
-    /// Intègre un nouveau partage du même espace (après une rotation de clé, par exemple).
+    /// Merges a new grant for the same space (after a key rotation, for example).
     pub fn apply_grant(&mut self, grant: &Grant, me: &MemberIdentity) -> Result<(), LibraryError> {
         let (keys, body) = grant.open(me)?;
         if body.space != self.id || body.owner != self.owner {
@@ -289,7 +289,7 @@ impl Space {
     }
 }
 
-/// Contenu signé d'un partage.
+/// Signed content of a grant.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GrantBody {
     pub space: SpaceId,
@@ -301,8 +301,8 @@ pub struct GrantBody {
     pub issued_at: Timestamp,
 }
 
-/// Partage d'un espace: les clés, enveloppées pour un destinataire, signées par le
-/// propriétaire. Peut transiter par n'importe quel intermédiaire sans le révéler.
+/// Grant of a space: the keys, wrapped for a recipient, signed by the owner. Can travel
+/// through any intermediary without revealing them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grant {
     pub body: GrantBody,
@@ -372,7 +372,7 @@ mod tests {
         assert_eq!(bobs.id(), space.id());
         assert_eq!(bobs.owner(), alice.id());
         assert_eq!(bobs.current_epoch(), Epoch::FIRST);
-        // Les deux voient les mêmes clés: ce que l'un chiffre, l'autre le lit.
+        // Both see the same keys: what one encrypts, the other reads.
         let sealed = space.seal_object(b"k", b"secret");
         assert_eq!(bobs.open_object(b"k", &sealed).unwrap(), b"secret");
         assert_eq!(space.readers().count(), 1);
@@ -403,7 +403,7 @@ mod tests {
             Space::from_grant(&grant, &eve),
             Err(LibraryError::GrantNotForYou)
         ));
-        // Eve réécrit le destinataire à son nom: la signature du propriétaire ne tient plus.
+        // Eve rewrites the recipient to her own name: the owner's signature no longer holds.
         let mut forged = grant.clone();
         forged.body.recipient = eve.id();
         assert!(matches!(
@@ -434,7 +434,7 @@ mod tests {
     fn grant_signed_by_a_stranger_is_rejected() {
         let (alice, bob, mallory) = (person(), person(), person());
         let mut real = Space::create(&alice);
-        // Mallory fabrique un partage « de la part d'Alice » avec sa propre clé de signature.
+        // Mallory forges a grant "from Alice" with her own signing key.
         let mut fake = real
             .grant_to(&alice, &bob.public(), HistoryAccess::CurrentOnly, t(1))
             .unwrap();
@@ -458,7 +458,7 @@ mod tests {
             .unwrap();
         let mut bobs = Space::from_grant(&g_bob, &bob).unwrap();
         let mut carols = Space::from_grant(&g_carol, &carol).unwrap();
-        let before = space.seal_object(b"k", b"avant");
+        let before = space.seal_object(b"k", b"before");
 
         let rotation = space.revoke_reader(&alice, bob.id()).unwrap();
         assert_eq!(rotation.new_epoch, Epoch(1));
@@ -470,20 +470,20 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![carol.id()]
         );
-        let after = space.seal_object(b"k", b"apres");
+        let after = space.seal_object(b"k", b"after");
 
-        // Carol reçoit la nouvelle clé; Bob garde seulement l'ancienne.
+        // Carol receives the new key; Bob keeps only the old one.
         let g_carol2 = space
             .grant_to(&alice, &carol.public(), HistoryAccess::CurrentOnly, t(2))
             .unwrap();
         carols.apply_grant(&g_carol2, &carol).unwrap();
-        assert_eq!(carols.open_object(b"k", &after).unwrap(), b"apres");
-        assert_eq!(bobs.open_object(b"k", &before).unwrap(), b"avant");
+        assert_eq!(carols.open_object(b"k", &after).unwrap(), b"after");
+        assert_eq!(bobs.open_object(b"k", &before).unwrap(), b"before");
         assert!(matches!(
             bobs.open_object(b"k", &after),
             Err(LibraryError::MissingKey(Epoch(1)))
         ));
-        // Un ancien lecteur ne peut pas se faire réémettre une clé par lui-même.
+        // A former reader cannot get a key re-issued to themselves.
         assert!(matches!(
             bobs.apply_grant(&g_carol2, &bob),
             Err(LibraryError::GrantNotForYou)
@@ -498,7 +498,7 @@ mod tests {
             .grant_to(&alice, &carol.public(), HistoryAccess::CurrentOnly, t(1))
             .unwrap();
         let _ = g;
-        let old = space.seal_object(b"k", b"ancien");
+        let old = space.seal_object(b"k", b"old");
         space.revoke_reader(&alice, carol.id()).unwrap();
 
         let current_only = space
@@ -510,7 +510,7 @@ mod tests {
         let s1 = Space::from_grant(&current_only, &bob).unwrap();
         let s2 = Space::from_grant(&full, &bob).unwrap();
         assert!(s1.open_object(b"k", &old).is_err());
-        assert_eq!(s2.open_object(b"k", &old).unwrap(), b"ancien");
+        assert_eq!(s2.open_object(b"k", &old).unwrap(), b"old");
     }
 
     #[test]
@@ -521,14 +521,14 @@ mod tests {
         space
             .grant_to(&alice, &bob.public(), HistoryAccess::CurrentOnly, t(1))
             .unwrap();
-        let old = space.seal_object(b"k", b"epoque 0");
+        let old = space.seal_object(b"k", b"epoch 0");
         space.revoke_reader(&alice, bob.id()).unwrap();
-        let new = space.seal_object(b"k", b"epoque 1");
+        let new = space.seal_object(b"k", b"epoch 1");
 
-        // L'appareil est perdu: seuls restent l'identité (24 mots), l'id et l'époque.
+        // The device is lost: only the identity (24 words), the id and the epoch remain.
         let recovered = Space::recover(&alice, space.id(), space.current_epoch());
-        assert_eq!(recovered.open_object(b"k", &old).unwrap(), b"epoque 0");
-        assert_eq!(recovered.open_object(b"k", &new).unwrap(), b"epoque 1");
+        assert_eq!(recovered.open_object(b"k", &old).unwrap(), b"epoch 0");
+        assert_eq!(recovered.open_object(b"k", &new).unwrap(), b"epoch 1");
         assert_eq!(recovered.current_epoch(), Epoch(1));
     }
 

@@ -1,12 +1,12 @@
-//! Lecture à la demande des chunks et récupération des versions d'espaces partagés.
+//! On-demand chunk reads and retrieval of shared-space versions.
 use super::*;
 
 impl Node {
-    // ----- Lecture à la demande -------------------------------------------------------
+    // ----- On-demand reads ------------------------------------------------------------
 
-    /// Récupère un chunk chez les pairs (appelé par le stockage quand il manque en local).
+    /// Fetches a chunk from peers (called by the storage when it is missing locally).
     pub(crate) fn fetch_chunk_remote(&self, id: &ChunkId) -> Option<Vec<u8>> {
-        // Appelé depuis une tâche du runtime: on ne peut pas bloquer, on renonce.
+        // Called from a runtime task: we cannot block, so we give up.
         if Handle::try_current().is_ok() {
             return None;
         }
@@ -14,11 +14,11 @@ impl Node {
         net.handle.block_on(self.fetch_chunk_async(&net, id))
     }
 
-    /// Télécharge un chunk chez les pairs, avec reprise.
+    /// Downloads a chunk from peers, with resumption.
     ///
-    /// Les octets déjà reçus sont conservés d'un pair à l'autre et d'une tentative à l'autre. Une
-    /// erreur de transport sur un pair auquel on était connecté (coupure, délai) déclenche un
-    /// nouveau tour avec reconnexion; si personne n'a le chunk, on s'arrête tout de suite.
+    /// Bytes already received are kept from one peer to the next and from one attempt to the next. A
+    /// transport error on a peer we were connected to (outage, timeout) triggers a
+    /// new round with reconnection; if nobody has the chunk, we stop immediately.
     pub(crate) async fn fetch_chunk_async(
         &self,
         net: &Arc<NetState>,
@@ -27,8 +27,8 @@ impl Node {
         let attempt = async {
             let mut partial = PartialChunk::new(*id);
             let mut reconnect = false;
-            // Une connexion a-t-elle déjà cassé en plein transfert ? Alors on persévère, même si
-            // la reconnexion échoue encore (la coupure peut durer plus qu'un tour).
+            // Has a connection already broken mid-transfer? Then we persevere, even if
+            // reconnection still fails (the outage may last longer than one round).
             let mut broken = false;
             for round in 0..ATTEMPT_ROUNDS {
                 let (peers, unreachable) = self.connect_known(net, reconnect).await;
@@ -38,15 +38,15 @@ impl Node {
                         Ok(true) => return partial.into_bytes(),
                         Ok(false) => {}
                         Err(e) if is_transient(&e) => transport_error = true,
-                        Err(_) => {} // refus, pair qui ment: on essaie le suivant
+                        Err(_) => {} // refusal, lying peer: try the next one
                     }
                 }
                 if !transport_error {
-                    return None; // personne ne l'a (ou personne ne veut nous le donner)
+                    return None; // nobody has it (or nobody wants to give it to us)
                 }
                 broken = true;
                 tracing::debug!(
-                    "téléchargement interrompu à {} octets (tour {round}): reprise",
+                    "download interrupted at {} bytes (round {round}): resuming",
                     partial.received()
                 );
                 reconnect = true;
@@ -57,8 +57,8 @@ impl Node {
         timeout(FETCH_OVERALL_CAP, attempt).await.ok().flatten()
     }
 
-    /// Télécharge en parallèle ceux des chunks qui manquent en local. Renvoie combien ont été
-    /// récupérés. Chaque chunk garde son état de reprise d'un tour à l'autre.
+    /// Downloads in parallel those chunks that are missing locally. Returns how many were
+    /// fetched. Each chunk keeps its resume state from one round to the next.
     pub(crate) fn prefetch_chunks(&self, ids: &[ChunkId]) -> usize {
         let Some(net) = self.net() else { return 0 };
         if Handle::try_current().is_ok() {
@@ -86,8 +86,8 @@ impl Node {
                     .filter(|p| p.access().can_fetch_from())
                     .collect();
                 if readers.is_empty() {
-                    // Personne à qui parler. Si une connexion vient de casser, la coupure dure
-                    // peut-être: on réessaie. Sinon (aucun pair n'a jamais répondu), on s'arrête.
+                    // Nobody to talk to. If a connection just broke, the outage may be
+                    // ongoing: we retry. Otherwise (no peer ever answered), we stop.
                     if broken && !unreachable.is_empty() {
                         reconnect = true;
                         tokio::time::sleep(backoff(round)).await;
@@ -147,12 +147,12 @@ impl Node {
         })
     }
 
-    /// Précharge les chunks d'un fichier d'un espace partagé, en parallèle.
+    /// Prefetches the chunks of a file of a shared space, in parallel.
     pub(crate) fn prefetch_file(&self, space: &Space, path: &str) {
         if self.net().is_none() {
             return;
         }
-        // Les dossiers manquants se récupèrent à la demande pendant la lecture de l'arbre.
+        // Missing folders are fetched on demand while reading the tree.
         if let Ok(ids) = self.library.file_chunks(space, path) {
             self.prefetch_chunks(&ids);
         }
@@ -160,13 +160,13 @@ impl Node {
 
     // ----- Versions -------------------------------------------------------------------
 
-    /// Met à jour les versions d'un espace partagé auprès des pairs (au mieux, borné dans le temps).
+    /// Updates the versions of a shared space from peers (best-effort, time-bounded).
     pub(crate) fn refresh_space(&self, space: &Space) -> usize {
         let Some(net) = self.net() else { return 0 };
         if Handle::try_current().is_ok() {
             return 0;
         }
-        // `timeout` doit être créé *dans* le runtime: d'où le bloc asynchrone englobant.
+        // `timeout` must be created *inside* the runtime: hence the enclosing async block.
         net.handle
             .block_on(async {
                 timeout(REFRESH_TIMEOUT, async {
@@ -178,7 +178,7 @@ impl Node {
             .unwrap_or(0)
     }
 
-    /// Récupère les nouvelles versions de `space` chez les pairs. Renvoie combien ont été ajoutées.
+    /// Fetches the new versions of `space` from peers. Returns how many were added.
     pub(crate) async fn refresh_heads_async(&self, space: &Space, peers: &[Peer]) -> usize {
         let owner = space.owner();
         let mut added = 0;
@@ -198,14 +198,14 @@ impl Node {
                 let verified = match verify_head_chain(&space.id(), &owner, tip, incoming) {
                     Ok(v) => v,
                     Err(e) => {
-                        tracing::warn!("versions refusées d'un pair: {e}");
+                        tracing::warn!("versions rejected from a peer: {e}");
                         break;
                     }
                 };
                 let mut stored = 0;
                 for head in &verified {
                     if self.heads.append(head).is_err() {
-                        break; // une écriture concurrente a pris la place: on réessaiera
+                        break; // a concurrent write took its place: we will retry
                     }
                     stored += 1;
                 }
@@ -218,13 +218,13 @@ impl Node {
         added
     }
 
-    /// Télécharge une copie locale complète d'un espace partagé (dernière version) et la
-    /// resservira aux autres pairs.
+    /// Downloads a complete local copy of a shared space (latest version) and will
+    /// serve it again to other peers.
     pub fn pull_space(&self, name: &str) -> Result<PullReport, NodeError> {
         let space = self.space(name)?;
         let net = self.net_required()?;
         let heads_fetched = self.refresh_space(&space);
-        // Parcours de l'arbre: les dossiers manquants se téléchargent à la demande.
+        // Tree traversal: missing folders are downloaded on demand.
         let ids = self.library.reachable_chunks(&space, false)?;
         let already_local = ids
             .iter()
@@ -238,7 +238,7 @@ impl Node {
         let _ = net;
         if missing > 0 {
             return Err(NodeError::Network(format!(
-                "{missing} chunk(s) introuvable(s) chez les pairs connus"
+                "{missing} chunk(s) not found among the known peers"
             )));
         }
         Ok(PullReport {

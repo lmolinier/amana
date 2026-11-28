@@ -1,11 +1,11 @@
-//! Protocole de contrôle local: la CLI (et plus tard l'interface web) pilotent le nœud.
+//! Local control protocol: the CLI (and later the web interface) drive the node.
 //!
-//! Une requête JSON par ligne, une réponse JSON par ligne, sur un socket Unix situé dans
-//! un répertoire privé (`0700`): seul l'utilisateur du nœud peut s'y connecter.
+//! One JSON request per line, one JSON response per line, over a Unix socket located in
+//! a private directory (`0700`): only the node's user can connect to it.
 //!
-//! Les fichiers ne transitent **pas** par le socket: le client donne un chemin, le nœud
-//! lit ou écrit lui-même avec les droits de son utilisateur. Cela suppose que client et
-//! nœud partagent le même système de fichiers, ce qui est le cas sur le NAS (SSH).
+//! Files do **not** go through the socket: the client gives a path, and the node
+//! reads or writes it itself with its user's rights. This assumes the client and the
+//! node share the same file system, which is the case on the NAS (SSH).
 
 use std::{
     fs::{self, OpenOptions},
@@ -36,12 +36,12 @@ use crate::{
 const MAX_LINE_BYTES: u64 = 1 << 20;
 const CONNECTION_IDLE: Duration = Duration::from_secs(300);
 
-/// Ce qu'un client peut demander au nœud.
+/// What a client can ask the node.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 pub enum Request {
     Status,
-    /// Identité publique de ce nœud (jeton à donner pour recevoir un partage).
+    /// Public identity of this node (token to give in order to receive a grant).
     Whoami,
     SpaceCreate {
         name: String,
@@ -125,67 +125,67 @@ pub enum Request {
         space: String,
         member: String,
     },
-    /// Télécharge une copie locale complète d'un espace partagé.
+    /// Downloads a complete local copy of a shared space.
     SpacePull {
         space: String,
     },
     NetInfo,
     PeerAdd {
         ticket: String,
-        /// Adresses à utiliser à la place de celles du billet (redirection de port).
+        /// Addresses to use instead of those in the ticket (port forwarding).
         #[serde(default)]
         via: Vec<std::net::SocketAddr>,
     },
-    /// Cherche un membre dans le service de rendez-vous et s'y connecte.
+    /// Looks up a member in the rendezvous service and connects to them.
     PeerAddMember {
         member: String,
     },
     PeerRemove {
         peer: String,
     },
-    /// Synchronise maintenant: annuaires, versions des espaces partagés, réplication.
+    /// Synchronizes now: rosters, versions of shared spaces, replication.
     NetSync,
     HostingInfo,
-    /// Audite les hébergeurs de nos espaces (défis de présence) et répare ce qui manque.
+    /// Audits the hosts of our spaces (presence challenges) and repairs what is missing.
     Audit {
         #[serde(default)]
         sample: Option<usize>,
     },
-    /// État de la vérification d'intégrité; avec `now`, la lance d'abord et attend sa fin.
+    /// State of the integrity check; with `now`, starts it first and waits for it to finish.
     Verify {
         #[serde(default)]
         now: bool,
     },
-    /// Supprime les chunks orphelins (locaux, et chez les hébergeurs si `hosted`).
+    /// Deletes orphan chunks (local, and on hosts if `hosted`).
     Gc {
         #[serde(default)]
         dry_run: bool,
         #[serde(default)]
         hosted: bool,
-        /// Délai de grâce en heures (défaut: 1).
+        /// Grace period in hours (default: 1).
         #[serde(default)]
         grace_hours: Option<u64>,
     },
-    /// Regroupe les petits chunks en packs (avec `stats_only`: seulement mesurer).
+    /// Groups small chunks into packs (with `stats_only`: only measure).
     Pack {
         #[serde(default)]
         stats_only: bool,
     },
-    /// Politique de rétention des versions et du cache.
+    /// Retention policy for versions and cache.
     RetentionGet,
     RetentionSet {
         policy: crate::retention::RetentionPolicy,
     },
-    /// Modifie certains réglages de rétention en laissant les autres.
+    /// Changes some retention settings, leaving the others.
     RetentionUpdate {
         versions: crate::retention::Change<u32>,
         days: crate::retention::Change<u32>,
         cache_max_bytes: crate::retention::Change<u64>,
     },
-    /// Limites de débit et plages horaires en vigueur.
+    /// Rate limits and time windows in force.
     LimitsGet,
-    /// Remplace la politique de débit.
-    /// Change certaines limites par défaut en laissant les autres.
+    /// Replaces the rate policy.
+    /// Changes some default limits, leaving the others.
     LimitsSetDefaults {
         #[serde(default)]
         up: Option<crate::schedule::RateSpec>,
@@ -204,7 +204,7 @@ pub enum Request {
     LimitsSet {
         policy: crate::schedule::BandwidthPolicy,
     },
-    /// Arrête proprement le daemon.
+    /// Cleanly stops the daemon.
     Stop,
 }
 
@@ -234,7 +234,7 @@ pub enum Reply {
         communities: Vec<CommunitySummary>,
     },
     Identity(IdentityInfo),
-    /// Un jeton à transmettre (invitation, certificat, mise à jour d'annuaire…).
+    /// A token to hand over (invitation, certificate, roster update...).
     Token(TokenInfo),
     JoinStarted(JoinStarted),
     JoinInfo(JoinInfo),
@@ -281,7 +281,7 @@ impl From<NodeError> for Response {
     }
 }
 
-/// Exécute une requête sur le nœud.
+/// Runs a request on the node.
 pub fn handle(node: &Node, request: Request) -> Response {
     match execute(node, request) {
         Ok(reply) => Response::Ok { reply },
@@ -305,7 +305,7 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
                 .map_err(|e| NodeError::Invalid(format!("{}: {e}", source.display())))?;
             if !file.metadata()?.is_file() {
                 return Err(NodeError::Invalid(format!(
-                    "{} n'est pas un fichier",
+                    "{} is not a file",
                     source.display()
                 )));
             }
@@ -426,8 +426,8 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
     })
 }
 
-/// Écrit dans un fichier temporaire voisin, puis le publie: jamais de fichier à moitié écrit.
-/// Sans `overwrite`, ne remplace pas un fichier existant (publication exclusive).
+/// Writes to a neighboring temporary file, then publishes it: never a half-written file.
+/// Without `overwrite`, does not replace an existing file (exclusive publication).
 fn write_to_path<T>(
     dest: &Path,
     overwrite: bool,
@@ -435,12 +435,12 @@ fn write_to_path<T>(
 ) -> Result<T, NodeError> {
     let name = dest
         .file_name()
-        .ok_or_else(|| NodeError::Invalid("destination invalide".into()))?
+        .ok_or_else(|| NodeError::Invalid("invalid destination".into()))?
         .to_string_lossy()
         .into_owned();
     if !overwrite && dest.exists() {
         return Err(NodeError::Invalid(format!(
-            "{} existe déjà (utilisez --force pour le remplacer)",
+            "{} already exists (use --force to replace it)",
             dest.display()
         )));
     }
@@ -464,7 +464,7 @@ fn write_to_path<T>(
                 Ok(()) => {}
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
                     return Err(NodeError::Invalid(format!(
-                        "{} existe déjà",
+                        "{} already exists",
                         dest.display()
                     )))
                 }
@@ -477,11 +477,11 @@ fn write_to_path<T>(
     result
 }
 
-// ----- Serveur ------------------------------------------------------------------------
+// ----- Server ------------------------------------------------------------------------
 
-/// Prépare le socket du daemon: répertoire privé, nettoyage d'un socket abandonné.
+/// Prepares the daemon's socket: private directory, cleanup of an abandoned socket.
 ///
-/// Refuse si un daemon répond déjà sur ce socket.
+/// Refuses if a daemon is already answering on this socket.
 pub fn bind_socket(path: &Path) -> io::Result<UnixListener> {
     if let Some(parent) = path.parent() {
         create_private_dir(parent)?;
@@ -490,7 +490,7 @@ pub fn bind_socket(path: &Path) -> io::Result<UnixListener> {
         if UnixStream::connect(path).is_ok() {
             return Err(io::Error::new(
                 io::ErrorKind::AddrInUse,
-                "un daemon répond déjà sur ce socket",
+                "a daemon is already answering on this socket",
             ));
         }
         fs::remove_file(path)?;
@@ -498,7 +498,7 @@ pub fn bind_socket(path: &Path) -> io::Result<UnixListener> {
     UnixListener::bind(path)
 }
 
-/// Sert les requêtes jusqu'à ce que `shutdown` passe à `true` (ou qu'un client envoie `Stop`).
+/// Serves requests until `shutdown` becomes `true` (or a client sends `Stop`).
 pub fn serve(node: Arc<Node>, listener: UnixListener, shutdown: Arc<AtomicBool>) -> io::Result<()> {
     listener.set_nonblocking(true)?;
     while !shutdown.load(Ordering::SeqCst) {
@@ -534,7 +534,7 @@ fn serve_connection(node: &Node, stream: UnixStream, shutdown: &AtomicBool) -> i
         }
         let too_big = line.len() as u64 > MAX_LINE_BYTES;
         let response = if too_big {
-            Response::error("invalid", "requête trop volumineuse")
+            Response::error("invalid", "request too large")
         } else {
             match serde_json::from_slice::<Request>(&line) {
                 Ok(Request::Stop) => {
@@ -544,7 +544,7 @@ fn serve_connection(node: &Node, stream: UnixStream, shutdown: &AtomicBool) -> i
                     }
                 }
                 Ok(request) => handle(node, request),
-                Err(e) => Response::error("invalid", format!("requête illisible: {e}")),
+                Err(e) => Response::error("invalid", format!("unreadable request: {e}")),
             }
         };
         let mut out = serde_json::to_vec(&response).map_err(io::Error::other)?;
@@ -559,7 +559,7 @@ fn serve_connection(node: &Node, stream: UnixStream, shutdown: &AtomicBool) -> i
 
 // ----- Client -------------------------------------------------------------------------
 
-/// Envoie une requête au daemon et attend sa réponse.
+/// Sends a request to the daemon and waits for its response.
 pub fn call(socket: &Path, request: &Request) -> io::Result<Response> {
     let mut stream = UnixStream::connect(socket)?;
     let mut out = serde_json::to_vec(request).map_err(io::Error::other)?;
@@ -571,7 +571,7 @@ pub fn call(socket: &Path, request: &Request) -> io::Result<Response> {
     if line.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::UnexpectedEof,
-            "le daemon a fermé la connexion sans répondre",
+            "the daemon closed the connection without answering",
         ));
     }
     serde_json::from_str(&line).map_err(io::Error::other)
@@ -591,7 +591,7 @@ mod tests {
 
     impl Daemon {
         fn start() -> Self {
-            // /tmp: les chemins de sockets Unix sont limités à environ 100 octets.
+            // /tmp: Unix socket paths are limited to about 100 bytes.
             let dir = tempfile::Builder::new()
                 .prefix("amana-t")
                 .tempdir_in("/tmp")
@@ -631,7 +631,7 @@ mod tests {
         fn err(&self, request: Request) -> String {
             match self.ask(request) {
                 Response::Error { code, .. } => code,
-                Response::Ok { reply } => panic!("succès inattendu: {reply:?}"),
+                Response::Ok { reply } => panic!("unexpected success: {reply:?}"),
             }
         }
     }
@@ -660,7 +660,7 @@ mod tests {
         assert!(matches!(d.ok(Request::SpaceList), Reply::Spaces { spaces } if spaces.len() == 1));
 
         let local = work.path().join("note.txt");
-        fs::write(&local, "bonjour le monde").unwrap();
+        fs::write(&local, "hello, big world").unwrap();
         let Reply::File(added) = d.ok(Request::FilesAdd {
             space: "docs".into(),
             path: "notes/note.txt".into(),
@@ -679,7 +679,7 @@ mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].name, "note.txt");
 
-        let out = work.path().join("copie.txt");
+        let out = work.path().join("copy.txt");
         let get = |overwrite| Request::FilesGet {
             space: "docs".into(),
             path: "notes/note.txt".into(),
@@ -687,8 +687,8 @@ mod tests {
             overwrite,
         };
         d.ok(get(false));
-        assert_eq!(fs::read_to_string(&out).unwrap(), "bonjour le monde");
-        assert_eq!(d.err(get(false)), "invalid"); // ne remplace pas sans --force
+        assert_eq!(fs::read_to_string(&out).unwrap(), "hello, big world");
+        assert_eq!(d.err(get(false)), "invalid"); // does not replace without --force
         d.ok(get(true));
 
         let Reply::History { versions } = d.ok(Request::FilesHistory {
@@ -706,12 +706,12 @@ mod tests {
             d.err(Request::FilesGet {
                 space: "docs".into(),
                 path: "notes/note.txt".into(),
-                dest: work.path().join("autre.txt"),
+                dest: work.path().join("other.txt"),
                 overwrite: false,
             }),
             "not_found"
         );
-        // Pas de fichier temporaire laissé derrière une lecture échouée.
+        // No temporary file left behind by a failed read.
         let leftovers: Vec<_> = fs::read_dir(work.path())
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -737,7 +737,7 @@ mod tests {
             d.err(Request::FilesAdd {
                 space: "a".into(),
                 path: "x".into(),
-                source: PathBuf::from("/nexiste/pas"),
+                source: PathBuf::from("/does-not-exist"),
             }),
             "invalid"
         );
@@ -752,7 +752,7 @@ mod tests {
         assert_eq!(
             d.err(Request::FilesAdd {
                 space: "a".into(),
-                path: "../evasion".into(),
+                path: "../escape".into(),
                 source: PathBuf::from("/etc/hostname"),
             }),
             "invalid"
@@ -763,14 +763,14 @@ mod tests {
     fn communities_can_be_created_and_listed() {
         let d = Daemon::start();
         let Reply::Community(c) = d.ok(Request::CommunityCreate {
-            name: "Famille".into(),
+            name: "Family".into(),
         }) else {
             panic!()
         };
         assert_eq!((c.members, c.my_role.as_str()), (1, "admin"));
         assert_eq!(
             d.err(Request::CommunityCreate {
-                name: "Famille".into()
+                name: "Family".into()
             }),
             "exists"
         );
@@ -784,13 +784,13 @@ mod tests {
     fn garbage_input_gets_an_error_not_a_crash() {
         let d = Daemon::start();
         let mut stream = UnixStream::connect(&d.socket).unwrap();
-        stream.write_all(b"ceci n'est pas du json\n").unwrap();
+        stream.write_all(b"this is not json\n").unwrap();
         let mut line = String::new();
         BufReader::new(stream.try_clone().unwrap())
             .read_line(&mut line)
             .unwrap();
         assert!(line.contains("\"status\":\"error\""), "{line}");
-        // Le daemon répond toujours ensuite.
+        // The daemon still answers afterwards.
         assert!(matches!(d.ok(Request::Status), Reply::Status(_)));
     }
 
@@ -802,7 +802,7 @@ mod tests {
         let _ = stream.write_all(&big);
         let mut line = String::new();
         let _ = BufReader::new(stream).read_line(&mut line);
-        assert!(line.contains("trop volumineuse"), "{line}");
+        assert!(line.contains("too large"), "{line}");
         assert!(matches!(d.ok(Request::Status), Reply::Status(_)));
     }
 
@@ -811,7 +811,7 @@ mod tests {
         let mut d = Daemon::start();
         assert!(matches!(d.ok(Request::Stop), Reply::Stopping));
         d.handle.take().unwrap().join().unwrap();
-        // Le fichier de socket reste, mais plus personne n'écoute: il est remplaçable.
+        // The socket file remains, but nobody is listening anymore: it can be replaced.
         assert!(d.socket.exists());
         assert!(call(&d.socket, &Request::Status).is_err());
         assert!(bind_socket(&d.socket).is_ok());
