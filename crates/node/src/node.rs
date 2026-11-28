@@ -23,7 +23,7 @@ use crate::{
     dto::{
         CommunitySummary, EntryDto, FileSummary, IdentityInfo, ImportReport, JoinInfo, JoinStarted,
         MemberDto, ReaderDto, RegrantDto, ShareInfo, SpaceSummary, StatusInfo, TokenInfo,
-        VersionDto,
+        VersionDto, {entry_dto, file_summary, space_summary, version_dto},
     },
     fs_heads::FsHeadStore,
     hosting::{HostingRegistry, DEFAULT_HOSTING_QUOTA},
@@ -124,6 +124,8 @@ pub struct Node {
     pub(crate) hosting: HostingRegistry,
     pub(crate) replication_factor: AtomicUsize,
     pub(crate) net: RwLock<Option<Arc<NetState>>>,
+    /// Device keys authorized to use the remote control channel.
+    pub(crate) remote_clients: Mutex<Vec<crate::dto::RemoteClientInfo>>,
     /// Disk I/O budget of background tasks, and their persistent state.
     pub(crate) retention: Mutex<crate::retention::RetentionPolicy>,
     pub(crate) budget: Arc<crate::budget::DiskBudget>,
@@ -274,6 +276,7 @@ impl Node {
             hosting,
             replication_factor: AtomicUsize::new(DEFAULT_REPLICATION_FACTOR),
             net: RwLock::new(None),
+            remote_clients: Mutex::new(Node::load_remote_clients(dir)?),
             retention: Mutex::new(Node::load_retention(dir)?),
             budget: Arc::new(crate::budget::DiskBudget::new(Node::disk_rate_from(
                 &policy,
@@ -319,7 +322,7 @@ impl Node {
             return Err(NodeError::SpaceExists(name));
         }
         let space = Space::create(&self.identity);
-        let summary = SpaceSummary::of(&name, &space, &self.identity.id());
+        let summary = space_summary(&name, &space, &self.identity.id());
         state.spaces.insert(name, space);
         self.persist(&state)?;
         Ok(summary)
@@ -330,7 +333,7 @@ impl Node {
         self.state()
             .spaces
             .iter()
-            .map(|(name, space)| SpaceSummary::of(name, space, &me))
+            .map(|(name, space)| space_summary(name, space, &me))
             .collect()
     }
 
@@ -343,9 +346,10 @@ impl Node {
         let space = self.space(space)?;
         let summary = {
             let _guard = self.write_guard();
-            self.library
-                .add_file(&space, &self.identity, path, source)?
-                .into()
+            file_summary(
+                self.library
+                    .add_file(&space, &self.identity, path, source)?,
+            )
         };
         self.kick_sync();
         Ok(summary)
@@ -363,7 +367,7 @@ impl Node {
             self.refresh_space(&space);
             self.prefetch_file(&space, path);
         }
-        Ok(self.library.read_file(&space, path, out)?.into())
+        Ok(file_summary(self.library.read_file(&space, path, out)?))
     }
 
     pub fn list(&self, space: &str, path: &str) -> Result<Vec<EntryDto>, NodeError> {
@@ -375,7 +379,7 @@ impl Node {
             .library
             .list(&space, path)?
             .into_iter()
-            .map(Into::into)
+            .map(entry_dto)
             .collect())
     }
 
@@ -398,7 +402,7 @@ impl Node {
             .library
             .history(&space)?
             .into_iter()
-            .map(Into::into)
+            .map(version_dto)
             .collect())
     }
 
@@ -687,7 +691,7 @@ impl Node {
             .find(|(_, s)| s.id() == grant.body.space)
         {
             space.apply_grant(&grant, &self.identity)?;
-            let summary = SpaceSummary::of(existing, space, &me);
+            let summary = space_summary(existing, space, &me);
             self.persist(&state)?;
             return Ok(summary);
         }
@@ -703,7 +707,7 @@ impl Node {
         if state.spaces.contains_key(&name) {
             return Err(NodeError::SpaceExists(name));
         }
-        let summary = SpaceSummary::of(&name, &space, &me);
+        let summary = space_summary(&name, &space, &me);
         state.spaces.insert(name, space);
         self.persist(&state)?;
         Ok(summary)

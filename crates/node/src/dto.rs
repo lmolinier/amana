@@ -8,93 +8,55 @@ use amana_library::{EntryInfo, EntryKind, FileInfo, HeadInfo, Space};
 use amana_shared_kernel::Timestamp;
 use serde::{Deserialize, Serialize};
 
+pub use amana_remote::{EntryDto, FileSummary, SpaceSummary, StatusInfo, VersionDto};
+
+/// A device key authorized to use the remote control channel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StatusInfo {
-    pub member_id: String,
-    pub fingerprint: String,
-    pub spaces: usize,
-    pub communities: usize,
+pub struct RemoteClientInfo {
+    /// Device key (hexadecimal).
+    pub device: String,
+    pub label: String,
+    /// Unix seconds.
+    pub added: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SpaceSummary {
-    pub name: String,
-    pub id: String,
-    /// `true` if this node is the owner (can write).
-    pub owned: bool,
-    pub epoch: u32,
-}
-
-impl SpaceSummary {
-    pub(crate) fn of(name: &str, space: &Space, me: &MemberId) -> Self {
-        Self {
-            name: name.to_string(),
-            id: space.id().to_string(),
-            owned: space.is_owned_by(me),
-            epoch: space.current_epoch().as_u32(),
-        }
+pub(crate) fn space_summary(name: &str, space: &Space, me: &MemberId) -> SpaceSummary {
+    SpaceSummary {
+        name: name.to_string(),
+        id: space.id().to_string(),
+        owned: space.is_owned_by(me),
+        epoch: space.current_epoch().as_u32(),
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FileSummary {
-    pub size: u64,
-    pub chunks: usize,
-    pub content_hash: String,
-    pub modified: u64,
-}
-
-impl From<FileInfo> for FileSummary {
-    fn from(info: FileInfo) -> Self {
-        Self {
-            size: info.size,
-            chunks: info.chunk_count,
-            content_hash: info.content_hash.to_string(),
-            modified: info.modified.as_secs(),
-        }
+pub(crate) fn file_summary(info: FileInfo) -> FileSummary {
+    FileSummary {
+        size: info.size,
+        chunks: info.chunk_count,
+        content_hash: info.content_hash.to_string(),
+        modified: info.modified.as_secs(),
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EntryDto {
-    pub name: String,
-    /// `"file"` or `"dir"`.
-    pub kind: String,
-    pub size: Option<u64>,
-    pub modified: Option<u64>,
-}
-
-impl From<EntryInfo> for EntryDto {
-    fn from(e: EntryInfo) -> Self {
-        Self {
-            name: e.name,
-            kind: match e.kind {
-                EntryKind::File => "file",
-                EntryKind::Directory => "dir",
-            }
-            .to_string(),
-            size: e.size,
-            modified: e.modified.map(Timestamp::as_secs),
+pub(crate) fn entry_dto(e: EntryInfo) -> EntryDto {
+    EntryDto {
+        name: e.name,
+        kind: match e.kind {
+            EntryKind::File => "file",
+            EntryKind::Directory => "dir",
         }
+        .to_string(),
+        size: e.size,
+        modified: e.modified.map(Timestamp::as_secs),
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VersionDto {
-    pub version: String,
-    pub seq: u64,
-    pub timestamp: u64,
-    pub author: String,
-}
-
-impl From<HeadInfo> for VersionDto {
-    fn from(h: HeadInfo) -> Self {
-        Self {
-            version: h.version.to_string(),
-            seq: h.seq,
-            timestamp: h.timestamp.as_secs(),
-            author: h.author.short(),
-        }
+pub(crate) fn version_dto(h: HeadInfo) -> VersionDto {
+    VersionDto {
+        version: h.version.to_string(),
+        seq: h.seq,
+        timestamp: h.timestamp.as_secs(),
+        author: h.author.short(),
     }
 }
 

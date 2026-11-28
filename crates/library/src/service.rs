@@ -277,6 +277,21 @@ impl Library {
         }
     }
 
+    /// The record of a file (latest version): size, content hash and, for each chunk, its address
+    /// and **key**. This is a read capability for that one file: whoever holds it can fetch the
+    /// encrypted chunks from anywhere and decrypt them with [`open_chunk`], without any space key.
+    pub fn file_record(&self, space: &Space, path: &str) -> Result<FileRecord, LibraryError> {
+        let parsed = SpacePath::parse(path)?;
+        parsed.require_entry(path)?;
+        let head = self
+            .latest_verified(space)?
+            .ok_or_else(|| LibraryError::NotFound(path.to_string()))?;
+        match self.lookup(space, &head.body.root, parsed.components())? {
+            Node::File(record) => Ok(record),
+            Node::Dir(_) => Err(LibraryError::NotAFile(path.to_string())),
+        }
+    }
+
     /// Chunks of a file (latest version), in order. Used to prefetch them in parallel.
     pub fn file_chunks(&self, space: &Space, path: &str) -> Result<Vec<ChunkId>, LibraryError> {
         let parsed = SpacePath::parse(path)?;
@@ -470,10 +485,7 @@ impl Library {
         let mut written: u64 = 0;
         for chunk in &record.chunks {
             let sealed = self.chunks.get(&chunk.id)?;
-            let plain = aead::open(&chunk.key, &sealed, CHUNK_AAD)?;
-            if plain.len() != chunk.plain_len as usize || Hash::of(&plain) != chunk.plain_hash {
-                return Err(LibraryError::Corrupted(format!("chunk {}", chunk.id)));
-            }
+            let plain = open_chunk(chunk, &sealed)?;
             hasher.update(&plain);
             out.write_all(&plain)?;
             written += plain.len() as u64;
@@ -635,4 +647,19 @@ fn file_info(record: &FileRecord) -> FileInfo {
         chunk_count: record.chunks.len(),
         modified: record.modified,
     }
+}
+
+/// Decrypts one chunk of a file and checks it against the record (length and plaintext hash).
+///
+/// This is all a reader needs once it has a [`FileRecord`] and the encrypted bytes: a thin client
+/// can fetch `sealed` from any peer, since the address is the hash of those bytes.
+pub fn open_chunk(chunk: &ChunkRef, sealed: &[u8]) -> Result<Vec<u8>, LibraryError> {
+    if !chunk.id.matches(sealed) {
+        return Err(LibraryError::Corrupted(format!("chunk {}", chunk.id)));
+    }
+    let plain = aead::open(&chunk.key, sealed, CHUNK_AAD)?;
+    if plain.len() != chunk.plain_len as usize || Hash::of(&plain) != chunk.plain_hash {
+        return Err(LibraryError::Corrupted(format!("chunk {}", chunk.id)));
+    }
+    Ok(plain)
 }

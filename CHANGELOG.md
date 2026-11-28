@@ -19,10 +19,19 @@
 - **Device certificates** created from now on are named `node` instead of the French name. Old
   certificates keep verifying.
 - **Startup lines** of `amanad` and `rendezvous` are now in English.
+- Node DTOs for status, spaces, files and versions now live in `amana-remote` (re-exported by
+  `amana-node`).
 - Documentation: the getting-started guide is now `docs/getting-started.md` (it had a French file name before).
 
 ### Added
 
+- **Thin client** (`amana --remote <ticket>`, crates `amana-remote` and `amana-client`): drive a
+  node from another machine over an authenticated control channel (new ALPN `amana-ctl/1`),
+  authorized by an explicit allow list of device keys (`amana remote init|authorize|revoke|list`).
+  Reads come **from every peer holding the chunks**: the node returns the file's chunk list and a
+  one-hour device certificate, and the client downloads, decrypts and verifies locally. Uploads
+  stream through the node. The client never holds a space key.
+- `Library::file_record` and `open_chunk` (decrypt and verify a chunk fetched from anywhere).
 - **Rendezvous service** (`rendezvous`, `amana-rendezvous*` crates): route directory
   authenticated by the member's key (signature, timestamp, anti-replay nonce), quotas, rate
   limiting, optional allow list, SQLite storage. The node publishes its route there

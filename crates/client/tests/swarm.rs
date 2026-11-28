@@ -1,0 +1,286 @@
+//! The thin client against real nodes on the loopback interface: access control of the control
+//! channel, uploads, and reads served by several members at once.
+
+use std::{sync::Arc, time::Duration};
+
+use amana_client::{Client, ClientError, ClientKey, ClientOptions};
+use amana_node::{KdfParams, NetOptions, Node};
+use tempfile::TempDir;
+use tokio::runtime::Runtime;
+
+const PASS: &str = "correct horse battery";
+
+struct Member {
+    node: Arc<Node>,
+    _dir: TempDir,
+}
+
+impl Member {
+    fn new(rt: &Runtime) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, _) = Node::init(dir.path(), PASS, KdfParams::INSECURE_FAST).unwrap();
+        let node = Arc::new(node);
+        node.start_network(
+            rt.handle().clone(),
+            NetOptions {
+                listen: vec!["127.0.0.1:0".parse().unwrap()],
+                auto_sync: false,
+                portmap: false,
+                ..NetOptions::default()
+            },
+        )
+        .unwrap();
+        Self { node, _dir: dir }
+    }
+
+    fn ticket(&self) -> String {
+        self.node.net_info().unwrap().ticket
+    }
+
+    fn device(&self) -> String {
+        self.node.net_info().unwrap().device
+    }
+}
+
+impl Drop for Member {
+    fn drop(&mut self) {
+        self.node.stop_network();
+    }
+}
+
+fn admit(alice: &Member, other: &Member) {
+    if alice.node.communities().is_empty() {
+        alice.node.found_community("Family").unwrap();
+    }
+    let invite = alice.node.community_invite("Family", 3600).unwrap();
+    let started = other.node.community_join(&invite.token).unwrap();
+    let fingerprint = other.node.identity_info().unwrap().fingerprint;
+    let welcome = alice
+        .node
+        .community_admit("Family", &started.token, &fingerprint)
+        .unwrap();
+    other.node.community_accept(&welcome.token).unwrap();
+}
+
+fn random(len: usize, seed: u64) -> Vec<u8> {
+    let mut state = seed.wrapping_mul(0x9E3779B97F4A7C15) | 1;
+    (0..len)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 24) as u8
+        })
+        .collect()
+}
+
+struct Setup {
+    rt: Runtime,
+    key_dir: TempDir,
+}
+
+fn setup() -> Setup {
+    Setup {
+        rt: Runtime::new().unwrap(),
+        key_dir: tempfile::tempdir().unwrap(),
+    }
+}
+
+fn key(setup: &Setup, name: &str) -> ClientKey {
+    ClientKey::load_or_create(&setup.key_dir.path().join(name)).unwrap()
+}
+
+fn authorized(setup: &Setup, node: &Member, name: &str) -> Client {
+    let key = key(setup, name);
+    node.node
+        .remote_authorize(&key.device_id().to_string(), name)
+        .unwrap();
+    Client::connect(&node.ticket(), &key, ClientOptions::default()).unwrap()
+}
+
+#[test]
+fn an_unauthorized_key_is_refused_even_for_a_community_member() {
+    let s = setup();
+    let alice = Member::new(&s.rt);
+    let stranger = key(&s, "stranger");
+    let client = Client::new(&alice.ticket(), &stranger, ClientOptions::default()).unwrap();
+    let err = client.status().unwrap_err();
+    assert!(matches!(err, ClientError::Refused), "{err:?}");
+    assert!(client.spaces().is_err());
+}
+
+#[test]
+fn revoking_a_client_cuts_it_off_on_its_open_connection() {
+    let s = setup();
+    let alice = Member::new(&s.rt);
+    let client = authorized(&s, &alice, "laptop");
+    assert_eq!(client.status().unwrap().spaces, 0);
+
+    let device = key(&s, "laptop").device_id().to_string();
+    alice.node.remote_revoke(&device[..16]).unwrap();
+    assert!(client.status().is_err());
+    assert!(alice.node.remote_clients().is_empty());
+}
+
+#[test]
+fn authorized_clients_are_listed_and_replaced_not_duplicated() {
+    let s = setup();
+    let alice = Member::new(&s.rt);
+    let k = key(&s, "phone");
+    alice
+        .node
+        .remote_authorize(&k.device_id().to_string(), "phone")
+        .unwrap();
+    let clients = alice.node.remote_clients();
+    assert_eq!(clients.len(), 1);
+    assert_eq!(clients[0].label, "phone");
+    // Authorizing again replaces the entry instead of duplicating it.
+    alice
+        .node
+        .remote_authorize(&k.device_id().to_string(), "phone 2")
+        .unwrap();
+    assert_eq!(alice.node.remote_clients().len(), 1);
+    // Garbage is refused.
+    assert!(alice.node.remote_authorize("zz", "x").is_err());
+    assert!(alice
+        .node
+        .remote_authorize(&k.device_id().to_string(), "")
+        .is_err());
+}
+
+#[test]
+fn commands_upload_and_list_through_the_control_channel() {
+    let s = setup();
+    let alice = Member::new(&s.rt);
+    let client = authorized(&s, &alice, "laptop");
+
+    client.space_create("docs").unwrap();
+    assert_eq!(client.spaces().unwrap()[0].name, "docs");
+
+    // Several MiB: many chunks, streamed.
+    let data = random(6 * 1024 * 1024 + 123, 1);
+    let summary = client
+        .put("docs", "big/file.bin", std::io::Cursor::new(data.clone()))
+        .unwrap();
+    assert_eq!(summary.size, data.len() as u64);
+    assert!(summary.chunks > 1);
+
+    let entries = client.ls("docs", "big").unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "file.bin");
+    assert_eq!(client.history("docs").unwrap().len(), 1);
+
+    // The node itself sees the same bytes.
+    let mut seen = Vec::new();
+    alice
+        .node
+        .read_file("docs", "big/file.bin", &mut seen)
+        .unwrap();
+    assert_eq!(seen, data);
+
+    client.rm("docs", "big/file.bin").unwrap();
+    assert!(client
+        .ls("docs", "big")
+        .map(|e| e.is_empty())
+        .unwrap_or(true));
+
+    // Errors from the node come back as messages.
+    let err = client.ls("nope", "").unwrap_err();
+    assert!(matches!(err, ClientError::Remote(_)), "{err}");
+}
+
+#[test]
+fn a_read_comes_from_every_member_that_has_the_chunks() {
+    let s = setup();
+    let alice = Member::new(&s.rt);
+    let bob = Member::new(&s.rt);
+    let carol = Member::new(&s.rt);
+    admit(&alice, &bob);
+    admit(&alice, &carol);
+    alice.node.peer_add(&bob.ticket()).unwrap();
+    alice.node.peer_add(&carol.ticket()).unwrap();
+
+    alice.node.create_space("docs").unwrap();
+    let data = random(12 * 1024 * 1024, 7);
+    alice
+        .node
+        .add_file("docs", "movie.bin", std::io::Cursor::new(data.clone()))
+        .unwrap();
+    // Alice replicates her space to both hosts.
+    alice.node.sync_now().unwrap();
+
+    let client = authorized(&s, &alice, "laptop");
+    let mut out = Vec::new();
+    let report = client.get("docs", "movie.bin", &mut out).unwrap();
+    assert_eq!(out, data);
+    assert_eq!(report.size, data.len() as u64);
+    assert_eq!(report.peers_reached, 3, "alice, bob and carol");
+
+    // The three members each served part of the file.
+    let served = |device: String| {
+        report
+            .shares
+            .iter()
+            .find(|share| share.device == device)
+            .map(|share| share.chunks)
+            .unwrap_or(0)
+    };
+    for (who, device) in [
+        ("alice", alice.device()),
+        ("bob", bob.device()),
+        ("carol", carol.device()),
+    ] {
+        assert!(served(device) > 0, "{who} served nothing: {report:?}");
+    }
+    assert_eq!(
+        report.shares.iter().map(|s| s.chunks).sum::<usize>(),
+        report.chunks
+    );
+    // The hosts' own counters agree: bytes really left bob's and carol's nodes.
+    assert!(bob.node.limits_info().sent_bytes > 0);
+    assert!(carol.node.limits_info().sent_bytes > 0);
+}
+
+#[test]
+fn a_read_survives_a_member_going_offline() {
+    let s = setup();
+    let alice = Member::new(&s.rt);
+    let bob = Member::new(&s.rt);
+    let carol = Member::new(&s.rt);
+    admit(&alice, &bob);
+    admit(&alice, &carol);
+    alice.node.peer_add(&bob.ticket()).unwrap();
+    alice.node.peer_add(&carol.ticket()).unwrap();
+    alice.node.create_space("docs").unwrap();
+    let data = random(8 * 1024 * 1024, 9);
+    alice
+        .node
+        .add_file("docs", "a.bin", std::io::Cursor::new(data.clone()))
+        .unwrap();
+    alice.node.sync_now().unwrap();
+
+    let bob_device = bob.device();
+    bob.node.stop_network();
+    std::thread::sleep(Duration::from_millis(200));
+
+    let client = authorized(&s, &alice, "laptop");
+    let mut out = Vec::new();
+    let report = client.get("docs", "a.bin", &mut out).unwrap();
+    assert_eq!(out, data);
+    assert!(
+        report.shares.iter().all(|share| share.device != bob_device),
+        "{report:?}"
+    );
+    assert!(report.shares.len() >= 2, "{report:?}");
+}
+
+#[test]
+fn a_client_cannot_read_a_file_that_does_not_exist() {
+    let s = setup();
+    let alice = Member::new(&s.rt);
+    alice.node.create_space("docs").unwrap();
+    let client = authorized(&s, &alice, "laptop");
+    let mut out = Vec::new();
+    assert!(client.get("docs", "missing.txt", &mut out).is_err());
+    assert!(out.is_empty());
+}

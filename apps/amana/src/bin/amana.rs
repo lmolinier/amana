@@ -9,7 +9,7 @@ use std::{
 };
 
 use amana_app::{
-    default_data_dir, read_passphrase, read_secret_file, socket_path, PassphraseSource,
+    default_data_dir, human_size, read_passphrase, read_secret_file, socket_path, PassphraseSource,
 };
 use amana_node::{
     control::{self, Reply, Request, Response},
@@ -32,6 +32,29 @@ struct Cli {
     /// JSON output, for scripts.
     #[arg(long, global = true)]
     json: bool,
+
+    /// Work on a **remote** node instead of the local daemon: its `amana-peer:` ticket (see
+    /// `amana net info` on that node). The key of this client must have been authorized there
+    /// (`amana remote init`, then `amana remote authorize` on the node).
+    #[arg(long, global = true, env = "AMANA_REMOTE", hide_env_values = true)]
+    remote: Option<String>,
+
+    /// This client's key file (default: $AMANA_CLIENT_KEY or ~/.config/amana/client.key).
+    #[arg(long, global = true)]
+    client_key: Option<PathBuf>,
+
+    /// Relay to reach a remote node that is not directly reachable (`https://relay.example.org`).
+    #[arg(long, global = true, requires = "remote")]
+    relay: Option<String>,
+    /// File containing the relay's access token, if it requires one.
+    #[arg(long, global = true, requires = "relay")]
+    relay_token_file: Option<PathBuf>,
+    /// UDP address-discovery port of the relay (QUIC), if it offers one.
+    #[arg(long, global = true, requires = "relay")]
+    relay_quic_port: Option<u16>,
+    /// Certificate (PEM) of an authority to trust for the relay.
+    #[arg(long, global = true, requires = "relay")]
+    relay_ca: Option<PathBuf>,
 
     #[command(subcommand)]
     command: Command,
@@ -68,6 +91,9 @@ enum Command {
     Whoami,
     /// Stop the daemon.
     Stop,
+    /// Thin client: remote access to a node (`--remote`), and who may use it.
+    #[command(subcommand)]
+    Remote(RemoteCommand),
     /// Manage spaces.
     #[command(subcommand)]
     Space(SpaceCommand),
@@ -121,6 +147,24 @@ enum Command {
         #[arg(long, default_value_t = amana_node::DEFAULT_AUDIT_SAMPLE)]
         sample: usize,
     },
+}
+
+#[derive(Subcommand)]
+enum RemoteCommand {
+    /// On the client: create this machine's key (once) and print it, to be authorized on the node.
+    Init,
+    /// On the node: let a client key use the remote control channel.
+    Authorize {
+        /// The client's key, as printed by `amana remote init` (64 hexadecimal characters).
+        key: String,
+        /// A name to recognize it by (for example "laptop").
+        #[arg(long, default_value = "client")]
+        label: String,
+    },
+    /// On the node: remove a client (start of its key, at least 8 characters).
+    Revoke { key: String },
+    /// On the node: list the authorized clients.
+    List,
 }
 
 #[derive(Subcommand)]
@@ -336,6 +380,7 @@ fn main() -> ExitCode {
                 cli.json,
             )
         }
+        Command::Remote(RemoteCommand::Init) => remote_init(&cli),
         Command::Retention(command) => {
             let socket = cli.socket.clone().unwrap_or_else(|| socket_path(&data_dir));
             retention(&socket, command, cli.json)
@@ -344,9 +389,12 @@ fn main() -> ExitCode {
             let socket = cli.socket.clone().unwrap_or_else(|| socket_path(&data_dir));
             limits(&socket, command, cli.json)
         }
+        other if cli.remote.is_some() && !matches!(other, Command::Remote(_)) => {
+            remote_command(&cli, other)
+        }
         other => {
             let socket = cli.socket.clone().unwrap_or_else(|| socket_path(&data_dir));
-            remote(&socket, other, cli.json)
+            via_daemon(&socket, other, cli.json)
         }
     };
     match result {
@@ -448,9 +496,193 @@ fn recover(
     Ok(())
 }
 
+// ----- Thin client (--remote) ---------------------------------------------------------
+
+fn client_key_path(cli: &Cli) -> PathBuf {
+    if let Some(path) = &cli.client_key {
+        return path.clone();
+    }
+    if let Some(path) = std::env::var_os("AMANA_CLIENT_KEY") {
+        return PathBuf::from(path);
+    }
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+        .unwrap_or_else(|| PathBuf::from(".config"));
+    config.join("amana").join("client.key")
+}
+
+fn remote_init(cli: &Cli) -> Result<(), Failure> {
+    let path = client_key_path(cli);
+    let key = amana_client::ClientKey::load_or_create(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let device = key.device_id().to_string();
+    if cli.json {
+        println!("{}", json!({ "key": device, "file": path }));
+    } else {
+        println!("Client key: {device}");
+        println!("(private part stored in {}, mode 0600)\n", path.display());
+        println!("On the node, authorize it with:");
+        println!("  amana remote authorize {device} --label <name>");
+        println!("Then use it with:");
+        println!("  amana --remote <ticket from `amana net info`> status");
+    }
+    Ok(())
+}
+
+fn remote_command(cli: &Cli, command: &Command) -> Result<(), Failure> {
+    use amana_node::{EntryDto, FileSummary, SpaceSummary, VersionDto};
+
+    let ticket = cli.remote.as_deref().unwrap_or_default();
+    let path = client_key_path(cli);
+    let key = amana_client::ClientKey::load(&path).map_err(|e| {
+        format!(
+            "client key {}: {e} (create it with `amana remote init`)",
+            path.display()
+        )
+    })?;
+    let mut options = amana_client::ClientOptions::default();
+    if let Some(url) = &cli.relay {
+        let mut relay = amana_client::RelaySettings::new(url.clone());
+        relay.quic_port = cli.relay_quic_port;
+        if let Some(file) = &cli.relay_token_file {
+            relay.auth_token =
+                Some(read_secret_file(file).map_err(|e| format!("reading the relay token: {e}"))?);
+        }
+        if let Some(file) = &cli.relay_ca {
+            relay.extra_ca_pem =
+                Some(std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?);
+        }
+        options.relay = Some(relay);
+    }
+    let client = amana_client::Client::new(ticket, &key, options).map_err(|e| e.to_string())?;
+    let fail = |e: amana_client::ClientError| Failure::Message(e.to_string());
+
+    let reply = match command {
+        Command::Status => {
+            let s = client.status().map_err(fail)?;
+            Reply::Status(s)
+        }
+        Command::Space(SpaceCommand::List) => Reply::Spaces {
+            spaces: client.spaces().map_err(fail)?,
+        },
+        Command::Space(SpaceCommand::Create { name }) => {
+            let s: SpaceSummary = client.space_create(name).map_err(fail)?;
+            Reply::Space(s)
+        }
+        Command::Files(FilesCommand::Ls { space, path }) => {
+            let entries: Vec<EntryDto> = client.ls(space, path).map_err(fail)?;
+            Reply::Entries { entries }
+        }
+        Command::Files(FilesCommand::Rm { space, path }) => {
+            client.rm(space, path).map_err(fail)?;
+            Reply::Done
+        }
+        Command::Files(FilesCommand::History { space }) => {
+            let versions: Vec<VersionDto> = client.history(space).map_err(fail)?;
+            Reply::History { versions }
+        }
+        Command::Files(FilesCommand::Add {
+            space,
+            source,
+            path,
+        }) => {
+            let file =
+                std::fs::File::open(source).map_err(|e| format!("{}: {e}", source.display()))?;
+            if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+                return Err(format!("{} is not a file", source.display()).into());
+            }
+            let name = path.clone().unwrap_or_else(|| {
+                source
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            });
+            let summary: FileSummary = client
+                .put(space, &name, io::BufReader::new(file))
+                .map_err(fail)?;
+            Reply::File(summary)
+        }
+        Command::Files(FilesCommand::Get {
+            space,
+            path,
+            dest,
+            force,
+        }) => {
+            let report = remote_get(&client, space, path, dest, *force, cli.json)?;
+            Reply::File(FileSummary {
+                size: report.size,
+                chunks: report.chunks,
+                content_hash: report.content_hash,
+                modified: report.modified,
+            })
+        }
+        _ => {
+            return Err(Failure::Message(
+                "this command is not available with --remote (only status, space create/list \
+                 and files add/get/ls/rm/history are)"
+                    .into(),
+            ))
+        }
+    };
+    output(&reply, cli.json)
+}
+
+/// Downloads into a temporary file next to `dest`, then renames it: a failed or interrupted
+/// download never leaves a truncated file under the final name.
+fn remote_get(
+    client: &amana_client::Client,
+    space: &str,
+    path: &str,
+    dest: &Path,
+    force: bool,
+    quiet: bool,
+) -> Result<amana_client::DownloadReport, Failure> {
+    if dest.exists() && !force {
+        return Err(format!("{} exists (use --force to overwrite it)", dest.display()).into());
+    }
+    let mut partial = dest.as_os_str().to_owned();
+    partial.push(".amana-part");
+    let partial = PathBuf::from(partial);
+    let file =
+        std::fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
+    let mut out = io::BufWriter::new(file);
+    let result = client.get(space, path, &mut out);
+    let finished = result.and_then(|report| {
+        io::Write::flush(&mut out)?;
+        Ok(report)
+    });
+    drop(out);
+    match finished {
+        Ok(report) => {
+            std::fs::rename(&partial, dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+            if !quiet {
+                eprintln!(
+                    "downloaded from {} of {} reachable peer(s):",
+                    report.shares.len(),
+                    report.peers_reached
+                );
+                for share in &report.shares {
+                    eprintln!(
+                        "  {}  {} chunk(s)  {}",
+                        &share.device[..16],
+                        share.chunks,
+                        human_size(share.bytes)
+                    );
+                }
+            }
+            Ok(report)
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(&partial);
+            Err(Failure::Message(e.to_string()))
+        }
+    }
+}
+
 // ----- Commands via the daemon --------------------------------------------------------
 
-fn remote(socket: &Path, command: &Command, as_json: bool) -> Result<(), Failure> {
+fn via_daemon(socket: &Path, command: &Command, as_json: bool) -> Result<(), Failure> {
     let reply = call_ok(socket, &to_request(command))?;
     output(&reply, as_json)
 }
@@ -641,6 +873,15 @@ fn admit(
 
 fn to_request(command: &Command) -> Request {
     match command {
+        Command::Remote(RemoteCommand::Authorize { key, label }) => Request::RemoteAuthorize {
+            device: key.clone(),
+            label: label.clone(),
+        },
+        Command::Remote(RemoteCommand::Revoke { key }) => Request::RemoteRevoke {
+            device: key.clone(),
+        },
+        Command::Remote(RemoteCommand::List) => Request::RemoteList,
+        Command::Remote(RemoteCommand::Init) => unreachable!("handled locally"),
         Command::Status => Request::Status,
         Command::Stop => Request::Stop,
         Command::Space(SpaceCommand::Create { name }) => {

@@ -114,6 +114,9 @@ pub struct NetworkConfig {
     pub limits: Limits,
     /// Ask the home router to open a port (UPnP, NAT-PMP, PCP). Enabled by default.
     pub portmap: bool,
+    /// Serves the remote control channel (thin clients). Without it, control connections are
+    /// refused.
+    pub control: Option<crate::ControlHook>,
 }
 
 /// Rendezvous relay: serves as an end-to-end encrypted fallback and as a coordination point
@@ -166,6 +169,7 @@ impl NetworkConfig {
             relay: None,
             limits: Limits::UNLIMITED,
             portmap: true,
+            control: None,
         }
     }
 }
@@ -251,7 +255,7 @@ impl Network {
                 PortmapperConfig::Disabled
             })
             .secret_key(SecretKey::from_bytes(&config.secret_key))
-            .alpns(vec![ALPN.to_vec()])
+            .alpns(vec![ALPN.to_vec(), crate::CONTROL_ALPN.to_vec()])
             .transport_config(transport_config(&timeouts, config.congestion)?)
             .clear_ip_transports();
         for address in &config.listen {
@@ -273,13 +277,25 @@ impl Network {
 
         let bandwidth = Bandwidth::new(config.limits);
         let accept_task = {
-            let (endpoint, backend, bandwidth) =
-                (endpoint.clone(), backend.clone(), bandwidth.clone());
+            let (endpoint, backend, bandwidth, control) = (
+                endpoint.clone(),
+                backend.clone(),
+                bandwidth.clone(),
+                config.control.clone(),
+            );
             tokio::spawn(async move {
                 while let Some(incoming) = endpoint.accept().await {
-                    let (backend, bandwidth) = (backend.clone(), bandwidth.clone());
+                    let (backend, bandwidth, control) =
+                        (backend.clone(), bandwidth.clone(), control.clone());
                     tokio::spawn(async move {
                         match incoming.await {
+                            Ok(conn) if conn.alpn() == crate::CONTROL_ALPN => match control {
+                                Some(hook) => {
+                                    crate::control::serve_control(conn, hook.0, timeouts.stall)
+                                        .await
+                                }
+                                None => conn.close(1u32.into(), b"control not enabled"),
+                            },
                             Ok(conn) => {
                                 if let Err(e) =
                                     serve_connection(conn, backend, timeouts, bandwidth).await
@@ -344,6 +360,23 @@ impl Network {
             .copied()
             .filter(|a| is_public(a.ip()))
             .collect()
+    }
+
+    /// Connects to a node's remote control channel. The node decides whether this device's key is
+    /// allowed to send requests; a refusal shows up on the first call.
+    pub async fn connect_control(
+        &self,
+        addr: EndpointAddr,
+    ) -> Result<crate::ControlClient, NetError> {
+        let t = self.inner.timeouts;
+        let conn = timeout(
+            t.connect,
+            self.inner.endpoint.connect(addr, crate::CONTROL_ALPN),
+        )
+        .await
+        .map_err(|_| NetError::Timeout)?
+        .map_err(|e| NetError::Connect(e.to_string()))?;
+        Ok(crate::ControlClient::new(conn, t.stall))
     }
 
     /// Connects to a peer and checks that it is trusted (handshake).

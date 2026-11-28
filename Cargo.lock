@@ -56,6 +56,7 @@ dependencies = [
 name = "amana"
 version = "0.1.0"
 dependencies = [
+ "amana-client",
  "amana-node",
  "amana-rendezvous",
  "amana-shared-kernel",
@@ -65,6 +66,27 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "amana-client"
+version = "0.1.0"
+dependencies = [
+ "amana-community",
+ "amana-crypto",
+ "amana-identity",
+ "amana-library",
+ "amana-net",
+ "amana-node",
+ "amana-remote",
+ "amana-shared-kernel",
+ "amana-storage",
+ "base64 0.23.1",
+ "hex",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -166,6 +188,7 @@ dependencies = [
  "amana-library",
  "amana-net",
  "amana-netsim",
+ "amana-remote",
  "amana-rendezvous",
  "amana-rendezvous-client",
  "amana-rendezvous-proto",
@@ -183,6 +206,18 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "amana-remote"
+version = "0.1.0"
+dependencies = [
+ "amana-community",
+ "amana-identity",
+ "amana-library",
+ "amana-shared-kernel",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

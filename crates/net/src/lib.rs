@@ -15,6 +15,7 @@
 
 mod access;
 mod backend;
+mod control;
 mod error;
 mod limiter;
 mod link;
@@ -24,6 +25,9 @@ pub mod wire;
 
 pub use access::{AuthError, Hello, PeerAccess};
 pub use backend::{Backend, BackendError};
+pub use control::{
+    ControlClient, ControlHandler, ControlHook, ControlReply, CONTROL_ALPN, MAX_CONTROL_MESSAGE,
+};
 pub use error::NetError;
 pub use iroh::{EndpointAddr, EndpointId};
 pub use limiter::{Bandwidth, Limits, Paused, Rate, Throttle};

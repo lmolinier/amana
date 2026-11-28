@@ -1190,3 +1190,118 @@ fn two_daemons_find_each_other_through_the_rendezvous_service_without_a_ticket()
     assert!(!out.status.success());
     assert!(stderr(&out).contains("no recent route"), "{}", stderr(&out));
 }
+
+#[test]
+fn a_remote_client_reads_and_writes_through_the_control_channel() {
+    let (node, laptop) = (Env::new(), Env::new());
+    node.init();
+    let _daemon = node.start_daemon_net(&node.file("pass"));
+    let ticket = node.json(&["net", "info"])["ticket"]
+        .as_str()
+        .unwrap()
+        .to_string();
+
+    // The client creates its key and prints it.
+    let key_file = laptop.file("client.key");
+    let key_arg = key_file.to_str().unwrap();
+    let init = laptop.json(&["--client-key", key_arg, "remote", "init"]);
+    let key = init["key"].as_str().unwrap().to_string();
+    assert_eq!(key.len(), 64, "{key}");
+    // Idempotent: the same key the second time.
+    let again = laptop.json(&["--client-key", key_arg, "remote", "init"]);
+    assert_eq!(again["key"], init["key"]);
+
+    let remote = |args: &[&str]| -> Output {
+        let mut all = vec!["--remote", &ticket, "--client-key", key_arg];
+        all.extend_from_slice(args);
+        laptop.amana(&all)
+    };
+
+    // Not authorized yet: refused, with the way out in the message.
+    let refused = remote(&["status"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("remote authorize"),
+        "{}",
+        stderr(&refused)
+    );
+
+    // The node's owner authorizes the key.
+    node.json(&["remote", "authorize", &key, "--label", "laptop"]);
+    let clients = node.json(&["remote", "list"]);
+    assert_eq!(clients["clients"][0]["label"], "laptop");
+
+    let status = remote(&["--json", "status"]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    let local = node.json(&["status"]);
+    let status: Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(status["member_id"], local["member_id"]);
+
+    assert!(remote(&["space", "create", "docs"]).status.success());
+    let source = laptop.file("report.txt");
+    fs::write(&source, "written from afar").unwrap();
+    let added = remote(&[
+        "files",
+        "add",
+        "docs",
+        source.to_str().unwrap(),
+        "--as",
+        "a/report.txt",
+    ]);
+    assert!(added.status.success(), "{}", stderr(&added));
+
+    // Visible on the node itself.
+    let listing = node.json(&["files", "ls", "docs", "a"]);
+    assert_eq!(listing["entries"][0]["name"], "report.txt");
+
+    // And readable from the client, through the swarm, into a file.
+    let dest = laptop.file("copy.txt");
+    let got = remote(&[
+        "files",
+        "get",
+        "docs",
+        "a/report.txt",
+        dest.to_str().unwrap(),
+    ]);
+    assert!(got.status.success(), "{}", stderr(&got));
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "written from afar");
+    assert!(!laptop.file("copy.txt.amana-part").exists());
+    // It does not overwrite without --force.
+    assert!(!remote(&[
+        "files",
+        "get",
+        "docs",
+        "a/report.txt",
+        dest.to_str().unwrap()
+    ])
+    .status
+    .success());
+    // A missing file leaves nothing behind.
+    let missing = laptop.file("none.txt");
+    assert!(
+        !remote(&["files", "get", "docs", "nope", missing.to_str().unwrap()])
+            .status
+            .success()
+    );
+    assert!(!missing.exists());
+    assert!(!laptop.file("none.txt.amana-part").exists());
+
+    assert!(remote(&["files", "rm", "docs", "a/report.txt"])
+        .status
+        .success());
+    let history = remote(&["--json", "files", "history", "docs"]);
+    assert!(history.status.success());
+
+    // Commands that would give a client more than its limited vocabulary are refused.
+    let refused = remote(&["whoami"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("not available"),
+        "{}",
+        stderr(&refused)
+    );
+
+    // Revoked: the client is cut off.
+    node.json(&["remote", "revoke", &key[..16]]);
+    assert!(!remote(&["status"]).status.success());
+}

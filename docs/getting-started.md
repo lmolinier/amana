@@ -353,6 +353,40 @@ background tasks have their own disk budget (`amana limits set --disk`).
 space key for everything written afterwards, and gives you the new shares to hand to the remaining
 readers. This is a limit of any system without a trusted server.
 
+## 10. From another machine (thin client)
+
+Your NAS holds the node; your laptop can use it without running a node of its own.
+
+On the laptop:
+
+```sh
+amana remote init                    # prints this laptop's key (created once, kept private)
+```
+
+On the NAS:
+
+```sh
+amana remote authorize <the key> --label laptop
+amana net info                       # copy the ticket (amana-peer:...)
+```
+
+Back on the laptop, point the CLI at the NAS and use it as usual:
+
+```sh
+export AMANA_REMOTE='amana-peer:...'
+amana files ls docs
+amana files add docs ./holiday.jpg
+amana files get docs holiday.jpg ./holiday.jpg
+```
+
+Reading is done **from every member who has the file's chunks**, not only from the NAS, and the
+laptop decrypts and checks everything itself. Away from home, the NAS must be reachable (port
+forwarding or your relay: add `--relay https://relay.example.org` and `--relay-token-file`).
+
+To cut the laptop off: `amana remote revoke <start of its key>` on the NAS. Only a few commands
+work remotely (`status`, `space list|create`, `files add|get|ls|rm|history`); sharing and
+community management stay on the NAS.
+
 ## When it does not work
 
 | Symptom | Likely cause |
@@ -362,6 +396,7 @@ readers. This is a limit of any system without a trusted server.
 | `Address already in use` at startup | another node already listens on that port: pick one with `--listen`, or use `--no-network` |
 | `net add` fails | the other node is not started, not reachable (router), or **not a member of your community** |
 | a member shows as `offline` | their node is off or unreachable: their files stay readable if they have hosts |
+| `the node closed the connection: is this client's key authorized?` | the key was not authorized on the node (`amana remote authorize`), or was revoked |
 | `Public: none (no port mapping obtained)` | your router did not accept the automatic port mapping: see step 7 |
 
 To understand what is going on: `amana net info`, `amana verify`, `amana audit`, and the messages

@@ -13,6 +13,8 @@ members = [
     "crates/rendezvous",
     "crates/rendezvous-client",
     "crates/netsim",
+    "crates/remote",
+    "crates/client",
     "crates/node",
     "apps/amana",
     "apps/rendezvous",

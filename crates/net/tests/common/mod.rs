@@ -94,6 +94,10 @@ impl FakeNode {
         })
     }
 
+    pub fn device_id(&self) -> amana_identity::DeviceId {
+        self.device.id()
+    }
+
     pub fn id(&self) -> MemberId {
         self.member.id()
     }
@@ -111,6 +115,18 @@ impl FakeNode {
     /// (see `Proxy::bridge`).
     pub async fn start_v6(self: &Arc<Self>, timeouts: Timeouts) -> Network {
         self.start_on("[::1]:0".parse().unwrap(), timeouts).await
+    }
+
+    /// Like `start`, with a remote control handler.
+    pub async fn start_controlled(
+        self: &Arc<Self>,
+        handler: Arc<dyn amana_net::ControlHandler>,
+    ) -> Network {
+        let mut config = NetworkConfig::new(*self.device.expose_seed());
+        config.listen = vec![SocketAddr::from(([127, 0, 0, 1], 0))];
+        config.portmap = false;
+        config.control = Some(amana_net::ControlHook(handler));
+        Network::start(config, self.clone()).await.unwrap()
     }
 
     /// Like `start_with`/`start_v6`, with a relay.

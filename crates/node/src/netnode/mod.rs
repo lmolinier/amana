@@ -203,6 +203,7 @@ fn net_err(e: NetError) -> NodeError {
 mod backend;
 mod fetch;
 mod peers;
+mod remote;
 mod rendezvous;
 mod sync;
 
@@ -232,6 +233,9 @@ impl Node {
         config.congestion = options.congestion;
         config.relay = options.relay;
         config.portmap = options.portmap;
+        config.control = Some(amana_net::ControlHook(Arc::new(remote::RemoteHandler {
+            node: Arc::downgrade(self),
+        })));
         let network = handle
             .block_on(Network::start(config, backend))
             .map_err(net_err)?;

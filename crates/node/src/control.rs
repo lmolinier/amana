@@ -129,6 +129,15 @@ pub enum Request {
     SpacePull {
         space: String,
     },
+    /// Authorizes a client device key to use the remote control channel.
+    RemoteAuthorize {
+        device: String,
+        label: String,
+    },
+    RemoteRevoke {
+        device: String,
+    },
+    RemoteList,
     NetInfo,
     PeerAdd {
         ticket: String,
@@ -218,6 +227,10 @@ pub enum Reply {
     Audit(crate::audit::AuditReport),
     Limits(crate::limits::LimitsInfo),
     Status(StatusInfo),
+    RemoteClient(crate::dto::RemoteClientInfo),
+    RemoteClients {
+        clients: Vec<crate::dto::RemoteClientInfo>,
+    },
     Space(SpaceSummary),
     Spaces {
         spaces: Vec<SpaceSummary>,
@@ -375,6 +388,16 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
             regrants: node.revoke_reader(&space, &member)?,
         },
         Request::SpacePull { space } => Reply::Pulled(node.pull_space(&space)?),
+        Request::RemoteAuthorize { device, label } => {
+            Reply::RemoteClient(node.remote_authorize(&device, &label)?)
+        }
+        Request::RemoteRevoke { device } => {
+            node.remote_revoke(&device)?;
+            Reply::Done
+        }
+        Request::RemoteList => Reply::RemoteClients {
+            clients: node.remote_clients(),
+        },
         Request::NetInfo => Reply::Net(node.net_info()?),
         Request::PeerAdd { ticket, via } => Reply::Peer(node.peer_add_via(&ticket, &via)?),
         Request::PeerAddMember { member } => Reply::Peer(node.peer_add_member(&member)?),

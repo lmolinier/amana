@@ -1,0 +1,271 @@
+//! Remote control channel: what a thin client (`amana --remote`) may ask this node.
+//!
+//! A client is a **device key** the owner authorized explicitly (`amana remote authorize`).
+//! This allowlist is independent of communities: being a community member gives no access to the
+//! control channel. The vocabulary ([`RemoteRequest`]) is minimal and returns no space key.
+//!
+//! Reading does not go through the node. The node hands the client a short-lived device
+//! certificate (see [`Node::remote_session`]) and the list of peers it trusts; the client then
+//! joins the swarm as one more device of this member and downloads chunks from every peer that
+//! has them, decrypting locally with the per-chunk keys of the file it asked for.
+
+use std::io::Read;
+
+use amana_net::{ControlHandler, ControlReply};
+use amana_remote::{
+    PlanPeer, RemoteReply, RemoteRequest, RemoteResponse, Session, MAX_REMOTE_LABEL,
+};
+
+use super::*;
+use crate::dto::RemoteClientInfo;
+
+/// Lifetime of the device certificate handed to a client. A revoked client keeps this much
+/// access to **peers** (they only check the certificate): the control channel itself is cut at
+/// once.
+pub(crate) const SESSION_TTL_SECS: u64 = 3600;
+
+const REMOTE_CLIENTS_FILE: &str = "remote-clients.json";
+
+pub(crate) struct RemoteHandler {
+    pub(crate) node: Weak<Node>,
+}
+
+impl ControlHandler for RemoteHandler {
+    fn authorize(&self, device: &DeviceId) -> bool {
+        self.node
+            .upgrade()
+            .is_some_and(|node| node.remote_is_authorized(device))
+    }
+
+    fn handle(
+        &self,
+        device: &DeviceId,
+        request: &[u8],
+        upload: &mut dyn Read,
+    ) -> Result<ControlReply, String> {
+        let node = self.node.upgrade().ok_or("the node is stopped")?;
+        let request: RemoteRequest = amana_remote::decode(request).map_err(|e| e.to_string())?;
+        let outcome = match request {
+            // The upload reader is not `Send`: write on this thread. Only owned spaces accept
+            // writes, so no network round trip is involved.
+            RemoteRequest::FilesPut { space, path } => {
+                node.add_file(&space, &path, upload).map(RemoteReply::File)
+            }
+            other => {
+                let device = *device;
+                // Reads of shared spaces fetch from peers, which must not happen inside the
+                // runtime's blocking pool: use a plain thread.
+                std::thread::scope(|scope| {
+                    scope
+                        .spawn(|| node.remote_execute(&device, other))
+                        .join()
+                        .unwrap_or_else(|_| Err(NodeError::Invalid("internal error".into())))
+                })
+            }
+        };
+        let response = match outcome {
+            Ok(reply) => RemoteResponse::Ok(reply),
+            Err(e) => RemoteResponse::Err(e.to_string()),
+        };
+        Ok(ControlReply {
+            response: amana_remote::encode(&response),
+            download: None,
+        })
+    }
+}
+
+impl Node {
+    fn remote_execute(
+        &self,
+        device: &DeviceId,
+        request: RemoteRequest,
+    ) -> Result<RemoteReply, NodeError> {
+        Ok(match request {
+            RemoteRequest::Status => RemoteReply::Status(self.status()),
+            RemoteRequest::SpaceList => RemoteReply::Spaces(self.spaces()),
+            RemoteRequest::SpaceCreate { name } => RemoteReply::Space(self.create_space(&name)?),
+            RemoteRequest::FilesLs { space, path } => {
+                RemoteReply::Entries(self.list(&space, &path)?)
+            }
+            RemoteRequest::FilesRm { space, path } => {
+                self.remove(&space, &path)?;
+                RemoteReply::Done
+            }
+            RemoteRequest::FilesHistory { space } => RemoteReply::History(self.history(&space)?),
+            RemoteRequest::FilesPlan { space, path } => {
+                RemoteReply::Plan(self.file_record(&space, &path)?)
+            }
+            RemoteRequest::Session => RemoteReply::Session(self.remote_session(device)?),
+            RemoteRequest::FilesPut { .. } => {
+                return Err(NodeError::Invalid("upload without a body".into()))
+            }
+        })
+    }
+
+    /// The chunk list of a file, with the keys: enough to read it, nothing more.
+    fn file_record(&self, space: &str, path: &str) -> Result<amana_library::FileRecord, NodeError> {
+        let space = self.space(space)?;
+        if !space.is_owned_by(&self.identity.id()) {
+            self.refresh_space(&space);
+        }
+        Ok(self.library.file_record(&space, path)?)
+    }
+
+    /// Certificate and peers for a client that wants to download from the swarm itself.
+    fn remote_session(&self, client: &DeviceId) -> Result<Session, NodeError> {
+        let net = self.net_required()?;
+        let label = self
+            .remote_label(client)
+            .ok_or_else(|| NodeError::Invalid("unknown client".into()))?;
+        let me = self.identity.id();
+        let device_cert = self.identity.certify_device(
+            *client,
+            &format!("remote {label}"),
+            self.clock.now(),
+            Some(SESSION_TTL_SECS),
+        )?;
+        // Copy what we need, then release the lock: `access_valid` takes it again.
+        let (memberships, records) = {
+            let state = self.state();
+            let memberships: Vec<_> = state
+                .communities
+                .iter()
+                .filter_map(|c| c.certificate_of(&me).cloned())
+                .collect();
+            (memberships, state.peers.clone())
+        };
+        let mut peers = vec![PlanPeer {
+            device: net.network.id().to_string(),
+            ticket: tokens::encode(Kind::Peer, &net.network.addr())?,
+        }];
+        for record in &records {
+            let device = device_of(&record.addr);
+            // A live connection that is no longer trusted is not vouched for.
+            if net
+                .cached(&device)
+                .is_some_and(|p| !self.access_valid(p.access()))
+            {
+                continue;
+            }
+            peers.push(PlanPeer {
+                device: device.to_string(),
+                ticket: tokens::encode(Kind::Peer, &record.addr)?,
+            });
+        }
+        Ok(Session {
+            device_cert,
+            memberships,
+            peers,
+        })
+    }
+
+    // ----- Allowlist of clients -----------------------------------------------------------
+
+    pub(crate) fn remote_is_authorized(&self, device: &DeviceId) -> bool {
+        let device = device.to_string();
+        self.remote_clients
+            .lock()
+            .expect("remote clients lock")
+            .iter()
+            .any(|c| c.device == device)
+    }
+
+    fn remote_label(&self, device: &DeviceId) -> Option<String> {
+        let device = device.to_string();
+        self.remote_clients
+            .lock()
+            .expect("remote clients lock")
+            .iter()
+            .find(|c| c.device == device)
+            .map(|c| c.label.clone())
+    }
+
+    /// Authorizes a client device key (hexadecimal) to use the remote control channel.
+    pub fn remote_authorize(
+        &self,
+        device: &str,
+        label: &str,
+    ) -> Result<RemoteClientInfo, NodeError> {
+        let device = parse_device(device)?;
+        let label = label.trim();
+        if label.is_empty()
+            || label.chars().count() > MAX_REMOTE_LABEL
+            || label.chars().any(char::is_control)
+        {
+            return Err(NodeError::Invalid(format!(
+                "invalid label (1 to {MAX_REMOTE_LABEL} characters, no control characters)"
+            )));
+        }
+        if device == self.device.id() {
+            return Err(NodeError::Invalid(
+                "this is the key of this node, not of a client".into(),
+            ));
+        }
+        let info = RemoteClientInfo {
+            device: device.to_string(),
+            label: label.to_string(),
+            added: self.clock.now().as_secs(),
+        };
+        let mut clients = self.remote_clients.lock().expect("remote clients lock");
+        let mut updated = clients.clone();
+        updated.retain(|c| c.device != info.device);
+        updated.push(info.clone());
+        crate::config_file::save(self.dir(), REMOTE_CLIENTS_FILE, &updated)?;
+        *clients = updated;
+        Ok(info)
+    }
+
+    /// Removes a client (start of its device key, at least 8 characters). Its control
+    /// connections are cut at their next request.
+    pub fn remote_revoke(&self, device_prefix: &str) -> Result<(), NodeError> {
+        let prefix = device_prefix.trim().to_lowercase();
+        if prefix.len() < 8 || !prefix.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(NodeError::Invalid(
+                "invalid identifier: at least 8 hexadecimal characters".into(),
+            ));
+        }
+        let mut clients = self.remote_clients.lock().expect("remote clients lock");
+        let matching: Vec<String> = clients
+            .iter()
+            .filter(|c| c.device.starts_with(&prefix))
+            .map(|c| c.device.clone())
+            .collect();
+        let target = match matching.as_slice() {
+            [one] => one.clone(),
+            [] => return Err(NodeError::Invalid(format!("no client matches {prefix}"))),
+            _ => {
+                return Err(NodeError::Invalid(
+                    "several clients match: type more characters".into(),
+                ))
+            }
+        };
+        let mut updated = clients.clone();
+        updated.retain(|c| c.device != target);
+        crate::config_file::save(self.dir(), REMOTE_CLIENTS_FILE, &updated)?;
+        *clients = updated;
+        Ok(())
+    }
+
+    pub fn remote_clients(&self) -> Vec<RemoteClientInfo> {
+        self.remote_clients
+            .lock()
+            .expect("remote clients lock")
+            .clone()
+    }
+
+    pub(crate) fn load_remote_clients(
+        dir: &std::path::Path,
+    ) -> Result<Vec<RemoteClientInfo>, NodeError> {
+        crate::config_file::load(dir, REMOTE_CLIENTS_FILE)
+    }
+}
+
+fn parse_device(hex_key: &str) -> Result<DeviceId, NodeError> {
+    let bytes = hex::decode(hex_key.trim())
+        .ok()
+        .and_then(|b| <[u8; 32]>::try_from(b).ok())
+        .ok_or_else(|| {
+            NodeError::Invalid("invalid device key (64 hexadecimal characters expected)".into())
+        })?;
+    Ok(DeviceId::from_bytes(bytes))
+}

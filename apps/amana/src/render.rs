@@ -85,6 +85,29 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                 );
             }
         }
+        Reply::RemoteClient(c) => o!(
+            out,
+            "Client \"{}\" authorized ({}).",
+            c.label,
+            &c.device[..16]
+        ),
+        Reply::RemoteClients { clients } => {
+            if clients.is_empty() {
+                o!(
+                    out,
+                    "No remote clients. Authorize one with: amana remote authorize <key>"
+                );
+            }
+            for c in clients {
+                o!(
+                    out,
+                    "{:<24} {}  added {}",
+                    c.label,
+                    c.device,
+                    format_utc(c.added)
+                );
+            }
+        }
         Reply::Community(c) => o!(out, "Community \"{}\" created ({}).", c.name, &c.id[..8]),
         Reply::Communities { communities } => {
             if communities.is_empty() {

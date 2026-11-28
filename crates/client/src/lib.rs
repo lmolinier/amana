@@ -1,0 +1,301 @@
+//! Thin client of an Amana node.
+//!
+//! Two things happen over the network:
+//!
+//! - **Commands** (list, create, upload, delete…) go to the node through its authenticated
+//!   *control channel*. The node only accepts device keys its owner authorized.
+//! - **Reads** go to the swarm. The node returns the list of chunks of the file (with their
+//!   keys) and a short-lived device certificate; the client then connects to every peer the
+//!   node trusts, downloads the chunks from whichever peers have them, and decrypts and verifies
+//!   them locally. The node never relays the content of a file it is asked to read.
+//!
+//! The client never holds a space key, a seed or a community secret.
+
+mod backend;
+mod download;
+mod key;
+
+use std::{
+    io::{Read, Write},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use amana_net::{ControlClient, EndpointAddr, NetError, Network, NetworkConfig};
+use amana_remote::{
+    EntryDto, FileSummary, RemoteReply, RemoteRequest, RemoteResponse, Session, SpaceSummary,
+    StatusInfo, VersionDto,
+};
+use tokio::runtime::Runtime;
+
+pub use amana_net::RelaySettings;
+use backend::ClientBackend;
+pub use download::{DownloadReport, PeerShare};
+pub use key::ClientKey;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ClientError {
+    #[error("network: {0}")]
+    Net(#[from] NetError),
+    /// The node understood the request and refused or failed it.
+    #[error("{0}")]
+    Remote(String),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("input/output: {0}")]
+    Io(#[from] std::io::Error),
+    /// The node accepted the connection, then dropped the request: the usual sign of a key that is
+    /// not (or no longer) authorized. A network failure mid-request looks the same.
+    #[error(
+        "the node closed the connection: is this client's key authorized? \
+         (`amana remote authorize <key>` on the node)"
+    )]
+    Refused,
+}
+
+/// Options of a connection.
+#[derive(Clone, Debug, Default)]
+pub struct ClientOptions {
+    /// Relay to reach nodes that are not directly reachable.
+    pub relay: Option<RelaySettings>,
+}
+
+/// Decodes the `amana-peer:` ticket that `amana net info` prints.
+pub fn decode_ticket(ticket: &str) -> Result<EndpointAddr, ClientError> {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let token: String = ticket.split_whitespace().collect();
+    let body = token
+        .strip_prefix("amana-peer:")
+        .ok_or_else(|| ClientError::Invalid("expected an `amana-peer:` ticket".into()))?;
+    let bytes = URL_SAFE_NO_PAD
+        .decode(body)
+        .map_err(|_| ClientError::Invalid("unreadable ticket (incomplete copy?)".into()))?;
+    amana_shared_kernel::canonical::decode(&bytes)
+        .map_err(|_| ClientError::Invalid("unreadable ticket (incomplete copy?)".into()))
+}
+
+/// A connection to a node. All methods are blocking.
+pub struct Client {
+    runtime: Runtime,
+    network: Network,
+    backend: Arc<ClientBackend>,
+    node: EndpointAddr,
+    control: Mutex<Option<ControlClient>>,
+}
+
+impl Client {
+    /// Prepares a client for the node at `ticket`. The connection is made on the first call.
+    pub fn new(ticket: &str, key: &ClientKey, options: ClientOptions) -> Result<Self, ClientError> {
+        let node = decode_ticket(ticket)?;
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .enable_all()
+            .build()?;
+        let backend = Arc::new(ClientBackend::new(key.device_id()));
+        let mut config = NetworkConfig::new(key.seed());
+        config.listen = vec![std::net::SocketAddr::from(([0, 0, 0, 0], 0))];
+        config.portmap = false;
+        config.relay = options.relay;
+        let network = runtime.block_on(Network::start(config, backend.clone()))?;
+        Ok(Self {
+            runtime,
+            network,
+            backend,
+            node,
+            control: Mutex::new(None),
+        })
+    }
+
+    /// Like [`Client::new`], and reaches the node at once.
+    pub fn connect(
+        ticket: &str,
+        key: &ClientKey,
+        options: ClientOptions,
+    ) -> Result<Self, ClientError> {
+        let client = Self::new(ticket, key, options)?;
+        client.status()?;
+        Ok(client)
+    }
+
+    fn control(&self) -> Result<ControlClient, ClientError> {
+        let mut slot = self.control.lock().expect("control lock");
+        if let Some(c) = slot.as_ref() {
+            return Ok(c.clone());
+        }
+        let c = self
+            .runtime
+            .block_on(self.network.connect_control(self.node.clone()))?;
+        *slot = Some(c.clone());
+        Ok(c)
+    }
+
+    fn call(
+        &self,
+        request: &RemoteRequest,
+        upload: Option<Box<dyn Read + Send>>,
+    ) -> Result<RemoteReply, ClientError> {
+        let bytes = amana_remote::encode(request);
+        let control = self.control()?;
+        let response = match self.runtime.block_on(control.call(&bytes, upload, None)) {
+            Ok(r) => r,
+            Err(e) => {
+                // The connection may be dead: reconnect at the next call.
+                *self.control.lock().expect("control lock") = None;
+                return Err(refine(e));
+            }
+        };
+        match amana_remote::decode::<RemoteResponse>(&response)
+            .map_err(|e| ClientError::Invalid(e.to_string()))?
+        {
+            RemoteResponse::Ok(reply) => Ok(reply),
+            RemoteResponse::Err(message) => Err(ClientError::Remote(message)),
+        }
+    }
+
+    pub fn status(&self) -> Result<StatusInfo, ClientError> {
+        match self.call(&RemoteRequest::Status, None)? {
+            RemoteReply::Status(s) => Ok(s),
+            other => unexpected(other),
+        }
+    }
+
+    pub fn spaces(&self) -> Result<Vec<SpaceSummary>, ClientError> {
+        match self.call(&RemoteRequest::SpaceList, None)? {
+            RemoteReply::Spaces(s) => Ok(s),
+            other => unexpected(other),
+        }
+    }
+
+    pub fn space_create(&self, name: &str) -> Result<SpaceSummary, ClientError> {
+        match self.call(&RemoteRequest::SpaceCreate { name: name.into() }, None)? {
+            RemoteReply::Space(s) => Ok(s),
+            other => unexpected(other),
+        }
+    }
+
+    pub fn ls(&self, space: &str, path: &str) -> Result<Vec<EntryDto>, ClientError> {
+        let request = RemoteRequest::FilesLs {
+            space: space.into(),
+            path: path.into(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Entries(e) => Ok(e),
+            other => unexpected(other),
+        }
+    }
+
+    pub fn rm(&self, space: &str, path: &str) -> Result<(), ClientError> {
+        let request = RemoteRequest::FilesRm {
+            space: space.into(),
+            path: path.into(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Done => Ok(()),
+            other => unexpected(other),
+        }
+    }
+
+    pub fn history(&self, space: &str) -> Result<Vec<VersionDto>, ClientError> {
+        match self.call(
+            &RemoteRequest::FilesHistory {
+                space: space.into(),
+            },
+            None,
+        )? {
+            RemoteReply::History(h) => Ok(h),
+            other => unexpected(other),
+        }
+    }
+
+    /// Uploads a file: its content streams to the node, which chunks, encrypts and stores it.
+    pub fn put(
+        &self,
+        space: &str,
+        path: &str,
+        content: impl Read + Send + 'static,
+    ) -> Result<FileSummary, ClientError> {
+        let request = RemoteRequest::FilesPut {
+            space: space.into(),
+            path: path.into(),
+        };
+        match self.call(&request, Some(Box::new(content)))? {
+            RemoteReply::File(f) => Ok(f),
+            other => unexpected(other),
+        }
+    }
+
+    /// Downloads a file from **every peer that has its chunks**, writing it to `out`.
+    ///
+    /// The file is verified (every chunk, then size and hash of the whole) as it is written;
+    /// on error, `out` may hold a partial file and the caller must discard it.
+    pub fn get(
+        &self,
+        space: &str,
+        path: &str,
+        out: &mut dyn Write,
+    ) -> Result<DownloadReport, ClientError> {
+        let record = match self.call(
+            &RemoteRequest::FilesPlan {
+                space: space.into(),
+                path: path.into(),
+            },
+            None,
+        )? {
+            RemoteReply::Plan(r) => r,
+            other => return unexpected(other),
+        };
+        let session: Session = match self.call(&RemoteRequest::Session, None)? {
+            RemoteReply::Session(s) => s,
+            other => return unexpected(other),
+        };
+        self.backend.install(&session);
+        self.runtime.block_on(download::download(
+            &self.network,
+            &session,
+            &record,
+            out,
+            DownloadOptions::default(),
+        ))
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        let network = self.network.clone();
+        self.runtime.block_on(async move {
+            let _ = tokio::time::timeout(Duration::from_secs(2), network.shutdown()).await;
+        });
+    }
+}
+
+/// Parameters of a swarm download.
+#[derive(Clone, Copy, Debug)]
+pub struct DownloadOptions {
+    /// Chunks downloaded at the same time.
+    pub parallelism: usize,
+    /// Maximum wait to connect to one peer.
+    pub connect_timeout: Duration,
+}
+
+impl Default for DownloadOptions {
+    fn default() -> Self {
+        Self {
+            parallelism: 8,
+            connect_timeout: Duration::from_secs(15),
+        }
+    }
+}
+
+fn unexpected<T>(reply: RemoteReply) -> Result<T, ClientError> {
+    Err(ClientError::Invalid(format!(
+        "unexpected answer from the node: {reply:?}"
+    )))
+}
+
+/// A refused control request looks like a closed connection: say what to do about it.
+fn refine(e: NetError) -> ClientError {
+    match e {
+        NetError::Connect(_) | NetError::Io(_) | NetError::Protocol(_) => ClientError::Refused,
+        other => ClientError::Net(other),
+    }
+}

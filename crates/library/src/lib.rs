@@ -35,5 +35,5 @@ pub use error::LibraryError;
 pub use head::{Head, HeadBody, HeadStore, HeadStoreError, MemoryHeadStore};
 pub use manifest::{ChunkRef, Directory, FileRecord, Node};
 pub use path::SpacePath;
-pub use service::{ChunkingConfig, EntryInfo, EntryKind, FileInfo, HeadInfo, Library};
+pub use service::{open_chunk, ChunkingConfig, EntryInfo, EntryKind, FileInfo, HeadInfo, Library};
 pub use space::{Epoch, Grant, GrantBody, HistoryAccess, Rotation, Space, SpaceId, SpaceRole};

@@ -35,7 +35,8 @@ pub use dto::RendezvousStatus;
 pub use dto::{
     CommunitySummary, EntryDto, FileSummary, HostReport, HostedOwner, HostingInfo, IdentityInfo,
     ImportReport, JoinInfo, JoinStarted, MemberDto, NetInfo, PeerInfo, PullReport, ReaderDto,
-    RegrantDto, ShareInfo, SpaceSummary, StatusInfo, SyncReport, TokenInfo, VersionDto,
+    RegrantDto, RemoteClientInfo, ShareInfo, SpaceSummary, StatusInfo, SyncReport, TokenInfo,
+    VersionDto,
 };
 pub use error::NodeError;
 pub use fs_heads::FsHeadStore;

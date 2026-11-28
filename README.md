@@ -392,6 +392,57 @@ served by the node are needed first), encrypted notification gateway, and automa
 of a stale ticket: an already-known peer whose address changed is not looked up again on its own,
 rerun `amana net add --member`.
 
+## Remote client (thin client)
+
+`amana` can drive **another machine's node** instead of the local daemon, and read a file from
+**every member that holds its chunks**. This is the start of a light client: no space key, no
+seed and no community secret ever reaches it.
+
+```sh
+# On the client: create this machine's key (once) and print it.
+amana remote init
+# On the node: authorize that key (this is an explicit allow list, separate from communities).
+amana remote authorize <key printed above> --label laptop
+amana net info                       # the node's ticket (amana-peer:...)
+
+# On the client:
+export AMANA_REMOTE=amana-peer:...   # or --remote <ticket> on each command
+amana status
+amana space list
+amana files add docs ./report.pdf --as 2026/report.pdf   # streams to the node, which encrypts it
+amana files ls docs 2026
+amana files get docs 2026/report.pdf ./report.pdf        # downloaded from the swarm
+```
+
+Available remotely: `status`, `space list|create`, `files add|get|ls|rm|history`. Everything else
+(sharing, communities, limits, peers…) stays on the node itself.
+
+**How a read works.** The node does not carry the file. It hands the client (1) the chunk list of
+that one file, with each chunk's key, and (2) a **device certificate valid one hour**, signed by
+the member, plus the list of peers it trusts. The client then connects to those peers as one more
+device of the member, downloads the chunks **in parallel from whichever peers have them** (starting
+at a different peer for each chunk, falling back to the next when one is missing or offline), and
+decrypts each chunk and verifies the whole file (size and hash) locally. `amana files get` prints
+how many chunks each peer served.
+
+**Access control.**
+- The control channel is its own protocol (`amana-ctl/1`), authenticated by the client's device key
+  and accepted only if that key is on the node's allow list (`state/remote-clients.json`).
+  Being a community member gives no access to it.
+- The vocabulary is small and fixed (see `crates/remote`): there is no request that returns a space
+  key. Reading a file reveals the keys of **that file's chunks** only.
+- `amana remote revoke <start of key>` cuts the client off at its next request, even on an open
+  connection.
+- A revoked client keeps, for at most one hour, the certificate it already received: **peers** only
+  check that certificate. It still needs the chunk list (which only the node gives) to read
+  anything.
+- Whoever steals the client's key file can use everything the client can, until you revoke it.
+  Keep it private (`0600`, created that way).
+
+**Reaching the node.** The ticket carries the node's addresses (and relay). From outside the local
+network, the node must be reachable (port forwarding, or a relay: `--relay URL`,
+`--relay-token-file`, `--relay-ca` on the client, like `amanad`).
+
 ## Network resilience
 
 The network is designed for links that lose packets, are slow, unstable or drop. All of this is
@@ -459,6 +510,8 @@ compare_congestion -- --ignored --nocapture`.
 | `amana-rendezvous-proto` | Rendezvous service protocol: signed requests (member key), routes, checks. No I/O |
 | `amana-rendezvous` | Rendezvous service: policy (authentication, replay, quotas, admission), SQLite storage, HTTP (axum) |
 | `amana-rendezvous-client` | Synchronous client of the service; revalidates everything the server returns |
+| `amana-remote` | Wire API of the remote control channel (requests, replies, shared transfer objects). No I/O |
+| `amana-client` | Thin client: control calls, upload, and **multi-peer download** with local decryption and verification |
 | `amana` (apps) | `amana` binaries (CLI: arguments -> control requests, no business logic) and `amanad` (daemon); `render` formats the replies |
 
 ```text
@@ -556,6 +609,11 @@ avoids accumulating incremental caches, `cargo clean` empties them.
   affected members one by one. The founder cannot be replaced.
 - A file is read into memory one chunk at a time, never in one piece, but a single chunk (up to 4 MiB)
   is held in memory while it is processed.
+- The thin client reads from peers it can reach directly or through a relay; it does not use the
+  rendezvous service itself (the node vouches for its peers). It has no write path to the swarm:
+  uploads go through the node, which is the only writer of its spaces.
+- A remote client cannot read a space that is only reachable through a share it does not hold:
+  it reads whatever the node can read, and only through the node's authorization.
 - Unix only for now (Unix socket, `0600` permissions).
 - No signal handling in the daemon: `amana stop` stops it cleanly, a `kill` leaves a stale
   socket, cleaned up at the next start.
