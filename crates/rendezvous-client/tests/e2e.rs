@@ -86,8 +86,14 @@ fn route(member: &MemberIdentity, addr: &str) -> Route {
     }
 }
 
-/// POST brut, pour tester ce que le client n'enverrait jamais.
-fn post(base: &str, path: &str, body: &str, headers: &[(&str, &str)]) -> (u16, String) {
+/// POST brut, pour tester ce que le client n'enverrait jamais. `Err` si le serveur a coupé la
+/// connexion avant la fin de l'envoi (il a le droit de refuser un corps démesuré sans le lire).
+fn try_post(
+    base: &str,
+    path: &str,
+    body: &str,
+    headers: &[(&str, &str)],
+) -> Result<(u16, String), ureq::Error> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(Duration::from_secs(10)))
@@ -99,9 +105,13 @@ fn post(base: &str, path: &str, body: &str, headers: &[(&str, &str)]) -> (u16, S
     for (k, v) in headers {
         req = req.header(*k, *v);
     }
-    let mut resp = req.send(body.as_bytes()).unwrap();
+    let mut resp = req.send(body.as_bytes())?;
     let status = resp.status().as_u16();
-    (status, resp.body_mut().read_to_string().unwrap_or_default())
+    Ok((status, resp.body_mut().read_to_string().unwrap_or_default()))
+}
+
+fn post(base: &str, path: &str, body: &str, headers: &[(&str, &str)]) -> (u16, String) {
+    try_post(base, path, body, headers).unwrap()
 }
 
 #[test]
@@ -188,7 +198,11 @@ fn replays_malformed_and_oversized_requests_are_refused_over_http() {
     assert_eq!(post(&server.url(), "/v1/inconnue", "{}", &[]).0, 404);
     // Corps démesuré: refusé avant d'être lu en entier.
     let big = format!("{{\"member\":\"{}\"}}", "a".repeat(200_000));
-    assert_eq!(post(&server.url(), "/v1/routes/lookup", &big, &[]).0, 413);
+    match try_post(&server.url(), "/v1/routes/lookup", &big, &[]) {
+        Ok((status, _)) => assert_eq!(status, 413),
+        // Le serveur a refusé sans tout lire et fermé la connexion: tout aussi correct.
+        Err(e) => assert!(matches!(e, ureq::Error::Io(_)), "erreur inattendue: {e}"),
+    }
     // L'état de santé répond.
     let mut resp = ureq::get(&format!("{}/healthz", server.url()))
         .call()
