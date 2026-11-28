@@ -412,6 +412,12 @@ mod tests {
             let mut packet = vec![0u8; size];
             packet[..8].copy_from_slice(&(i as u64).to_be_bytes());
             client.send_to(&packet, proxy.addr()).await.unwrap();
+            // Par lots: un envoi d'un seul trait déborde le tampon de réception du noyau (sous
+            // Linux, chaque petit paquet en occupe ~768 octets sur 212 Kio), et le test
+            // compterait cette perte en plus de celle qu'il simule.
+            if i % 50 == 49 {
+                tokio::time::sleep(Duration::from_millis(3)).await;
+            }
         }
         let mut received = Vec::new();
         let mut buf = vec![0u8; 65_536];

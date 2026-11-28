@@ -61,6 +61,6 @@ jobs:
       # dépendent du temps réel, donc on les laisse tourner seuls plutôt qu'en concurrence avec
       # le reste.
       - name: Tests rapides
-        run: cargo test --workspace --locked -- --skip resilience
+        run: cargo test --workspace --locked --no-fail-fast -- --skip resilience
       - name: Tests de résilience réseau
         run: cargo test --locked -p amana-net -p amana-node --test resilience -- --test-threads=1
