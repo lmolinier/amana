@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/shared-kernel",
+    "crates/crypto",
+    "crates/identity",
+    "crates/community",
+    "crates/storage",
+    "crates/store-fs",
+    "crates/library",
+    "crates/net",
+    "crates/netsim",
+    "crates/node",
+    "apps/amana",
+]
+
+[workspace.package]
+edition = "2021"
+license = "AGPL-3.0-or-later"
+rust-version = "1.91"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

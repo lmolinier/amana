@@ -1,0 +1,33 @@
+[package]
+name = "amana-node"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+amana-community = { version = "0.1.0", path = "../community" }
+amana-crypto = { version = "0.1.0", path = "../crypto" }
+amana-identity = { version = "0.1.0", path = "../identity" }
+amana-library = { version = "0.1.0", path = "../library" }
+amana-net = { version = "0.1.0", path = "../net" }
+amana-shared-kernel = { version = "0.1.0", path = "../shared-kernel" }
+amana-storage = { version = "0.1.0", path = "../storage" }
+amana-store-fs = { version = "0.1.0", path = "../store-fs" }
+argon2 = "0.6.0"
+base64 = "0.23.1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+hex = "0.4.3"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time"] }
+tracing = "0.1.44"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+amana-netsim = { path = "../netsim" }
+iroh-relay = { version = "1.5.0", features = ["server", "test-utils"] }
+tempfile = "3.27.0"

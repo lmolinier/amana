@@ -1,0 +1,433 @@
+//! Synchronisation périodique, réplication chez les hébergeurs, annuaire de communauté.
+use super::*;
+
+impl Node {
+    // ----- Synchronisation et réplication --------------------------------------------
+
+    /// Un cycle complet: annuaire des communautés, versions des espaces partagés, puis
+    /// réplication de nos espaces chez des hébergeurs.
+    pub fn sync_now(&self) -> Result<SyncReport, NodeError> {
+        let net = self.net_required()?;
+        if Handle::try_current().is_ok() {
+            return Err(NodeError::Invalid(
+                "synchronisation impossible depuis le runtime réseau".into(),
+            ));
+        }
+        net.handle.block_on(self.sync_async(&net))
+    }
+
+    pub(crate) async fn sync_async(&self, net: &Arc<NetState>) -> Result<SyncReport, NodeError> {
+        let mut report = SyncReport::default();
+        let (peers, unreachable) = self.connect_known(net, true).await;
+        report.peers_reached = peers.len();
+        report.unreachable = unreachable;
+
+        // 1. Annuaires: apprendre les révocations et propager les nôtres.
+        for peer in &peers {
+            for community in peer.access().communities.clone() {
+                if let Ok(Ok(updates)) = timeout(CONTROL_TIMEOUT, peer.get_roster(community)).await
+                {
+                    report.rosters_applied += self.apply_roster_updates(&community, updates)?.0;
+                }
+                if let Some(mine) = self.roster_updates(&community) {
+                    let _ = timeout(CONTROL_TIMEOUT, peer.push_roster(community, mine)).await;
+                }
+            }
+        }
+
+        // 2. Versions des espaces que l'on lit.
+        let me = self.identity.id();
+        let (reading, owned): (Vec<Space>, Vec<Space>) = {
+            let state = self.state();
+            state
+                .spaces
+                .values()
+                .cloned()
+                .partition(|s| !s.is_owned_by(&me))
+        };
+        for space in &reading {
+            report.heads_fetched += self.refresh_heads_async(space, &peers).await;
+        }
+
+        // 3. Réplication de nos espaces chez des hébergeurs.
+        let factor = self.replication_factor.load(Ordering::SeqCst);
+        for space in &owned {
+            // Les chunks à répliquer sont calculés une fois par espace (au plus), pas par hébergeur.
+            let ids = tokio::sync::OnceCell::new();
+            for host in choose_hosts(&space.id(), &peers, factor, &self.unreliable_hosts()) {
+                let label = host.access().member.short();
+                let outcome = self.replicate_async(net, space, host.clone(), &ids).await;
+                report.replications.push(match outcome {
+                    Ok(mut done) => {
+                        done.host = label;
+                        done
+                    }
+                    Err(e) => HostReport {
+                        host: label,
+                        space: space.id().to_string()[..8].to_string(),
+                        heads_sent: 0,
+                        chunks_sent: 0,
+                        bytes_sent: 0,
+                        skipped: false,
+                        error: Some(e.to_string()),
+                    },
+                });
+            }
+        }
+        Ok(report)
+    }
+
+    /// Envoie à un hébergeur ce qui lui manque d'un de nos espaces: d'abord les chunks, puis
+    /// les versions (un hébergeur n'a donc jamais une version dont il manque des objets).
+    ///
+    /// Robuste aux coupures: les dépôts reprennent là où l'hébergeur en est, et un tour de
+    /// nouvelles tentatives reconnecte l'hébergeur avant de renvoyer ce qui n'a pas abouti. Un
+    /// refus définitif (quota, droits) interrompt tout de suite.
+    pub(crate) fn fetch_chunk_remote_pub(&self, id: &ChunkId) -> Option<Vec<u8>> {
+        self.fetch_chunk_remote(id)
+    }
+
+    /// Liste, chez chaque hébergeur joignable, les chunks qu'il détient pour nous.
+    pub(crate) fn list_all_hosted(&self) -> Vec<(crate::maintenance::HostListing, Vec<ChunkId>)> {
+        let Some(net) = self.net() else {
+            return Vec::new();
+        };
+        if Handle::try_current().is_ok() {
+            return Vec::new();
+        }
+        net.handle().block_on(async {
+            let (peers, _) = self.connect_known(&net, true).await;
+            let mut out = Vec::new();
+            for peer in peers.into_iter().filter(|p| p.access().can_host()) {
+                let label = peer.access().member.short();
+                let mut ids = Vec::new();
+                let mut after = None;
+                let mut error = None;
+                loop {
+                    match timeout(CONTROL_TIMEOUT, peer.list_hosted(after, 4096)).await {
+                        Ok(Ok((page, more))) => {
+                            after = page.last().copied();
+                            ids.extend(page);
+                            if !more {
+                                break;
+                            }
+                        }
+                        Ok(Err(e)) => {
+                            error = Some(e.to_string());
+                            break;
+                        }
+                        Err(_) => {
+                            error = Some("délai dépassé".into());
+                            break;
+                        }
+                    }
+                }
+                out.push((
+                    crate::maintenance::HostListing {
+                        label,
+                        peer: Some(peer),
+                        error,
+                    },
+                    ids,
+                ));
+            }
+            out
+        })
+    }
+
+    /// Demande à un hébergeur d'oublier `ids` (par lots).
+    pub(crate) fn drop_on_host(&self, peer: &Peer, ids: &[ChunkId]) -> Result<usize, String> {
+        let net = self.net().ok_or("réseau arrêté")?;
+        net.handle().block_on(async {
+            let mut dropped = 0;
+            for batch in ids.chunks(1024) {
+                dropped += timeout(CONTROL_TIMEOUT, peer.drop_chunks(batch.to_vec()))
+                    .await
+                    .map_err(|_| "délai dépassé".to_string())?
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(dropped)
+        })
+    }
+
+    pub(crate) async fn replicate_pub(
+        &self,
+        net: &Arc<NetState>,
+        space: &Space,
+        host: Peer,
+        ids: &tokio::sync::OnceCell<Vec<ChunkId>>,
+    ) -> Result<HostReport, NetError> {
+        self.replicate_async(net, space, host, ids).await
+    }
+
+    pub(crate) async fn connect_known_pub(&self, net: &Arc<NetState>) -> (Vec<Peer>, Vec<String>) {
+        self.connect_known(net, true).await
+    }
+
+    pub(crate) async fn replicate_async(
+        &self,
+        net: &Arc<NetState>,
+        space: &Space,
+        host: Peer,
+        ids: &tokio::sync::OnceCell<Vec<ChunkId>>,
+    ) -> Result<HostReport, NetError> {
+        let mut host = host;
+        let mut report = HostReport {
+            host: String::new(),
+            space: space.id().to_string()[..8].to_string(),
+            heads_sent: 0,
+            chunks_sent: 0,
+            bytes_sent: 0,
+            skipped: false,
+            error: None,
+        };
+        let history = self
+            .heads
+            .history(&space.id())
+            .map_err(|e| NetError::Protocol(e.to_string()))?;
+        let Some(tip) = history.last() else {
+            report.skipped = true;
+            return Ok(report);
+        };
+        let device = host.device();
+        let cache_key = (device, space.id());
+        let tip_hash = tip.hash();
+        if self.replicated.lock().expect("verrou").get(&cache_key) == Some(&tip_hash) {
+            report.skipped = true;
+            return Ok(report);
+        }
+
+        // Chunks manquants chez l'hébergeur.
+        let ids = ids
+            .get_or_try_init(|| async {
+                tokio::task::block_in_place(|| self.retained_chunks(&self.library, space, false))
+            })
+            .await
+            .map_err(|e| NetError::Protocol(e.to_string()))?;
+        let mut pending: Vec<ChunkId> = Vec::new();
+        for batch in ids.chunks(HAVE_BATCH) {
+            let have = host.have_chunks(batch).await?;
+            pending.extend(
+                batch
+                    .iter()
+                    .zip(have)
+                    .filter(|(_, h)| !h)
+                    .map(|(id, _)| *id),
+            );
+        }
+
+        for round in 0..ATTEMPT_ROUNDS {
+            if pending.is_empty() {
+                break;
+            }
+            let permits = Arc::new(tokio::sync::Semaphore::new(REPLICATION_PARALLELISM));
+            let mut tasks = JoinSet::new();
+            for id in std::mem::take(&mut pending) {
+                let (host, local, permits) =
+                    (host.clone(), self.local_chunks.clone(), permits.clone());
+                tasks.spawn(async move {
+                    let _permit = permits.acquire_owned().await.ok();
+                    let sent = match local.get(&id) {
+                        Ok(bytes) => host.put_chunk(id, &bytes).await.map(|_| bytes.len() as u64),
+                        Err(e) => Err(NetError::Protocol(format!("chunk local {id}: {e}"))),
+                    };
+                    (id, sent)
+                });
+            }
+            let mut fatal = None;
+            while let Some(done) = tasks.join_next().await {
+                let Ok((id, sent)) = done else { continue };
+                match sent {
+                    Ok(size) => {
+                        report.chunks_sent += 1;
+                        report.bytes_sent += size;
+                    }
+                    Err(e) if is_transient(&e) => pending.push(id),
+                    Err(e) => {
+                        // Quota, droits, incohérence: inutile d'insister.
+                        tasks.abort_all();
+                        fatal = Some(e);
+                        break;
+                    }
+                }
+            }
+            if let Some(e) = fatal {
+                return Err(e);
+            }
+            if pending.is_empty() {
+                break;
+            }
+            tracing::debug!(
+                "{} chunk(s) à renvoyer (tour {round}): reconnexion",
+                pending.len()
+            );
+            tokio::time::sleep(backoff(round)).await;
+            // Si la coupure dure encore, la reconnexion échoue: ce n'est pas une raison de tout
+            // abandonner, le tour suivant réessaiera.
+            match self.reconnect(net, &device).await {
+                Ok(peer) => host = peer,
+                Err(e) if is_transient(&e) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if !pending.is_empty() {
+            return Err(NetError::Connect(format!(
+                "{} chunk(s) n'ont pas pu être envoyés après {ATTEMPT_ROUNDS} tentatives",
+                pending.len()
+            )));
+        }
+
+        // Versions manquantes (avec une reconnexion si le lien a lâché entre-temps).
+        for round in 0..ATTEMPT_ROUNDS {
+            match self.push_heads(space, &history, &host, &mut report).await {
+                Ok(()) => break,
+                Err(e) if is_transient(&e) && round + 1 < ATTEMPT_ROUNDS => {
+                    tokio::time::sleep(backoff(round)).await;
+                    match self.reconnect(net, &device).await {
+                        Ok(peer) => host = peer,
+                        Err(e) if is_transient(&e) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        self.replicated
+            .lock()
+            .expect("verrou")
+            .insert(cache_key, tip_hash);
+        Ok(report)
+    }
+
+    pub(crate) async fn push_heads(
+        &self,
+        space: &Space,
+        history: &[amana_library::Head],
+        host: &Peer,
+        report: &mut HostReport,
+    ) -> Result<(), NetError> {
+        let first_missing = match host.head_tip(space.id()).await? {
+            None => 0,
+            Some((seq, hash)) => {
+                let ours = history.get(seq as usize);
+                if ours.map(|h| h.hash()) != Some(hash) {
+                    return Err(NetError::Protocol(
+                        "l'hébergeur a une version qui diverge de la nôtre".into(),
+                    ));
+                }
+                seq as usize + 1
+            }
+        };
+        for batch in history[first_missing..].chunks(MAX_HEADS_PER_MESSAGE) {
+            host.put_heads(batch.to_vec()).await?;
+            report.heads_sent += batch.len();
+        }
+        Ok(())
+    }
+
+    /// Rétablit la connexion vers un pair connu (après une coupure).
+    pub(crate) async fn reconnect(
+        &self,
+        net: &Arc<NetState>,
+        device: &DeviceId,
+    ) -> Result<Peer, NetError> {
+        net.forget(device);
+        let addr = self
+            .state()
+            .peers
+            .iter()
+            .find(|p| device_of(&p.addr) == *device)
+            .map(|p| p.addr.clone())
+            .ok_or_else(|| NetError::Connect("pair retiré entre-temps".into()))?;
+        let peer = net.network.connect(addr).await?;
+        net.remember(*device, peer.clone());
+        Ok(peer)
+    }
+
+    /// L'accès accordé à un pair (à la poignée de main) tient-il toujours ?
+    ///
+    /// Utilisé des deux côtés: par le serveur à chaque requête reçue, et par nous avant de
+    /// réutiliser une connexion ouverte.
+    pub(crate) fn access_valid(&self, access: &PeerAccess) -> bool {
+        let now = self.clock.now();
+        let me = self.identity.id();
+        if access.same_member && access.member == me {
+            return true;
+        }
+        let state = self.state();
+        let still_in_a_community = access.communities.iter().any(|id| {
+            state
+                .communities
+                .iter()
+                .any(|c| c.id() == *id && !c.is_revoked(&access.member, now))
+        });
+        let still_reader = access.reads_my_spaces
+            && state
+                .spaces
+                .values()
+                .any(|s| s.is_owned_by(&me) && s.readers().any(|r| r.id == access.member));
+        let still_owner = access.owns_spaces_i_read
+            && state
+                .spaces
+                .values()
+                .any(|s| !s.is_owned_by(&me) && s.owner() == access.member);
+        still_in_a_community || still_reader || still_owner
+    }
+
+    // ----- Annuaire -------------------------------------------------------------------
+
+    pub(crate) fn roster_updates(&self, community: &CommunityId) -> Option<Vec<CommunityUpdate>> {
+        self.state()
+            .communities
+            .iter()
+            .find(|c| c.id() == *community)
+            .map(|c| c.export_updates())
+    }
+
+    /// Applique des mises à jour d'annuaire reçues. Renvoie (appliquées, refusées).
+    pub(crate) fn apply_roster_updates(
+        &self,
+        community: &CommunityId,
+        updates: Vec<CommunityUpdate>,
+    ) -> Result<(usize, usize), NodeError> {
+        let now = self.clock.now();
+        let mut state = self.state();
+        let Some(c) = state.communities.iter_mut().find(|c| c.id() == *community) else {
+            return Ok((0, updates.len()));
+        };
+        let report = c.apply_many(updates, now);
+        if report.applied > 0 {
+            self.persist(&state)?;
+        }
+        Ok((report.applied, report.rejected.len()))
+    }
+}
+
+/// Hébergeurs d'un espace: un appareil par membre, choisis de façon stable (hash de
+/// l'espace et du membre) pour répartir la charge entre les membres.
+///
+/// Les hébergeurs rétrogradés (défaillances répétées à l'audit) passent après les autres: on ne s'y
+/// résout que s'il n'y a pas assez d'alternatives.
+pub(crate) fn choose_hosts<'a>(
+    space: &SpaceId,
+    peers: &'a [Peer],
+    factor: usize,
+    unreliable: &std::collections::HashSet<MemberId>,
+) -> Vec<&'a Peer> {
+    let mut by_member: HashMap<MemberId, &Peer> = HashMap::new();
+    for peer in peers.iter().filter(|p| p.access().can_host()) {
+        by_member.entry(peer.access().member).or_insert(peer);
+    }
+    let mut hosts: Vec<&Peer> = by_member.into_values().collect();
+    hosts.sort_by_key(|p| {
+        (
+            unreliable.contains(&p.access().member),
+            Hash::of_parts(&[
+                space.as_hash().as_bytes(),
+                p.access().member.verifying_key().as_bytes(),
+            ]),
+        )
+    });
+    hosts.truncate(factor);
+    hosts
+}

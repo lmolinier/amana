@@ -1,0 +1,14 @@
+[package]
+name = "amana-netsim"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Proxy UDP qui dégrade le réseau (perte, latence, débit, coupures) pour tester la résilience"
+publish = false
+
+[dependencies]
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+
+[lints]
+workspace = true
