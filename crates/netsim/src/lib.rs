@@ -405,29 +405,36 @@ mod tests {
         (addr, task)
     }
 
-    /// Envoie `count` paquets de `size` octets, attend `wait`, renvoie ceux qui sont revenus.
+    /// Envoie `count` paquets de `size` octets et renvoie ceux qui sont revenus (on cesse
+    /// d'attendre après `wait` de silence).
+    ///
+    /// La réception se fait **pendant** l'envoi: sinon les réponses s'empilent dans le tampon du
+    /// noyau (sous Linux, ~768 octets par petit paquet sur 212 Kio) et débordent, ce qui ajoute au
+    /// test une perte qu'il ne simule pas.
     async fn ping(proxy: &Proxy, count: usize, size: usize, wait: Duration) -> Vec<Vec<u8>> {
-        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let client = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+        let reader = {
+            let client = client.clone();
+            tokio::spawn(async move {
+                let mut received = Vec::new();
+                let mut buf = vec![0u8; 65_536];
+                while let Ok(Ok((len, _))) =
+                    tokio::time::timeout(wait, client.recv_from(&mut buf)).await
+                {
+                    received.push(buf[..len].to_vec());
+                }
+                received
+            })
+        };
         for i in 0..count {
             let mut packet = vec![0u8; size];
             packet[..8].copy_from_slice(&(i as u64).to_be_bytes());
             client.send_to(&packet, proxy.addr()).await.unwrap();
-            // Par lots: un envoi d'un seul trait déborde le tampon de réception du noyau (sous
-            // Linux, chaque petit paquet en occupe ~768 octets sur 212 Kio), et le test
-            // compterait cette perte en plus de celle qu'il simule.
             if i % 50 == 49 {
-                tokio::time::sleep(Duration::from_millis(3)).await;
+                tokio::task::yield_now().await;
             }
         }
-        let mut received = Vec::new();
-        let mut buf = vec![0u8; 65_536];
-        let deadline = Instant::now() + wait;
-        while let Ok(Ok((len, _))) =
-            tokio::time::timeout_at(deadline, client.recv_from(&mut buf)).await
-        {
-            received.push(buf[..len].to_vec());
-        }
-        received
+        reader.await.unwrap()
     }
 
     #[tokio::test]
