@@ -93,7 +93,7 @@ What the network does, with no further command:
   others).
 - **Cross backup.** Each space you own is replicated to 2 members of the community
   (`--replication`), who host it **without being able to read it**, within a per-member quota
-  (`--hosting-quota-gib`, 50 by default). If you are off, your readers read your hosts' copy.
+  (`--hosting-quota-gib`, 50 by default, or `amana quota set`). If you are off, your readers read your hosts' copy.
 - **Roster.** Member revocations propagate by themselves.
 
 A peer is accepted only if it is **a member of one of your communities**, **the owner of a space
@@ -414,8 +414,9 @@ amana files ls docs 2026
 amana files get docs 2026/report.pdf ./report.pdf        # downloaded from the swarm
 ```
 
-Available remotely: `status`, `space list|create`, `files add|get|ls|rm|history`. Everything else
-(sharing, communities, limits, peers…) stays on the node itself.
+Available remotely: `status`, `usage`, `space list|create`, `files add|get|ls|rm|history`, and,
+on a daemon with family accounts, `family share|unshare|readers|manage`. Everything else
+(communities, limits, peers…) stays on the node itself.
 
 **How a read works.** The node does not carry the file. It hands the client (1) the chunk list of
 that one file, with each chunk's key, and (2) a **device certificate valid one hour**, signed by
@@ -442,6 +443,101 @@ how many chunks each peer served.
 **Reaching the node.** The ticket carries the node's addresses (and relay). From outside the local
 network, the node must be reachable (port forwarding, or a relay: `--relay URL`,
 `--relay-token-file`, `--relay-ca` on the client, like `amanad`).
+
+## A family on one daemon: accounts, sharing, quotas
+
+One `amanad` can hold the storage of **several people**. The daemon's own node is the
+**administrator's account**; each family member gets an account of their own, with their own
+member key, spaces and quotas. Accounts cannot read each other, and neither can the administrator:
+they manage accounts, quotas and sharing, but hold none of the keys.
+
+```sh
+# Administrator, on the NAS: reserve an account. Nothing exists yet, and no secret is shown.
+amana account create alice
+#   -> amana-enroll:...   (single use, valid 24 h; give it to Alice through a trusted channel)
+
+# Alice, from her own laptop: she chooses her passphrase and is the only one shown her 24 words.
+amana remote enroll amana-enroll:...
+export AMANA_REMOTE=amana-peer:...      # printed by the command above
+amana status ; amana files add photos ./holiday.jpg
+
+# After the daemon restarts, each account is locked until its owner unlocks it:
+amana remote unlock                     # asks for the passphrase
+```
+
+Accounts are reached through the daemon's control channel (see "Remote client"): the daemon routes
+each client key to the account it was enrolled for. They join the administrator's community
+automatically and become peers of each other, so they back each other up like any other members.
+Alternatively, `amanad run --account-passphrase-dir DIR` unlocks, at start-up, the accounts that
+have a file `DIR/<name>` whose first line is their passphrase.
+
+### Sharing
+
+Accounts of one daemon share by name: the grant is issued and accepted in-process, so there is
+nothing to copy and paste. The cryptography is unchanged (a grant is still the space key wrapped
+for the recipient and signed by the owner).
+
+```sh
+amana family share photos --with bob            # or --with alice,bob  or  --with all
+amana family readers photos
+amana family unshare photos --from bob          # the space key rotates; the others get new keys
+```
+
+The administrator shares **their own** spaces the same way (a family space: `amana family share
+recipes --with all`, run without `--remote`).
+
+### Spaces the administrator manages
+
+The administrator cannot share or read a member's space, **unless its owner entrusts it**:
+
+```sh
+amana family manage photos on     # Alice, with --remote: only the owner can do this
+amana family manage photos off    # take it back
+```
+
+While it is on: the administrator's node receives a **full-history grant** of the space (so it can
+read it and keep it recoverable), which shows in `amana family readers photos`; and the
+administrator may share and unshare it for the owner:
+
+```sh
+amana account share alice photos --with carol
+amana account unshare alice photos --from bob
+amana account readers alice photos
+```
+
+On any space that was not entrusted these commands are refused. The administrator cannot drop their
+own access to an entrusted space: only the owner can end it (`manage off`, which rotates the key).
+Having read a space, the administrator keeps what they already read, as with any removed reader.
+
+### Quotas and what is going on
+
+```sh
+amana usage                         # disk, what this node stores, what it hosts, refusals
+amana quota show
+amana quota set --storage 200G              # most this node stores for its own member
+amana quota set --hosting-member 20G        # offered to each other member (default 50G)
+amana quota set --hosting-total 500G        # most hosted for all other members together
+amana quota set --pool-total 1T --min-free 50G   # all accounts together / free disk always kept
+amana quota member <member id or 8+ chars> 5G    # one member's quota (`default` removes it)
+
+amana account list                  # every account: state, stored, hosted, refusals, trend, events
+amana account quota alice --storage 100G --hosting-total 50G
+amana account lock alice            # stop it and forget its key
+amana account remove alice --confirm alice   # deletes the account AND ALL ITS DATA
+```
+
+- **Own storage** (`storage`): a write that would go beyond it fails with `storage quota exceeded`
+  (code `quota`) and leaves nothing behind. It counts the chunks on the node: your spaces, their
+  versions and the read cache.
+- **Hosting for others**: a quota per member (default or specific), a total for the node, and, shared
+  by all the accounts of the daemon, a **pool** ceiling and a **free space** that hosting always
+  leaves. An upload that would break one of them is refused like any quota error.
+- `amana account list` shows each account's state (`open`, `locked`, `pending`), usage and
+  refusals, the pool, the disk, a **daily trend** of the last days, and recent **events**
+  (enrolments, unlock attempts, sharing, quota changes), kept across restarts. A person sees
+  their own picture with `amana usage` (with `--remote`).
+- The account administrator's limits (`--pool-total`, `--min-free`) apply to all accounts; an
+  account's own quotas are set by the administrator with `account quota`.
 
 ## Network resilience
 
@@ -539,6 +635,8 @@ assembles them.
 ├─ chunks/ab/cd/<hash>     encrypted chunks, one file each (yours and the peer cache)
 ├─ heads/<space>/<n>.head  signed, chained versions, exclusive publication
 ├─ hosted/<member>/        chunks and versions hosted for this member, with their quota
+├─ accounts/<name>/        one complete node per family account (same layout as this one)
+├─ state/quotas.json       quotas · accounts.json (registry) · usage-history.jsonl · account-events.jsonl
 ├─ run/amanad.sock         control socket, in a 0700 folder
 └─ lock                    a single process at a time
 ```
@@ -614,6 +712,14 @@ avoids accumulating incremental caches, `cargo clean` empties them.
   uploads go through the node, which is the only writer of its spaces.
 - A remote client cannot read a space that is only reachable through a share it does not hold:
   it reads whatever the node can read, and only through the node's authorization.
+- Family accounts are separate nodes in one process: they do not protect against whoever holds
+  a shell on the NAS and can read the daemon's memory (the keys of unlocked accounts live there).
+  For strong isolation each person runs their own node, which remains fully supported.
+- Each family account listens on its own UDP port (chosen by the system), so a router that needs a
+  port forward needs one per account, unless a relay or automatic port mapping is used.
+- Sharing by account name needs the recipient's account to be unlocked; `--with all` skips locked
+  accounts and says so. The administrator's administration commands are local only (no
+  `--remote`) for now.
 - Unix only for now (Unix socket, `0600` permissions).
 - No signal handling in the daemon: `amana stop` stops it cleanly, a `kill` leaves a stale
   socket, cleaned up at the next start.

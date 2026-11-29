@@ -17,7 +17,7 @@ use amana_remote::{
 };
 
 use super::*;
-use crate::dto::RemoteClientInfo;
+use crate::{accounts::Accounts, dto::RemoteClientInfo};
 
 /// Lifetime of the device certificate handed to a client. A revoked client keeps this much
 /// access to **peers** (they only check the certificate): the control channel itself is cut at
@@ -32,9 +32,12 @@ pub(crate) struct RemoteHandler {
 
 impl ControlHandler for RemoteHandler {
     fn authorize(&self, device: &DeviceId) -> bool {
-        self.node
-            .upgrade()
-            .is_some_and(|node| node.remote_is_authorized(device))
+        self.node.upgrade().is_some_and(|node| {
+            node.remote_is_authorized(device)
+                || node
+                    .accounts()
+                    .is_some_and(|accounts| accounts.admits(device))
+        })
     }
 
     fn handle(
@@ -45,24 +48,7 @@ impl ControlHandler for RemoteHandler {
     ) -> Result<ControlReply, String> {
         let node = self.node.upgrade().ok_or("the node is stopped")?;
         let request: RemoteRequest = amana_remote::decode(request).map_err(|e| e.to_string())?;
-        let outcome = match request {
-            // The upload reader is not `Send`: write on this thread. Only owned spaces accept
-            // writes, so no network round trip is involved.
-            RemoteRequest::FilesPut { space, path } => {
-                node.add_file(&space, &path, upload).map(RemoteReply::File)
-            }
-            other => {
-                let device = *device;
-                // Reads of shared spaces fetch from peers, which must not happen inside the
-                // runtime's blocking pool: use a plain thread.
-                std::thread::scope(|scope| {
-                    scope
-                        .spawn(|| node.remote_execute(&device, other))
-                        .join()
-                        .unwrap_or_else(|_| Err(NodeError::Invalid("internal error".into())))
-                })
-            }
-        };
+        let outcome = route(&node, device, request, upload);
         let response = match outcome {
             Ok(reply) => RemoteResponse::Ok(reply),
             Err(e) => RemoteResponse::Err(e.to_string()),
@@ -71,6 +57,102 @@ impl ControlHandler for RemoteHandler {
             response: amana_remote::encode(&response),
             download: None,
         })
+    }
+}
+
+/// Sends the request to the node that must answer it.
+///
+/// A key authorized on this node is served by it. Otherwise, on a daemon with accounts, the key
+/// belongs to an account (served by that account's node, or only allowed to unlock it while it
+/// is locked) or it is a new person enrolling with a single-use code.
+fn route(
+    node: &Arc<Node>,
+    device: &DeviceId,
+    request: RemoteRequest,
+    upload: &mut dyn Read,
+) -> Result<RemoteReply, NodeError> {
+    if node.remote_is_authorized(device) {
+        return serve(node, node.accounts(), "admin", device, request, upload);
+    }
+    let Some(accounts) = node.accounts().cloned() else {
+        return Err(NodeError::Invalid("not authorized".into()));
+    };
+    if let RemoteRequest::Enroll { code, passphrase } = request {
+        return on_plain_thread(|| accounts.enroll(device, &code, &passphrase))
+            .map(RemoteReply::Enrolled);
+    }
+    let Some(name) = accounts.account_of(device) else {
+        return Err(NodeError::Invalid("not authorized".into()));
+    };
+    match (accounts.node(&name), request) {
+        (Some(account), request) => {
+            serve(&account, Some(&accounts), &name, device, request, upload)
+        }
+        (None, RemoteRequest::Unlock { passphrase }) => {
+            on_plain_thread(|| accounts.unlock(&name, &passphrase).map(|_| ()))
+                .map(|()| RemoteReply::Done)
+        }
+        (None, _) => Err(NodeError::Invalid(
+            "this account is locked: unlock it with `amana remote unlock`".into(),
+        )),
+    }
+}
+
+/// Runs `work` on a plain thread: node operations that reach the network must not run inside
+/// the runtime's blocking pool, where the control handler is called.
+fn on_plain_thread<T: Send>(
+    work: impl FnOnce() -> Result<T, NodeError> + Send,
+) -> Result<T, NodeError> {
+    std::thread::scope(|scope| {
+        scope
+            .spawn(work)
+            .join()
+            .unwrap_or_else(|_| Err(NodeError::Invalid("internal error".into())))
+    })
+}
+
+/// Serves a request for `owner`'s account, handled by its `node`.
+fn serve(
+    node: &Arc<Node>,
+    accounts: Option<&Arc<Accounts>>,
+    owner: &str,
+    device: &DeviceId,
+    request: RemoteRequest,
+    upload: &mut dyn Read,
+) -> Result<RemoteReply, NodeError> {
+    let family =
+        || accounts.ok_or_else(|| NodeError::Invalid("this daemon has no family accounts".into()));
+    match request {
+        // Sharing between accounts: always on the caller's own spaces.
+        RemoteRequest::SpaceShare {
+            space,
+            accounts: with,
+            history,
+        } => on_plain_thread(|| family()?.share(owner, &space, &with, history, false))
+            .map(RemoteReply::Shared),
+        RemoteRequest::SpaceUnshare {
+            space,
+            accounts: from,
+        } => on_plain_thread(|| family()?.unshare(owner, &space, &from, false))
+            .map(RemoteReply::Shared),
+        RemoteRequest::SpaceReaders { space } => {
+            on_plain_thread(|| family()?.readers(owner, &space, false)).map(RemoteReply::Readers)
+        }
+        RemoteRequest::SpaceManage { space, managed } => {
+            on_plain_thread(|| family()?.set_managed(owner, &space, managed))
+                .map(|()| RemoteReply::Done)
+        }
+        // The upload reader is not `Send`: write on this thread. Only owned spaces accept
+        // writes, so no network round trip is involved.
+        RemoteRequest::FilesPut { space, path } => {
+            node.add_file(&space, &path, upload).map(RemoteReply::File)
+        }
+        other => {
+            let device = *device;
+            // Reads of shared spaces fetch from peers, which must not happen inside the
+            // runtime's blocking pool: use a plain thread.
+            on_plain_thread(|| node.remote_execute(&device, other))
+        }
     }
 }
 
@@ -96,8 +178,20 @@ impl Node {
                 RemoteReply::Plan(self.file_record(&space, &path)?)
             }
             RemoteRequest::Session => RemoteReply::Session(self.remote_session(device)?),
+            RemoteRequest::Usage => RemoteReply::Usage(self.usage()),
             RemoteRequest::FilesPut { .. } => {
                 return Err(NodeError::Invalid("upload without a body".into()))
+            }
+            RemoteRequest::SpaceShare { .. }
+            | RemoteRequest::SpaceUnshare { .. }
+            | RemoteRequest::SpaceReaders { .. }
+            | RemoteRequest::SpaceManage { .. } => {
+                return Err(NodeError::Invalid("internal routing error".into()))
+            }
+            RemoteRequest::Enroll { .. } | RemoteRequest::Unlock { .. } => {
+                return Err(NodeError::Invalid(
+                    "not applicable: this account is already enrolled and unlocked".into(),
+                ))
             }
         })
     }

@@ -90,7 +90,7 @@ pub enum Change<T> {
 }
 
 impl<T: Copy> Change<T> {
-    fn apply(self, target: &mut Option<T>) {
+    pub(crate) fn apply(self, target: &mut Option<T>) {
         match self {
             Change::Keep => {}
             Change::Set(v) => *target = Some(v),

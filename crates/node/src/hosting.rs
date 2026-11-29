@@ -14,7 +14,7 @@ use std::{
     path::PathBuf,
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, RwLock,
     },
 };
 
@@ -25,7 +25,7 @@ use amana_store_fs::FsChunkStore;
 
 use amana_store_fs::private::create_private_dir;
 
-use crate::fs_heads::FsHeadStore;
+use crate::{fs_heads::FsHeadStore, quota::StoragePool};
 
 /// Default hosting quota per member: 50 GiB.
 pub const DEFAULT_HOSTING_QUOTA: u64 = 50 * 1024 * 1024 * 1024;
@@ -42,10 +42,12 @@ pub(crate) struct Hosted {
     partial_dir: PathBuf,
     /// Bytes used. Held during any upload: quota check and write are atomic.
     used: Mutex<u64>,
+    /// Sum of the bytes used by every hosted member of this node (shared counter).
+    total: Arc<AtomicU64>,
 }
 
 impl Hosted {
-    fn open(dir: PathBuf) -> Result<Self, BackendError> {
+    fn open(dir: PathBuf, total: Arc<AtomicU64>) -> Result<Self, BackendError> {
         let internal = |e: &dyn std::fmt::Display| BackendError::Internal(e.to_string());
         create_private_dir(&dir).map_err(|e| internal(&e))?;
         let chunks = FsChunkStore::open(dir.join("chunks")).map_err(|e| internal(&e))?;
@@ -54,12 +56,24 @@ impl Hosted {
         let partial_dir = dir.join("partial");
         create_private_dir(&partial_dir).map_err(|e| internal(&e))?;
         remove_stale_partials(&partial_dir);
+        total.fetch_add(used, Ordering::SeqCst);
         Ok(Self {
             chunks,
             heads,
             partial_dir,
             used: Mutex::new(used),
+            total,
         })
+    }
+
+    /// Sets the bytes used (under the member's lock) and keeps the shared counter in step.
+    fn set_used(&self, guard: &mut u64, new: u64) {
+        let old = std::mem::replace(guard, new);
+        if new >= old {
+            self.total.fetch_add(new - old, Ordering::SeqCst);
+        } else {
+            self.total.fetch_sub(old - new, Ordering::SeqCst);
+        }
     }
 
     fn partial_path(&self, id: &ChunkId, total: u64) -> PathBuf {
@@ -88,7 +102,8 @@ impl Hosted {
             .chunks
             .total_bytes()
             .map_err(|e| BackendError::Internal(e.to_string()))?;
-        *self.used.lock().expect("quota lock") = total;
+        let mut used = self.used.lock().expect("quota lock");
+        self.set_used(&mut used, total);
         Ok(())
     }
 
@@ -161,9 +176,24 @@ impl Hosted {
     }
 }
 
+/// What this node accepts to host, beyond the default per-member quota.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HostingLimits {
+    /// Quota of specific members, in bytes (hexadecimal member identifier).
+    pub members: std::collections::BTreeMap<String, u64>,
+    /// Most this node hosts for everybody together.
+    pub total: Option<u64>,
+}
+
 pub(crate) struct HostingRegistry {
     root: PathBuf,
     quota: AtomicU64,
+    limits: RwLock<HostingLimits>,
+    /// Bytes hosted for all members; registered in the storage pool.
+    total: Arc<AtomicU64>,
+    pool: RwLock<Arc<StoragePool>>,
+    /// Uploads refused because a limit was reached (since the daemon started).
+    refused: AtomicU64,
     owners: Mutex<HashMap<String, Arc<Hosted>>>,
 }
 
@@ -192,15 +222,74 @@ fn is_member_dir_name(name: &str) -> bool {
 impl HostingRegistry {
     pub(crate) fn open(root: PathBuf, quota: u64) -> std::io::Result<Self> {
         create_private_dir(&root)?;
+        let total = Arc::new(AtomicU64::new(0));
+        let pool = StoragePool::new(root.clone());
+        pool.register(&total);
         Ok(Self {
             root,
             quota: AtomicU64::new(quota),
+            limits: RwLock::new(HostingLimits::default()),
+            total,
+            pool: RwLock::new(pool),
+            refused: AtomicU64::new(0),
             owners: Mutex::new(HashMap::new()),
         })
     }
 
+    /// Default quota offered to each member.
     pub(crate) fn quota(&self) -> u64 {
         self.quota.load(Ordering::SeqCst)
+    }
+
+    /// Quota offered to this member: their own if one was set, the default otherwise.
+    pub(crate) fn quota_for(&self, owner: &str) -> u64 {
+        self.limits
+            .read()
+            .expect("limits lock")
+            .members
+            .get(owner)
+            .copied()
+            .unwrap_or_else(|| self.quota())
+    }
+
+    pub(crate) fn set_limits(&self, limits: HostingLimits) {
+        *self.limits.write().expect("limits lock") = limits;
+    }
+
+    pub(crate) fn account_cap(&self) -> Option<u64> {
+        self.limits.read().expect("limits lock").total
+    }
+
+    /// Bytes hosted for all members.
+    pub(crate) fn total_used(&self) -> u64 {
+        self.total.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn pool(&self) -> Arc<StoragePool> {
+        self.pool.read().expect("pool lock").clone()
+    }
+
+    /// Joins a pool shared with other nodes (several accounts in one daemon).
+    pub(crate) fn join_pool(&self, pool: Arc<StoragePool>) {
+        pool.register(&self.total);
+        *self.pool.write().expect("pool lock") = pool;
+    }
+
+    pub(crate) fn refused(&self) -> u64 {
+        self.refused.load(Ordering::SeqCst)
+    }
+
+    /// Limits shared by all members: this node's cap, the pool's cap and the free disk space.
+    fn check_shared_limits(&self, incoming: u64) -> Result<(), BackendError> {
+        if let Some(cap) = self.account_cap() {
+            let used = self.total_used();
+            if used.saturating_add(incoming) > cap {
+                return Err(BackendError::QuotaExceeded { used, quota: cap });
+            }
+        }
+        self.pool()
+            .check(incoming)
+            .map_err(|(used, quota)| BackendError::QuotaExceeded { used, quota })
     }
 
     pub(crate) fn set_quota(&self, quota: u64) {
@@ -216,7 +305,7 @@ impl HostingRegistry {
         if let Some(h) = owners.get(owner) {
             return Ok(h.clone());
         }
-        let hosted = Arc::new(Hosted::open(self.root.join(owner))?);
+        let hosted = Arc::new(Hosted::open(self.root.join(owner), self.total.clone())?);
         owners.insert(owner.to_string(), hosted.clone());
         Ok(hosted)
     }
@@ -283,9 +372,15 @@ impl HostingRegistry {
                     return Err(BackendError::Invalid("too many in-progress uploads".into()));
                 }
                 let reserved: u64 = others.iter().map(|(_, _, t)| *t).sum();
-                let quota = self.quota();
-                if *used + reserved + total > quota {
-                    return Err(BackendError::QuotaExceeded { used: *used, quota });
+                let quota = self.quota_for(owner);
+                let refuse = if *used + reserved + total > quota {
+                    Some(BackendError::QuotaExceeded { used: *used, quota })
+                } else {
+                    self.check_shared_limits(reserved + total).err()
+                };
+                if let Some(error) = refuse {
+                    self.refused.fetch_add(1, Ordering::SeqCst);
+                    return Err(error);
                 }
                 0
             }
@@ -338,7 +433,8 @@ impl HostingRegistry {
             }
             Err(e) => return Err(internal(&e)),
         }
-        *used += total;
+        let new = *used + total;
+        hosted.set_used(&mut used, new);
         Ok(PutProgress {
             next_offset: total,
             complete: true,
@@ -348,7 +444,7 @@ impl HostingRegistry {
 
     pub(crate) fn status(&self, owner: &str) -> (u64, u64) {
         let used = self.hosted(owner).map(|h| h.used()).unwrap_or(0);
-        (used, self.quota())
+        (used, self.quota_for(owner))
     }
 
     /// A piece of a hosted chunk, whichever its owner.
@@ -474,6 +570,85 @@ mod tests {
             assert!(hosting.hosted(bad).is_err(), "{bad:?}");
         }
         assert!(!dir.path().join("escape").exists());
+    }
+
+    #[test]
+    fn a_member_can_have_a_quota_of_their_own() {
+        let (_dir, hosting) = registry(1000);
+        let mut limits = HostingLimits::default();
+        limits.members.insert(OTHER.to_string(), 300);
+        hosting.set_limits(limits);
+        assert_eq!(hosting.quota_for(OWNER), 1000, "default for the others");
+        assert_eq!(hosting.quota_for(OTHER), 300);
+        assert!(put(&hosting, OTHER, &[1u8; 200]).unwrap());
+        assert!(matches!(
+            put(&hosting, OTHER, &[2u8; 200]),
+            Err(BackendError::QuotaExceeded { quota: 300, .. })
+        ));
+        assert!(
+            put(&hosting, OWNER, &[3u8; 900]).unwrap(),
+            "the other member is unaffected"
+        );
+        assert_eq!(hosting.refused(), 1);
+    }
+
+    #[test]
+    fn the_node_cap_bounds_everybody_together() {
+        let (_dir, hosting) = registry(1000);
+        hosting.set_limits(HostingLimits {
+            total: Some(500),
+            ..HostingLimits::default()
+        });
+        assert!(put(&hosting, OWNER, &[1u8; 300]).unwrap());
+        // Each member is far below their own quota, but the node as a whole is not.
+        assert!(matches!(
+            put(&hosting, OTHER, &[2u8; 300]),
+            Err(BackendError::QuotaExceeded {
+                used: 300,
+                quota: 500
+            })
+        ));
+        assert!(put(&hosting, OTHER, &[2u8; 200]).unwrap());
+        assert_eq!(hosting.total_used(), 500);
+        // Deleting frees room for others.
+        let id = ChunkId::of(&[1u8; 300]);
+        hosting.hosted(OWNER).unwrap().chunks.delete(&id).unwrap();
+        hosting.hosted(OWNER).unwrap().drop_corrupt(&id).unwrap();
+        assert_eq!(hosting.total_used(), 200);
+        assert!(put(&hosting, OTHER, &[4u8; 300]).unwrap());
+    }
+
+    #[test]
+    fn nodes_sharing_a_pool_share_its_cap() {
+        let (_d1, first) = registry(1000);
+        let (_d2, second) = registry(1000);
+        let pool = first.pool();
+        second.join_pool(pool.clone());
+        pool.configure(Some(500), None);
+        assert!(put(&first, OWNER, &[1u8; 300]).unwrap());
+        assert!(matches!(
+            put(&second, OWNER, &[2u8; 300]),
+            Err(BackendError::QuotaExceeded {
+                used: 300,
+                quota: 500
+            })
+        ));
+        assert!(put(&second, OWNER, &[2u8; 200]).unwrap());
+        assert_eq!(pool.hosted_total(), 500);
+    }
+
+    #[test]
+    fn hosting_leaves_the_free_space_it_was_asked_to() {
+        let (_dir, hosting) = registry(1000);
+        // A reserve no disk can satisfy: everything is refused, and nothing is written.
+        hosting.pool().configure(None, Some(u64::MAX / 2));
+        assert!(matches!(
+            put(&hosting, OWNER, &[1u8; 10]),
+            Err(BackendError::QuotaExceeded { .. })
+        ));
+        assert_eq!(hosting.total_used(), 0);
+        hosting.pool().configure(None, None);
+        assert!(put(&hosting, OWNER, &[1u8; 10]).unwrap());
     }
 
     #[test]

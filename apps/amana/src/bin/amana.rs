@@ -108,6 +108,20 @@ enum Command {
     Net(NetCommand),
     /// What this node hosts for other members.
     Hosting,
+    /// Disk usage and quotas: free space, what this node stores for itself, what it hosts for
+    /// others.
+    Usage,
+    /// Accounts of a family on this daemon (administrator): create, list, quotas, remove.
+    #[command(subcommand)]
+    Account(AccountCommand),
+    /// Share your spaces with the other accounts of the daemon, and place them under the
+    /// administrator's care. As the administrator (no --remote) it acts on the administrator's
+    /// own spaces.
+    #[command(subcommand)]
+    Family(FamilyCommand),
+    /// Quotas: how much this node stores for itself, and how much it offers to others.
+    #[command(subcommand)]
+    Quota(QuotaCommand),
     /// Rate limits and time windows.
     #[command(subcommand)]
     Limits(LimitsCommand),
@@ -149,10 +163,117 @@ enum Command {
     },
 }
 
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Switch {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
+enum FamilyCommand {
+    /// Share one of your spaces (read-only) with accounts: `--with alice,bob`, or `--with all`.
+    /// The grants are delivered and accepted at once: nothing to copy and paste.
+    Share {
+        space: String,
+        #[arg(long, value_delimiter = ',', required = true)]
+        with: Vec<String>,
+        /// Also grant access to versions encrypted with old keys.
+        #[arg(long)]
+        history: bool,
+    },
+    /// Stop sharing one of your spaces with accounts. The space key rotates.
+    Unshare {
+        space: String,
+        #[arg(long, value_delimiter = ',', required = true)]
+        from: Vec<String>,
+    },
+    /// Who can read one of your spaces.
+    Readers { space: String },
+    /// Place one of your spaces under the administrator's care (`on`) or take it back (`off`).
+    /// While it is, the administrator can read it (they receive its keys, which makes it
+    /// recoverable) and can share and unshare it for you. Anything not placed under their care
+    /// stays closed to them. Only you can do this: run it with --remote.
+    Manage { space: String, state: Switch },
+}
+
+#[derive(Subcommand)]
+enum AccountCommand {
+    /// Share a space of the administrator, or of an account that placed it under the
+    /// administrator's care, with accounts.
+    Share {
+        /// `admin`, or the account that owns the space.
+        owner: String,
+        space: String,
+        #[arg(long, value_delimiter = ',', required = true)]
+        with: Vec<String>,
+        #[arg(long)]
+        history: bool,
+    },
+    /// Stop sharing such a space with accounts.
+    Unshare {
+        owner: String,
+        space: String,
+        #[arg(long, value_delimiter = ',', required = true)]
+        from: Vec<String>,
+    },
+    /// Who can read such a space.
+    Readers { owner: String, space: String },
+    /// Reserve an account for a family member and print the token they enroll with. They choose
+    /// their own passphrase and are the only ones shown their recovery phrase.
+    Create {
+        /// Lowercase letters, digits and dashes (for example `alice`).
+        name: String,
+        /// How long the token stays valid, in hours (default 24).
+        #[arg(long)]
+        ttl_hours: Option<u64>,
+        /// Community the account joins (default: the only one, or a new "Family").
+        #[arg(long)]
+        community: Option<String>,
+    },
+    /// The accounts, what each stores and hosts, the limits they share and recent events.
+    List,
+    /// Show or change an account's quotas (`none` removes a limit).
+    Quota {
+        name: String,
+        /// Most the account stores for its own member.
+        #[arg(long)]
+        storage: Option<String>,
+        /// Quota the account offers to each other member.
+        #[arg(long)]
+        hosting_member: Option<String>,
+        /// Most the account hosts for other members together.
+        #[arg(long)]
+        hosting_total: Option<String>,
+    },
+    /// Stop an account and forget its key: its owner must unlock it again.
+    Lock { name: String },
+    /// Delete an account and ALL ITS DATA. Repeat the name with --confirm.
+    Remove {
+        name: String,
+        #[arg(long)]
+        confirm: Option<String>,
+    },
+}
+
 #[derive(Subcommand)]
 enum RemoteCommand {
     /// On the client: create this machine's key (once) and print it, to be authorized on the node.
     Init,
+    /// Join a daemon with the token the administrator gave you: choose your passphrase, receive
+    /// your recovery phrase (shown once) and get the address to use with `--remote`.
+    Enroll {
+        /// The `amana-enroll:` token.
+        token: String,
+        /// Read the new passphrase from this file instead of asking for it.
+        #[arg(long)]
+        passphrase_file: Option<PathBuf>,
+    },
+    /// Unlock your account after the daemon restarted (it asks for your passphrase).
+    Unlock {
+        /// Read the passphrase from this file instead of asking for it.
+        #[arg(long)]
+        passphrase_file: Option<PathBuf>,
+    },
     /// On the node: let a client key use the remote control channel.
     Authorize {
         /// The client's key, as printed by `amana remote init` (64 hexadecimal characters).
@@ -188,6 +309,34 @@ enum RetentionCommand {
     },
     /// Keep everything, with no cache cap (default behavior).
     Clear,
+}
+
+#[derive(Subcommand)]
+enum QuotaCommand {
+    /// Show the quotas in force.
+    Show,
+    /// Change some quotas, leaving the others (`none` removes a limit). Sizes: `500M`, `20G`.
+    Set {
+        /// Most this node stores for its own member (spaces, versions, read cache). A write
+        /// beyond it is refused.
+        #[arg(long)]
+        storage: Option<String>,
+        /// Quota offered to each other member to host their backups (default 50G).
+        #[arg(long)]
+        hosting_member: Option<String>,
+        /// Most this node hosts for all other members together.
+        #[arg(long)]
+        hosting_total: Option<String>,
+        /// Most all the accounts of the daemon host together.
+        #[arg(long)]
+        pool_total: Option<String>,
+        /// Free disk space that hosting must always leave.
+        #[arg(long)]
+        min_free: Option<String>,
+    },
+    /// Give one member a hosting quota of their own (`default` removes it). The member is the
+    /// 64-character identifier, or the start (8 characters or more) of one that hosts here.
+    Member { member: String, size: String },
 }
 
 #[derive(Subcommand)]
@@ -381,6 +530,13 @@ fn main() -> ExitCode {
             )
         }
         Command::Remote(RemoteCommand::Init) => remote_init(&cli),
+        Command::Remote(RemoteCommand::Enroll {
+            token,
+            passphrase_file,
+        }) => remote_enroll(&cli, token, passphrase_file.as_deref()),
+        Command::Remote(RemoteCommand::Unlock { passphrase_file }) => {
+            remote_unlock(&cli, passphrase_file.as_deref())
+        }
         Command::Retention(command) => {
             let socket = cli.socket.clone().unwrap_or_else(|| socket_path(&data_dir));
             retention(&socket, command, cli.json)
@@ -388,6 +544,31 @@ fn main() -> ExitCode {
         Command::Limits(command) => {
             let socket = cli.socket.clone().unwrap_or_else(|| socket_path(&data_dir));
             limits(&socket, command, cli.json)
+        }
+        Command::Quota(command) => {
+            let socket = cli.socket.clone().unwrap_or_else(|| socket_path(&data_dir));
+            quota(&socket, command, cli.json)
+        }
+        Command::Family(FamilyCommand::Manage { .. }) if cli.remote.is_none() => {
+            Err(Failure::Message(
+                "only the owner of a space can place it under the administrator's care: run this \
+                 with --remote, as the account that owns it"
+                    .into(),
+            ))
+        }
+        Command::Account(AccountCommand::Quota {
+            name,
+            storage,
+            hosting_member,
+            hosting_total,
+        }) => {
+            let socket = cli.socket.clone().unwrap_or_else(|| socket_path(&data_dir));
+            account_quota(
+                &socket,
+                name,
+                [storage, hosting_member, hosting_total],
+                cli.json,
+            )
         }
         other if cli.remote.is_some() && !matches!(other, Command::Remote(_)) => {
             remote_command(&cli, other)
@@ -530,17 +711,8 @@ fn remote_init(cli: &Cli) -> Result<(), Failure> {
     Ok(())
 }
 
-fn remote_command(cli: &Cli, command: &Command) -> Result<(), Failure> {
-    use amana_node::{EntryDto, FileSummary, SpaceSummary, VersionDto};
-
-    let ticket = cli.remote.as_deref().unwrap_or_default();
-    let path = client_key_path(cli);
-    let key = amana_client::ClientKey::load(&path).map_err(|e| {
-        format!(
-            "client key {}: {e} (create it with `amana remote init`)",
-            path.display()
-        )
-    })?;
+/// Network options of the thin client, from the global flags.
+fn client_options(cli: &Cli) -> Result<amana_client::ClientOptions, Failure> {
     let mut options = amana_client::ClientOptions::default();
     if let Some(url) = &cli.relay {
         let mut relay = amana_client::RelaySettings::new(url.clone());
@@ -555,6 +727,135 @@ fn remote_command(cli: &Cli, command: &Command) -> Result<(), Failure> {
         }
         options.relay = Some(relay);
     }
+    Ok(options)
+}
+
+/// Joins a daemon with the administrator's token: the passphrase is chosen here, and the recovery
+/// phrase is shown here, once.
+fn remote_enroll(cli: &Cli, token: &str, passphrase_file: Option<&Path>) -> Result<(), Failure> {
+    let parsed = amana_client::EnrollToken::parse(token).ok_or_else(|| {
+        Failure::Message("this is not an `amana-enroll:` token (copy it whole)".into())
+    })?;
+    let path = client_key_path(cli);
+    let key = amana_client::ClientKey::load_or_create(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let source = PassphraseSource::from_flags(passphrase_file.map(Path::to_path_buf), false);
+    let passphrase = read_passphrase(&source, "Choose a passphrase for your account: ", true)?;
+    let client = amana_client::Client::new(&parsed.ticket, &key, client_options(cli)?)
+        .map_err(|e| e.to_string())?;
+    let info = client
+        .enroll(&parsed.code, &passphrase)
+        .map_err(|e| Failure::Message(e.to_string()))?;
+    if cli.json {
+        println!(
+            "{}",
+            json!({
+                "account": info.account,
+                "recovery_phrase": info.recovery_phrase,
+                "member_id": info.member_id,
+                "fingerprint": info.fingerprint,
+                "remote": parsed.ticket,
+                "client_key": path,
+            })
+        );
+        return Ok(());
+    }
+    println!(
+        "Account \"{}\" created. Your fingerprint: {}",
+        info.account, info.fingerprint
+    );
+    println!();
+    println!("RECOVERY PHRASE (24 words). Write it down now: it is shown only once, and nobody,");
+    println!("including the administrator, can give it back to you.");
+    println!();
+    println!("  {}", info.recovery_phrase);
+    println!();
+    println!("Use your account with:");
+    println!("  export AMANA_REMOTE={}", parsed.ticket);
+    println!("  amana status");
+    println!("(your client key is {}, mode 0600)", path.display());
+    println!("After the daemon restarts, unlock your account with `amana remote unlock`.");
+    Ok(())
+}
+
+/// Unlocks the caller's account after a daemon restart.
+fn remote_unlock(cli: &Cli, passphrase_file: Option<&Path>) -> Result<(), Failure> {
+    let ticket = cli.remote.as_deref().ok_or_else(|| {
+        Failure::Message("give the daemon's address with --remote (or AMANA_REMOTE)".into())
+    })?;
+    let path = client_key_path(cli);
+    let key = amana_client::ClientKey::load(&path).map_err(|e| {
+        format!(
+            "client key {}: {e} (enroll first with `amana remote enroll`)",
+            path.display()
+        )
+    })?;
+    let source = PassphraseSource::from_flags(passphrase_file.map(Path::to_path_buf), false);
+    let passphrase = read_passphrase(&source, "Passphrase: ", false)?;
+    let client =
+        amana_client::Client::new(ticket, &key, client_options(cli)?).map_err(|e| e.to_string())?;
+    client
+        .unlock(&passphrase)
+        .map_err(|e| Failure::Message(e.to_string()))?;
+    output(&Reply::Done, cli.json)
+}
+
+/// `amana account quota`: shows the quotas of an account, or changes the ones given.
+fn account_quota(
+    socket: &Path,
+    name: &str,
+    [storage, hosting_member, hosting_total]: [&Option<String>; 3],
+    as_json: bool,
+) -> Result<(), Failure> {
+    let update = account_quota_update(storage, hosting_member, hosting_total)?;
+    let request = Request::AccountQuota {
+        name: name.to_string(),
+        update,
+    };
+    output(&call_ok(socket, &request)?, as_json)
+}
+
+/// Quota arguments of `amana account quota`: nothing given means "show".
+fn account_quota_update(
+    storage: &Option<String>,
+    hosting_member: &Option<String>,
+    hosting_total: &Option<String>,
+) -> Result<Option<amana_node::QuotaUpdate>, Failure> {
+    use amana_node::{schedule::parse_size, Change, QuotaUpdate};
+    let size = |text: &Option<String>| -> Result<Change<u64>, Failure> {
+        match text {
+            None => Ok(Change::Keep),
+            Some(t) if matches!(t.trim().to_lowercase().as_str(), "none" | "all") => {
+                Ok(Change::Clear)
+            }
+            Some(t) => parse_size(t)
+                .map(Change::Set)
+                .map_err(|e| Failure::Message(e.to_string())),
+        }
+    };
+    if storage.is_none() && hosting_member.is_none() && hosting_total.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(QuotaUpdate {
+        storage: size(storage)?,
+        hosting_member: size(hosting_member)?,
+        hosting_total: size(hosting_total)?,
+        ..QuotaUpdate::default()
+    }))
+}
+
+fn remote_command(cli: &Cli, command: &Command) -> Result<(), Failure> {
+    use amana_node::{EntryDto, FileSummary, SpaceSummary, VersionDto};
+
+    let ticket = cli.remote.as_deref().unwrap_or_default();
+    let path = client_key_path(cli);
+    let key = amana_client::ClientKey::load(&path).map_err(|e| {
+        format!(
+            "client key {}: {e} (create it with `amana remote init`)",
+            path.display()
+        )
+    })?;
+    let options = client_options(cli)?;
     let client = amana_client::Client::new(ticket, &key, options).map_err(|e| e.to_string())?;
     let fail = |e: amana_client::ClientError| Failure::Message(e.to_string());
 
@@ -562,6 +863,24 @@ fn remote_command(cli: &Cli, command: &Command) -> Result<(), Failure> {
         Command::Status => {
             let s = client.status().map_err(fail)?;
             Reply::Status(s)
+        }
+        Command::Usage => Reply::Usage(client.usage().map_err(fail)?),
+        Command::Family(FamilyCommand::Share {
+            space,
+            with,
+            history,
+        }) => Reply::Shared(client.share(space, with, *history).map_err(fail)?),
+        Command::Family(FamilyCommand::Unshare { space, from }) => {
+            Reply::Shared(client.unshare(space, from).map_err(fail)?)
+        }
+        Command::Family(FamilyCommand::Readers { space }) => Reply::AccountReaders {
+            readers: client.readers(space).map_err(fail)?,
+        },
+        Command::Family(FamilyCommand::Manage { space, state }) => {
+            client
+                .manage(space, matches!(state, Switch::On))
+                .map_err(fail)?;
+            Reply::Done
         }
         Command::Space(SpaceCommand::List) => Reply::Spaces {
             spaces: client.spaces().map_err(fail)?,
@@ -619,8 +938,8 @@ fn remote_command(cli: &Cli, command: &Command) -> Result<(), Failure> {
         }
         _ => {
             return Err(Failure::Message(
-                "this command is not available with --remote (only status, space create/list \
-                 and files add/get/ls/rm/history are)"
+                "this command is not available with --remote (only status, usage, family, \
+                 space create/list and files add/get/ls/rm/history are)"
                     .into(),
             ))
         }
@@ -773,6 +1092,84 @@ fn retention(socket: &Path, command: &RetentionCommand, as_json: bool) -> Result
     output(&call_ok(socket, &request)?, as_json)
 }
 
+/// Quotas: the daemon applies the change atomically; the CLI only reads the arguments.
+fn quota(socket: &Path, command: &QuotaCommand, as_json: bool) -> Result<(), Failure> {
+    use amana_node::{schedule::parse_size, Change, QuotaUpdate};
+    let bad = |e: amana_node::NodeError| Failure::Message(e.to_string());
+    let is_none = |t: &str| matches!(t.trim().to_lowercase().as_str(), "none" | "all");
+    let size = |text: &Option<String>| -> Result<Change<u64>, Failure> {
+        match text {
+            None => Ok(Change::Keep),
+            Some(t) if is_none(t) => Ok(Change::Clear),
+            Some(t) => parse_size(t).map(Change::Set).map_err(bad),
+        }
+    };
+    let request = match command {
+        QuotaCommand::Show => Request::QuotaGet,
+        QuotaCommand::Set {
+            storage,
+            hosting_member,
+            hosting_total,
+            pool_total,
+            min_free,
+        } => Request::QuotaUpdate {
+            update: QuotaUpdate {
+                storage: size(storage)?,
+                hosting_member: size(hosting_member)?,
+                hosting_total: size(hosting_total)?,
+                pool_total: size(pool_total)?,
+                min_free: size(min_free)?,
+                member: None,
+            },
+        },
+        QuotaCommand::Member { member, size: text } => {
+            let member = resolve_hosted_member(socket, member)?;
+            let change = if text.trim().eq_ignore_ascii_case("default") {
+                Change::Clear
+            } else {
+                Change::Set(parse_size(text).map_err(bad)?)
+            };
+            Request::QuotaUpdate {
+                update: QuotaUpdate {
+                    member: Some((member, change)),
+                    ..QuotaUpdate::default()
+                },
+            }
+        }
+    };
+    output(&call_ok(socket, &request)?, as_json)
+}
+
+/// A full member identifier, or the unique member hosted here whose identifier starts with it.
+fn resolve_hosted_member(socket: &Path, text: &str) -> Result<String, Failure> {
+    let text = text.trim().to_lowercase();
+    if text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Ok(text);
+    }
+    if text.len() < 8 || !text.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(Failure::Message(
+            "give the full 64-character member identifier, or at least 8 hexadecimal characters"
+                .into(),
+        ));
+    }
+    let Reply::Hosting(hosting) = call_ok(socket, &Request::HostingInfo)? else {
+        return Err(Failure::Message("unexpected reply from the daemon".into()));
+    };
+    let mut matches = hosting
+        .owners
+        .iter()
+        .filter(|o| o.member.starts_with(&text));
+    match (matches.next(), matches.next()) {
+        (Some(owner), None) => Ok(owner.member.clone()),
+        (None, _) => Err(Failure::Message(
+            "no member hosted here starts with these characters (use the full identifier)".into(),
+        )),
+        _ => Err(Failure::Message(
+            "several members match: give more characters".into(),
+        )),
+    }
+}
+
 /// Limits: each subcommand is a daemon use case (which modifies the policy atomically); the
 /// CLI only reads the arguments.
 fn limits(socket: &Path, command: &LimitsCommand, as_json: bool) -> Result<(), Failure> {
@@ -881,7 +1278,73 @@ fn to_request(command: &Command) -> Request {
             device: key.clone(),
         },
         Command::Remote(RemoteCommand::List) => Request::RemoteList,
-        Command::Remote(RemoteCommand::Init) => unreachable!("handled locally"),
+        Command::Remote(
+            RemoteCommand::Init | RemoteCommand::Enroll { .. } | RemoteCommand::Unlock { .. },
+        ) => unreachable!("handled locally"),
+        Command::Account(AccountCommand::Create {
+            name,
+            ttl_hours,
+            community,
+        }) => Request::AccountCreate {
+            name: name.clone(),
+            ttl_secs: ttl_hours.map(|h| h.saturating_mul(3600)),
+            community: community.clone(),
+        },
+        Command::Account(AccountCommand::List) => Request::AccountList,
+        Command::Account(AccountCommand::Share {
+            owner,
+            space,
+            with,
+            history,
+        }) => Request::AccountShare {
+            owner: owner.clone(),
+            space: space.clone(),
+            with: with.clone(),
+            history: *history,
+        },
+        Command::Account(AccountCommand::Unshare { owner, space, from }) => {
+            Request::AccountUnshare {
+                owner: owner.clone(),
+                space: space.clone(),
+                from: from.clone(),
+            }
+        }
+        Command::Account(AccountCommand::Readers { owner, space }) => Request::AccountReaders {
+            owner: owner.clone(),
+            space: space.clone(),
+        },
+        Command::Family(FamilyCommand::Share {
+            space,
+            with,
+            history,
+        }) => Request::AccountShare {
+            owner: "admin".into(),
+            space: space.clone(),
+            with: with.clone(),
+            history: *history,
+        },
+        Command::Family(FamilyCommand::Unshare { space, from }) => Request::AccountUnshare {
+            owner: "admin".into(),
+            space: space.clone(),
+            from: from.clone(),
+        },
+        Command::Family(FamilyCommand::Readers { space }) => Request::AccountReaders {
+            owner: "admin".into(),
+            space: space.clone(),
+        },
+        Command::Family(FamilyCommand::Manage { .. }) => {
+            unreachable!("`family manage` is refused before reaching the daemon")
+        }
+        Command::Account(AccountCommand::Lock { name }) => {
+            Request::AccountLock { name: name.clone() }
+        }
+        Command::Account(AccountCommand::Remove { name, confirm }) => Request::AccountRemove {
+            name: name.clone(),
+            confirm: confirm.clone().unwrap_or_default(),
+        },
+        Command::Account(AccountCommand::Quota { .. }) => {
+            unreachable!("account quotas go through `account_quota`")
+        }
         Command::Status => Request::Status,
         Command::Stop => Request::Stop,
         Command::Space(SpaceCommand::Create { name }) => {
@@ -930,6 +1393,7 @@ fn to_request(command: &Command) -> Request {
         Command::Community(CommunityCommand::List) => Request::CommunityList,
         Command::Whoami => Request::Whoami,
         Command::Hosting => Request::HostingInfo,
+        Command::Usage => Request::Usage,
         Command::Pack { stats } => Request::Pack { stats_only: *stats },
         Command::Verify { now } => Request::Verify { now: *now },
         Command::Gc {
@@ -1020,6 +1484,7 @@ fn to_request(command: &Command) -> Request {
         }
         Command::Retention(_) => unreachable!("retention goes through `retention`"),
         Command::Limits(_) => unreachable!("limits go through `limits`"),
+        Command::Quota(_) => unreachable!("quotas go through `quota`"),
         Command::Init(_) | Command::Recover { .. } => {
             unreachable!("local commands are handled earlier")
         }

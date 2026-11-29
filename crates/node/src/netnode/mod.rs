@@ -367,9 +367,10 @@ impl Node {
         }
     }
 
-    /// Hosting quota offered to each member, in bytes.
+    /// Hosting quota offered to each member, in bytes, when the quota policy sets none.
     pub fn set_hosting_quota(&self, bytes: u64) {
-        self.hosting.set_quota(bytes);
+        self.hosting_default.store(bytes, Ordering::SeqCst);
+        self.apply_quotas();
     }
 
     /// Number of hosts to replicate each space to.

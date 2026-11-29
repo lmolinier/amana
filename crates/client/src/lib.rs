@@ -22,6 +22,7 @@ use std::{
 };
 
 use amana_net::{ControlClient, EndpointAddr, NetError, Network, NetworkConfig};
+pub use amana_remote::{EnrollInfo, EnrollToken, ReaderInfo, ShareReport, UsageInfo};
 use amana_remote::{
     EntryDto, FileSummary, RemoteReply, RemoteRequest, RemoteResponse, Session, SpaceSummary,
     StatusInfo, VersionDto,
@@ -149,6 +150,91 @@ impl Client {
         {
             RemoteResponse::Ok(reply) => Ok(reply),
             RemoteResponse::Err(message) => Err(ClientError::Remote(message)),
+        }
+    }
+
+    /// First contact of a new account: the single-use code from the administrator's token, and
+    /// the passphrase chosen. The reply (with the recovery phrase) is shown to this client
+    /// only. Authorizes this client's key for the new account.
+    pub fn enroll(&self, code: &str, passphrase: &str) -> Result<EnrollInfo, ClientError> {
+        let request = RemoteRequest::Enroll {
+            code: code.to_string(),
+            passphrase: passphrase.to_string(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Enrolled(info) => Ok(info),
+            other => unexpected(other),
+        }
+    }
+
+    /// Unlocks this key's account after the daemon restarted.
+    pub fn unlock(&self, passphrase: &str) -> Result<(), ClientError> {
+        let request = RemoteRequest::Unlock {
+            passphrase: passphrase.to_string(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Done => Ok(()),
+            other => unexpected(other),
+        }
+    }
+
+    /// Shares one of my spaces (read-only) with accounts of the daemon (`all`: everybody).
+    pub fn share(
+        &self,
+        space: &str,
+        accounts: &[String],
+        history: bool,
+    ) -> Result<ShareReport, ClientError> {
+        let request = RemoteRequest::SpaceShare {
+            space: space.to_string(),
+            accounts: accounts.to_vec(),
+            history,
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Shared(report) => Ok(report),
+            other => unexpected(other),
+        }
+    }
+
+    /// Stops sharing one of my spaces with these accounts.
+    pub fn unshare(&self, space: &str, accounts: &[String]) -> Result<ShareReport, ClientError> {
+        let request = RemoteRequest::SpaceUnshare {
+            space: space.to_string(),
+            accounts: accounts.to_vec(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Shared(report) => Ok(report),
+            other => unexpected(other),
+        }
+    }
+
+    pub fn readers(&self, space: &str) -> Result<Vec<ReaderInfo>, ClientError> {
+        let request = RemoteRequest::SpaceReaders {
+            space: space.to_string(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Readers(readers) => Ok(readers),
+            other => unexpected(other),
+        }
+    }
+
+    /// Places one of my spaces under the administrator's care, or takes it back.
+    pub fn manage(&self, space: &str, managed: bool) -> Result<(), ClientError> {
+        let request = RemoteRequest::SpaceManage {
+            space: space.to_string(),
+            managed,
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Done => Ok(()),
+            other => unexpected(other),
+        }
+    }
+
+    /// Disk and quota picture of the account.
+    pub fn usage(&self) -> Result<UsageInfo, ClientError> {
+        match self.call(&RemoteRequest::Usage, None)? {
+            RemoteReply::Usage(u) => Ok(u),
+            other => unexpected(other),
         }
     }
 

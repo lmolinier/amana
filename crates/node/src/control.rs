@@ -213,6 +213,56 @@ pub enum Request {
     LimitsSet {
         policy: crate::schedule::BandwidthPolicy,
     },
+    /// Reserves an account for a family member and returns its enrollment token.
+    AccountCreate {
+        name: String,
+        #[serde(default)]
+        ttl_secs: Option<u64>,
+        #[serde(default)]
+        community: Option<String>,
+    },
+    /// The accounts of this daemon, their usage and the limits they share.
+    AccountList,
+    /// Deletes an account and all its data (`confirm` repeats the name).
+    AccountRemove {
+        name: String,
+        confirm: String,
+    },
+    /// Stops an account and forgets its key until its owner unlocks it again.
+    AccountLock {
+        name: String,
+    },
+    /// Reads or changes the quotas of an account.
+    AccountQuota {
+        name: String,
+        #[serde(default)]
+        update: Option<crate::quota::QuotaUpdate>,
+    },
+    /// Shares a space (read-only) with accounts of this daemon. `owner` is `admin` or, for a
+    /// space under the administrator's care, the account that owns it.
+    AccountShare {
+        owner: String,
+        space: String,
+        with: Vec<String>,
+        #[serde(default)]
+        history: bool,
+    },
+    AccountUnshare {
+        owner: String,
+        space: String,
+        from: Vec<String>,
+    },
+    AccountReaders {
+        owner: String,
+        space: String,
+    },
+    /// Disk usage and quotas.
+    Usage,
+    QuotaGet,
+    /// Changes some quotas, leaving the others.
+    QuotaUpdate {
+        update: crate::quota::QuotaUpdate,
+    },
     /// Cleanly stops the daemon.
     Stop,
 }
@@ -267,6 +317,14 @@ pub enum Reply {
     Sync(SyncReport),
     Pulled(PullReport),
     Hosting(HostingInfo),
+    Usage(crate::dto::UsageInfo),
+    Enrollment(crate::dto::EnrollmentInfo),
+    Shared(crate::dto::ShareReport),
+    AccountReaders {
+        readers: Vec<crate::dto::ReaderInfo>,
+    },
+    Accounts(crate::dto::AccountsInfo),
+    Quota(crate::quota::QuotaPolicy),
     Done,
     Stopping,
 }
@@ -445,6 +503,36 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
         Request::LimitsRemoveRule { name } => Reply::Limits(node.limits_remove_rule(&name)?),
         Request::LimitsClear => Reply::Limits(node.limits_clear()?),
         Request::LimitsSet { policy } => Reply::Limits(node.limits_set(policy)?),
+        Request::AccountCreate {
+            name,
+            ttl_secs,
+            community,
+        } => Reply::Enrollment(node.account_create(&name, ttl_secs, community.as_deref())?),
+        Request::AccountList => Reply::Accounts(node.accounts_info()?),
+        Request::AccountShare {
+            owner,
+            space,
+            with,
+            history,
+        } => Reply::Shared(node.account_share(&owner, &space, &with, history)?),
+        Request::AccountUnshare { owner, space, from } => {
+            Reply::Shared(node.account_unshare(&owner, &space, &from)?)
+        }
+        Request::AccountReaders { owner, space } => Reply::AccountReaders {
+            readers: node.account_readers(&owner, &space)?,
+        },
+        Request::AccountRemove { name, confirm } => {
+            node.account_remove(&name, &confirm)?;
+            Reply::Done
+        }
+        Request::AccountLock { name } => {
+            node.account_lock(&name)?;
+            Reply::Done
+        }
+        Request::AccountQuota { name, update } => Reply::Quota(node.account_quota(&name, update)?),
+        Request::Usage => Reply::Usage(node.usage()),
+        Request::QuotaGet => Reply::Quota(node.quota_policy()),
+        Request::QuotaUpdate { update } => Reply::Quota(node.quota_update(update)?),
         Request::Stop => Reply::Stopping,
     })
 }

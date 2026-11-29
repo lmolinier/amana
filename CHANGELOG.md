@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Family accounts** (`amana account create|list|quota|lock|remove`): one daemon holds several
+  members' storage. Each account is a complete node (own member key, spaces, quotas, network
+  endpoint) in `accounts/<name>/`. The person enrolls from their own machine
+  (`amana remote enroll <amana-enroll:…>`): they choose the passphrase and are the only one shown
+  the recovery phrase. Accounts are reached through the control channel, which routes each client
+  key to its account; after a restart an account is locked until its owner runs
+  `amana remote unlock` (or `amanad --account-passphrase-dir`). Accounts join the administrator's
+  community in-process and back each other up.
+- **Sharing by account name** (`amana family share|unshare|readers`): grants are issued and
+  accepted in-process, with no token to copy. The administrator shares their own spaces the same
+  way (family spaces).
+- **Managed spaces** (`amana family manage <space> on|off`, owner only): the administrator's node
+  receives a full-history grant (visible in the readers) and can share/unshare the space for the
+  owner (`amana account share|unshare|readers`). Anything not entrusted stays closed to the
+  administrator.
+- **Quotas and usage** (`amana quota show|set|member`, `amana usage`): storage quota for a node's own
+  member (a write beyond it is refused with `storage quota exceeded`, code `quota`), per-member
+  hosting quotas, a hosting total per node, and, shared by all accounts, a pool ceiling and a
+  free disk space that hosting always leaves.
+- **Visibility**: `amana account list` shows every account's state, usage and refusals, the pool,
+  the disk, a daily trend and recent events (kept across restarts).
+- Remote vocabulary (appended, so existing clients keep working): enroll, unlock, usage, family
+  sharing and management.
+
+### Changed
+
+- `amanad --hosting-quota-gib` is now only a default: a quota set with `amana quota set` takes
+  precedence (without the flag, the default is still 50 GiB).
+- The usage, quota and account transfer objects live in `amana-remote` where the client needs
+  them (re-exported by `amana-node`).
+
 ## 0.2.0 — 2026-11-28
 
 ### Changed (breaking)

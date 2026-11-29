@@ -11,6 +11,21 @@ Particularly useful: any way to read a chunk without a key, to forge a version o
 certificate, to get a non-member peer accepted, to bypass revocation, or to make an honest host
 lose data.
 
+## Family accounts
+
+A daemon can hold several accounts (`amana account create`). Each is a node of its own, with its own
+member key and passphrase, and the administrator holds none of them: they manage accounts, quotas
+and sharing. Enrollment is done by the person (their passphrase, their recovery phrase shown only
+to them), with a single-use code that expires and is guessed at a limited rate. The administrator
+can read or share a member's space only if its owner entrusted it (`amana family manage`), which
+gives the administrator's node a full-history grant that shows in the space's readers.
+
+This is a protection at the level of the product, not against whoever has a shell on the NAS: the
+keys of unlocked accounts live in the daemon's memory, as the single account's key always has. For
+strong isolation, each person runs their own node. Of particular interest: any way for an
+administrator command to read or alter a space that was not entrusted, for one account to reach
+another, to enroll without a valid code, or to use the quota or pool accounting to read data.
+
 ## Remote clients
 
 A client key (`amana remote authorize`) is a credential: whoever holds it can list, upload, delete

@@ -545,8 +545,287 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                 o!(out, "  member {}  {}", &o.member[..16], human_size(o.used));
             }
         }
+        Reply::Usage(u) => {
+            match &u.disk {
+                Some(d) => o!(
+                    out,
+                    "Disk:         {} free of {}",
+                    human_size(d.free),
+                    human_size(d.total)
+                ),
+                None => o!(out, "Disk:         unknown"),
+            }
+            o!(
+                out,
+                "Stored:       {}{} in {} chunk(s), {} space(s)",
+                human_size(u.storage.used),
+                quota_note(u.storage.used, u.storage.quota),
+                u.storage.chunks,
+                u.spaces
+            );
+            if u.storage.dead_bytes > 0 {
+                o!(
+                    out,
+                    "              {} reclaimable by `amana pack`",
+                    human_size(u.storage.dead_bytes)
+                );
+            }
+            if u.storage.refused > 0 {
+                o!(
+                    out,
+                    "              {} write(s) refused: quota reached",
+                    u.storage.refused
+                );
+            }
+            let h = &u.hosting;
+            o!(
+                out,
+                "Hosted:       {} for others{}",
+                human_size(h.used),
+                h.total_cap
+                    .map(|cap| quota_note(h.used, Some(cap)))
+                    .unwrap_or_default()
+            );
+            if h.pool_cap.is_some() || h.pool_used != h.used {
+                o!(
+                    out,
+                    "Pool:         {} hosted by all accounts{}",
+                    human_size(h.pool_used),
+                    quota_note(h.pool_used, h.pool_cap)
+                );
+            }
+            if let Some(reserve) = h.min_free {
+                o!(
+                    out,
+                    "Free space:   at least {} is left free",
+                    human_size(reserve)
+                );
+            }
+            if h.refused > 0 {
+                o!(
+                    out,
+                    "              {} upload(s) refused: limit reached",
+                    h.refused
+                );
+            }
+            if h.owners.is_empty() {
+                o!(out, "              nobody is hosted here yet");
+            }
+            for owner in &h.owners {
+                o!(
+                    out,
+                    "  member {}  {}{}",
+                    &owner.member[..16],
+                    human_size(owner.used),
+                    quota_note(owner.used, Some(owner.quota))
+                );
+            }
+            o!(
+                out,
+                "Transferred:  {} sent, {} received since startup",
+                human_size(u.sent_bytes),
+                human_size(u.received_bytes)
+            );
+        }
+        Reply::Quota(q) => {
+            let limit =
+                |v: Option<u64>, none: &str| v.map(human_size).unwrap_or_else(|| none.to_string());
+            o!(out, "Own storage:        {}", limit(q.storage, "no limit"));
+            o!(
+                out,
+                "Per member hosted:  {}",
+                limit(q.hosting_member, "50.0 GiB (default)")
+            );
+            o!(
+                out,
+                "Hosting, all:       {}",
+                limit(q.hosting_total, "no limit")
+            );
+            o!(
+                out,
+                "Pool, all accounts: {}",
+                limit(q.pool_total, "no limit")
+            );
+            o!(
+                out,
+                "Free space kept:    {}",
+                limit(q.min_free, "no reserve")
+            );
+            for (member, bytes) in &q.hosting_members {
+                o!(out, "  member {}  {}", &member[..16], human_size(*bytes));
+            }
+        }
+        Reply::Shared(r) => {
+            if !r.shared.is_empty() {
+                o!(out, "Shared with: {}", r.shared.join(", "));
+            }
+            if !r.skipped.is_empty() {
+                o!(
+                    out,
+                    "Left out (locked: they must unlock first, then share again): {}",
+                    r.skipped.join(", ")
+                );
+            }
+            for grant in &r.manual {
+                o!(
+                    out,
+                    "Hand this grant to {} yourself (not an account of this daemon):",
+                    &grant.member_id[..16]
+                );
+                o!(out, "  {}", grant.token);
+            }
+            if r.shared.is_empty() && r.skipped.is_empty() && r.manual.is_empty() {
+                o!(out, "Nothing to deliver.");
+            }
+        }
+        Reply::AccountReaders { readers } => {
+            if readers.is_empty() {
+                o!(out, "Nobody else can read this space.");
+            }
+            for r in readers {
+                o!(
+                    out,
+                    "  {}  {}  {}",
+                    &r.member_id[..16],
+                    r.fingerprint,
+                    r.account
+                        .as_deref()
+                        .map(|a| format!("account {a}"))
+                        .unwrap_or_else(|| "not an account of this daemon".into())
+                );
+            }
+        }
+        Reply::Enrollment(e) => {
+            o!(
+                out,
+                "Account \"{}\" reserved (it will join the community \"{}\").",
+                e.name,
+                e.community
+            );
+            o!(
+                out,
+                "Give this token to the person through a trusted channel. It works once, until {}:",
+                crate::format_utc(e.expires)
+            );
+            o!(out, "");
+            o!(out, "  {}", e.token);
+            o!(out, "");
+            o!(out, "They enroll with:  amana remote enroll <token>");
+            o!(
+                out,
+                "They choose their passphrase and are the only ones shown their recovery phrase."
+            );
+        }
+        Reply::Accounts(info) => {
+            match &info.community {
+                Some(c) => o!(out, "Accounts of the community \"{c}\":"),
+                None => o!(out, "Accounts:"),
+            }
+            o!(
+                out,
+                "  {:<14} {:<8} {:<26} {:<26} {}",
+                "NAME",
+                "STATE",
+                "STORED",
+                "HOSTED FOR OTHERS",
+                "CLIENTS"
+            );
+            for a in &info.accounts {
+                let stored = format!(
+                    "{}{}",
+                    human_size(a.stored),
+                    quota_note(a.stored, a.storage_quota)
+                );
+                let hosted = format!(
+                    "{}{}",
+                    human_size(a.hosted),
+                    quota_note(a.hosted, a.hosting_cap)
+                );
+                o!(
+                    out,
+                    "  {:<14} {:<8} {:<26} {:<26} {}",
+                    a.name,
+                    a.state,
+                    stored,
+                    hosted,
+                    a.clients
+                );
+                if !a.managed.is_empty() {
+                    o!(
+                        out,
+                        "  {:<14} under administrator management: {}",
+                        "",
+                        a.managed.join(", ")
+                    );
+                }
+                if a.refused > 0 {
+                    o!(
+                        out,
+                        "  {:<14} {} request(s) refused: limit reached",
+                        "",
+                        a.refused
+                    );
+                }
+            }
+            let p = &info.pool;
+            o!(
+                out,
+                "Pool: {} hosted by all accounts{}",
+                human_size(p.used),
+                quota_note(p.used, p.cap)
+            );
+            if let Some(reserve) = p.min_free {
+                o!(out, "      at least {} is kept free", human_size(reserve));
+            }
+            if let Some(d) = &p.disk {
+                o!(
+                    out,
+                    "Disk: {} free of {}",
+                    human_size(d.free),
+                    human_size(d.total)
+                );
+            }
+            if info.history.len() > 1 {
+                o!(out, "Trend (one sample a day):");
+                for h in info.history.iter().rev().take(7) {
+                    let stored: u64 = h.accounts.iter().map(|a| a.stored).sum();
+                    o!(
+                        out,
+                        "  {}  stored {}, hosted {}, disk free {}",
+                        crate::format_utc(h.at).split(' ').next().unwrap_or(""),
+                        human_size(stored),
+                        human_size(h.pool_used),
+                        h.disk_free.map(human_size).unwrap_or_else(|| "?".into())
+                    );
+                }
+            }
+            if !info.events.is_empty() {
+                o!(out, "Recent events:");
+                for e in info.events.iter().rev().take(10) {
+                    o!(
+                        out,
+                        "  {}  {:<12} {}",
+                        crate::format_utc(e.at),
+                        e.account,
+                        e.text
+                    );
+                }
+            }
+        }
         Reply::Done => o!(out, "Done."),
         Reply::Stopping => o!(out, "Daemon stop requested."),
     }
     Rendered { out, err }
+}
+
+/// ` (12.0 GiB of 50.0 GiB, 24%)`-style note, empty without a limit.
+fn quota_note(used: u64, limit: Option<u64>) -> String {
+    match limit {
+        Some(limit) if limit > 0 => format!(
+            " (limit {}, {}%)",
+            human_size(limit),
+            (used as u128 * 100 / limit as u128).min(999)
+        ),
+        _ => String::new(),
+    }
 }

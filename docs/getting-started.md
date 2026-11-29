@@ -343,6 +343,7 @@ reboots unless you give it the passphrase. Two choices:
 | free up space (keep the last 20 versions) | `amana retention set --versions 20` then `amana gc` |
 | remove someone from a space | `amana space revoke docs <start of their id>` |
 | remove someone from the community | `amana community remove Family <start of their id>` |
+| see disk use and quotas | `amana usage` · `amana quota show` |
 | stop cleanly | `amana stop` |
 | everything as JSON for a script | add `--json` to any command |
 
@@ -387,6 +388,49 @@ To cut the laptop off: `amana remote revoke <start of its key>` on the NAS. Only
 work remotely (`status`, `space list|create`, `files add|get|ls|rm|history`); sharing and
 community management stay on the NAS.
 
+## 11. A family on one daemon
+
+One NAS can serve the whole family. You stay the administrator; each person gets an account that
+only they can read.
+
+On the NAS (you):
+
+```sh
+amana account create alice          # prints an amana-enroll:... token, valid 24 hours
+```
+
+Give that token to Alice. From her own computer:
+
+```sh
+amana remote enroll amana-enroll:...    # she chooses her passphrase and gets her 24 words
+export AMANA_REMOTE='amana-peer:...'    # the command prints this line
+amana files add photos ./holiday.jpg
+```
+
+**The 24 words are shown once, to her.** Neither you nor the daemon can give them back.
+
+When the NAS restarts, accounts are locked until their owner unlocks them: `amana remote unlock`.
+
+Share by name, with no token to copy:
+
+```sh
+amana family share photos --with bob       # or --with all
+amana family unshare photos --from bob
+```
+
+To let you manage a space for someone, its owner entrusts it: `amana family manage photos on`.
+You can then `amana account share alice photos --with carol` for them, and the space is readable
+by you and recoverable. Without that, you cannot touch it.
+
+Set limits and see what happens:
+
+```sh
+amana quota set --pool-total 1T --min-free 50G      # all accounts together
+amana account quota alice --storage 200G --hosting-total 100G
+amana account list                                  # accounts, usage, refusals, trend, events
+amana usage                                         # the disk and this node
+```
+
 ## When it does not work
 
 | Symptom | Likely cause |
@@ -397,6 +441,9 @@ community management stay on the NAS.
 | `net add` fails | the other node is not started, not reachable (router), or **not a member of your community** |
 | a member shows as `offline` | their node is off or unreachable: their files stay readable if they have hosts |
 | `the node closed the connection: is this client's key authorized?` | the key was not authorized on the node (`amana remote authorize`), or was revoked |
+| `this account is locked` | the NAS restarted: the owner runs `amana remote unlock` |
+| `unknown or expired enrollment code` | the token was used, expired, or replaced by a newer one: ask for another (`amana account create`) |
+| `storage quota exceeded` | the account reached its quota: free space (`amana retention set`, `amana gc`) or raise it (`amana account quota`) |
 | `Public: none (no port mapping obtained)` | your router did not accept the automatic port mapping: see step 7 |
 
 To understand what is going on: `amana net info`, `amana verify`, `amana audit`, and the messages

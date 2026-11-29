@@ -20,6 +20,8 @@ pub enum NodeError {
     NoSuchCommunity(String),
     #[error("a community with this name already exists: {0}")]
     CommunityExists(String),
+    #[error("storage quota exceeded ({used} bytes used out of {quota})")]
+    QuotaExceeded { used: u64, quota: u64 },
     #[error("invalid value: {0}")]
     Invalid(String),
     #[error("corrupted local data: {0}")]
@@ -48,6 +50,7 @@ impl NodeError {
             NodeError::Locked => "locked",
             NodeError::NoSuchSpace(_) | NodeError::NoSuchCommunity(_) => "not_found",
             NodeError::Invalid(_) => "invalid",
+            NodeError::QuotaExceeded { .. } => "quota",
             NodeError::Network(_) => "network",
             NodeError::Library(LibraryError::NotFound(_)) => "not_found",
             NodeError::Library(LibraryError::InvalidPath(_)) => "invalid",
@@ -75,6 +78,7 @@ mod tests {
             (NodeError::NoSuchSpace("a".into()), "not_found"),
             (NodeError::NoSuchCommunity("a".into()), "not_found"),
             (NodeError::Invalid("x".into()), "invalid"),
+            (NodeError::QuotaExceeded { used: 2, quota: 1 }, "quota"),
             (NodeError::Network("x".into()), "network"),
             (NodeError::Corrupted("x".into()), "internal"),
             (NodeError::Library(LibraryError::NotOwner), "forbidden"),

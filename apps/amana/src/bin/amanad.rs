@@ -13,7 +13,7 @@ use std::{
 };
 
 use amana_app::{default_data_dir, read_passphrase, socket_path, PassphraseSource};
-use amana_node::{control, NetOptions, Node};
+use amana_node::{control, AccountLauncher, NetOptions, Node};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -57,9 +57,18 @@ struct RunArgs {
     /// Seconds between two automatic synchronizations (0: disabled).
     #[arg(long, default_value_t = 60)]
     sync_interval: u64,
-    /// Space offered to each member to host their backups, in GiB.
-    #[arg(long, default_value_t = 50)]
-    hosting_quota_gib: u64,
+    /// Space offered to each member to host their backups, in GiB (default 50). Quotas set with
+    /// `amana quota set` take precedence.
+    #[arg(long)]
+    hosting_quota_gib: Option<u64>,
+    /// Directory holding one file per family account, named after the account, whose first line
+    /// is that account's passphrase: those accounts are unlocked at start-up. Without it, each
+    /// person unlocks their own account with `amana remote unlock` after a restart.
+    #[arg(long)]
+    account_passphrase_dir: Option<PathBuf>,
+    /// Faster, weaker passphrase hashing for accounts created from now on (tests only).
+    #[arg(long, hide = true)]
+    insecure_fast_kdf: bool,
     /// Number of hosts to replicate each space to.
     #[arg(long, default_value_t = 2)]
     replication: usize,
@@ -131,7 +140,9 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
     let passphrase = read_passphrase(&source, "Passphrase: ", false)?;
     let node = Arc::new(Node::open(data_dir, &passphrase).map_err(|e| e.to_string())?);
     drop(passphrase);
-    node.set_hosting_quota(args.hosting_quota_gib.saturating_mul(1024 * 1024 * 1024));
+    if let Some(gib) = args.hosting_quota_gib {
+        node.set_hosting_quota(gib.saturating_mul(1024 * 1024 * 1024));
+    }
     node.set_replication_factor(args.replication);
     node.apply_limits_now();
     node.start_maintenance(amana_node::MaintenanceOptions {
@@ -156,6 +167,7 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
         .thread_name("amana-net")
         .build()
         .map_err(|e| format!("runtime: {e}"))?;
+    let mut account_net: Option<NetOptions> = None;
     if !args.no_network {
         let mut options = NetOptions::default();
         if !args.listen.is_empty() {
@@ -188,6 +200,14 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
             }
             options.relay = Some(relay);
         }
+        // Accounts listen on the same interfaces as the daemon, on ports chosen by the system.
+        let mut for_accounts = options.clone();
+        for address in &mut for_accounts.listen {
+            address.set_port(0);
+        }
+        for_accounts.advertise = Vec::new();
+        for_accounts.portmap = options.portmap;
+        account_net = Some(for_accounts);
         let info = node
             .start_network(runtime.handle().clone(), options)
             .map_err(|e| {
@@ -207,9 +227,37 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
         eprintln!("amanad: network disabled (--no-network)");
     }
 
+    // Family accounts: each is a node of its own, started like this one.
+    let launcher: AccountLauncher = {
+        let handle = runtime.handle().clone();
+        let scrub_interval = Duration::from_secs(args.scrub_interval_days * 24 * 3600);
+        Arc::new(move |account: &Arc<Node>| {
+            account.apply_limits_now();
+            account
+                .start_maintenance(amana_node::MaintenanceOptions { scrub_interval })
+                .map_err(amana_node::NodeError::Io)?;
+            if let Some(options) = &account_net {
+                account.start_network(handle.clone(), options.clone())?;
+            }
+            Ok(())
+        })
+    };
+    let kdf = if args.insecure_fast_kdf {
+        amana_node::KdfParams::INSECURE_FAST
+    } else {
+        amana_node::KdfParams::STRONG
+    };
+    node.enable_accounts(launcher, kdf)
+        .map_err(|e| format!("accounts: {e}"))?;
+    if let Some(dir) = &args.account_passphrase_dir {
+        node.accounts_unlock_from(dir)
+            .map_err(|e| format!("accounts: {e}"))?;
+    }
+
     let shutdown = Arc::new(AtomicBool::new(false));
     let result =
         control::serve(node.clone(), listener, shutdown).map_err(|e| format!("server: {e}"));
+    node.accounts_stop();
     node.stop_network();
     let _ = fs::remove_file(&socket);
     eprintln!("amanad: stopped");

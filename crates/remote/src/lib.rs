@@ -58,6 +58,132 @@ pub struct VersionDto {
     pub author: String,
 }
 
+/// Size and free space of a disk.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskInfo {
+    pub total: u64,
+    pub free: u64,
+}
+
+/// What a node stores for its own member.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StorageUsage {
+    /// Bytes of chunks on disk (own spaces, their versions, read cache).
+    pub used: u64,
+    /// The quota, if one is set.
+    pub quota: Option<u64>,
+    pub chunks: usize,
+    /// Bytes of deleted chunks still occupying packs (freed by `amana pack`).
+    pub dead_bytes: u64,
+    /// Writes refused because the quota was reached (since the daemon started).
+    pub refused: u64,
+}
+
+/// One member whose backups a node hosts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostedUsage {
+    pub member: String,
+    pub used: u64,
+    /// Their quota (the default, or one set for them).
+    pub quota: u64,
+}
+
+/// What a node keeps for other members.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostingUsage {
+    /// Bytes hosted by this node.
+    pub used: u64,
+    /// Quota offered to members without a quota of their own.
+    pub member_default: u64,
+    /// Most this node hosts, if set.
+    pub total_cap: Option<u64>,
+    /// Bytes hosted by every node sharing the pool (several accounts of one daemon).
+    pub pool_used: u64,
+    pub pool_cap: Option<u64>,
+    /// Free disk space that hosting must leave.
+    pub min_free: Option<u64>,
+    /// Uploads refused because a limit was reached (since the daemon started).
+    pub refused: u64,
+    pub owners: Vec<HostedUsage>,
+}
+
+/// Disk and quota picture of a node.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageInfo {
+    pub disk: Option<DiskInfo>,
+    pub spaces: usize,
+    pub storage: StorageUsage,
+    pub hosting: HostingUsage,
+    pub sent_bytes: u64,
+    pub received_bytes: u64,
+}
+
+/// What a person receives when they enroll: shown once, and the node keeps no copy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnrollInfo {
+    pub account: String,
+    /// The 24 words that recover the account's identity.
+    pub recovery_phrase: String,
+    pub member_id: String,
+    pub fingerprint: String,
+}
+
+/// A reader of a space, with the account name when it is one of the daemon's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReaderInfo {
+    pub member_id: String,
+    pub fingerprint: String,
+    pub account: Option<String>,
+}
+
+/// A grant that could not be delivered in-process: to be handed over by hand.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManualGrant {
+    pub member_id: String,
+    /// `amana-grant:` token, accepted with `amana space accept`.
+    pub token: String,
+}
+
+/// What a share or an unshare did.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShareReport {
+    /// Accounts that received a grant, already accepted.
+    pub shared: Vec<String>,
+    /// Accounts left out because they are locked: share again once they unlock.
+    pub skipped: Vec<String>,
+    /// Grants for readers outside this daemon.
+    pub manual: Vec<ManualGrant>,
+}
+
+const ENROLL_PREFIX: &str = "amana-enroll:";
+
+/// The token an administrator hands to a person so they can enroll: a single-use code and the
+/// address of the node to enroll with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnrollToken {
+    pub code: String,
+    /// The node's `amana-peer:` ticket.
+    pub ticket: String,
+}
+
+impl EnrollToken {
+    pub fn encode(&self) -> String {
+        format!("{ENROLL_PREFIX}{}:{}", self.code, self.ticket)
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let rest = text.trim().strip_prefix(ENROLL_PREFIX)?;
+        let (code, ticket) = rest.split_once(':')?;
+        if code.is_empty() || !ticket.starts_with("amana-peer:") {
+            return None;
+        }
+        Some(Self {
+            code: code.to_string(),
+            ticket: ticket.to_string(),
+        })
+    }
+}
+
 /// Longest label of an authorized client.
 pub const MAX_REMOTE_LABEL: usize = 40;
 
@@ -113,6 +239,37 @@ pub enum RemoteRequest {
     },
     /// Certificate and peers needed to talk to the swarm directly.
     Session,
+    /// First contact of a new account: the single-use code, and the passphrase the person
+    /// chooses. Accepted from any key, but only with a valid code.
+    Enroll {
+        code: String,
+        passphrase: String,
+    },
+    /// Unlocks the account of this client key after a daemon restart.
+    Unlock {
+        passphrase: String,
+    },
+    /// Disk and quota picture of the account.
+    Usage,
+    /// Shares one of my spaces (read-only) with accounts of this daemon (`all` for everybody).
+    SpaceShare {
+        space: String,
+        accounts: Vec<String>,
+        history: bool,
+    },
+    /// Stops sharing one of my spaces with these accounts (the space key rotates).
+    SpaceUnshare {
+        space: String,
+        accounts: Vec<String>,
+    },
+    SpaceReaders {
+        space: String,
+    },
+    /// Places one of my spaces under the administrator's care, or takes it back.
+    SpaceManage {
+        space: String,
+        managed: bool,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -126,6 +283,10 @@ pub enum RemoteReply {
     Plan(FileRecord),
     Session(Session),
     Done,
+    Enrolled(EnrollInfo),
+    Usage(UsageInfo),
+    Shared(ShareReport),
+    Readers(Vec<ReaderInfo>),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -163,6 +324,37 @@ mod tests {
         let response = RemoteResponse::Err("nope".into());
         let back: RemoteResponse = decode(&encode(&response)).unwrap();
         assert!(matches!(back, RemoteResponse::Err(m) if m == "nope"));
+    }
+
+    #[test]
+    fn enrollment_tokens_round_trip_and_reject_other_text() {
+        let token = EnrollToken {
+            code: "ab12-cd34".into(),
+            ticket: "amana-peer:AAAA".into(),
+        };
+        assert_eq!(EnrollToken::parse(&token.encode()), Some(token.clone()));
+        assert_eq!(
+            EnrollToken::parse(&format!("  {}\n", token.encode())),
+            Some(token)
+        );
+        for bad in [
+            "",
+            "amana-peer:AAAA",
+            "amana-enroll:",
+            "amana-enroll:code",
+            "amana-enroll::amana-peer:AAAA",
+            "amana-enroll:code:not-a-ticket",
+        ] {
+            assert_eq!(EnrollToken::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn new_requests_were_appended_so_old_ones_keep_their_encoding() {
+        // The enums are encoded by position: the first requests must not move.
+        assert_eq!(encode(&RemoteRequest::Status), vec![0]);
+        assert_eq!(encode(&RemoteRequest::Session), vec![8]);
+        assert_eq!(encode(&RemoteReply::Done), vec![8]);
     }
 
     #[test]

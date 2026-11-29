@@ -8,7 +8,10 @@ use amana_library::{EntryInfo, EntryKind, FileInfo, HeadInfo, Space};
 use amana_shared_kernel::Timestamp;
 use serde::{Deserialize, Serialize};
 
-pub use amana_remote::{EntryDto, FileSummary, SpaceSummary, StatusInfo, VersionDto};
+pub use amana_remote::{
+    DiskInfo, EntryDto, FileSummary, HostedUsage, HostingUsage, ReaderInfo, ShareReport,
+    SpaceSummary, StatusInfo, StorageUsage, UsageInfo, VersionDto,
+};
 
 /// A device key authorized to use the remote control channel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,4 +241,88 @@ pub struct HostingInfo {
     /// Quota offered to each member, in bytes.
     pub quota: u64,
     pub owners: Vec<HostedOwner>,
+}
+
+/// An account that was reserved: the token is given to the person, once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnrollmentInfo {
+    pub name: String,
+    /// `amana-enroll:` token to hand over through a trusted channel.
+    pub token: String,
+    /// Unix seconds.
+    pub expires: u64,
+    /// The community the account will join.
+    pub community: String,
+}
+
+/// One account, as the administrator sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountInfo {
+    pub name: String,
+    pub admin: bool,
+    /// `open`, `locked` (its owner must unlock it) or `pending` (not enrolled yet).
+    pub state: String,
+    pub member_id: Option<String>,
+    pub spaces: Option<usize>,
+    /// Bytes stored for the account's own member.
+    pub stored: u64,
+    pub storage_quota: Option<u64>,
+    /// Bytes the account hosts for other members.
+    pub hosted: u64,
+    pub hosting_cap: Option<u64>,
+    /// Client keys authorized for the account.
+    pub clients: usize,
+    /// Spaces the owner placed under the administrator's care.
+    pub managed: Vec<String>,
+    /// Refusals for lack of room (since the daemon started).
+    pub refused: u64,
+}
+
+/// The limits all accounts share.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PoolInfo {
+    pub used: u64,
+    pub cap: Option<u64>,
+    pub min_free: Option<u64>,
+    pub disk: Option<DiskInfo>,
+}
+
+/// Something that happened to an account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventDto {
+    /// Unix seconds.
+    pub at: u64,
+    pub account: String,
+    pub text: String,
+}
+
+/// What one account used on a given day.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountSample {
+    pub name: String,
+    pub stored: u64,
+    pub hosted: u64,
+}
+
+/// A daily picture of the disk and of every account, kept to show how usage evolves.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageSample {
+    /// Unix seconds.
+    pub at: u64,
+    pub disk_total: Option<u64>,
+    pub disk_free: Option<u64>,
+    /// Bytes hosted for other members by all accounts.
+    pub pool_used: u64,
+    pub accounts: Vec<AccountSample>,
+}
+
+/// The administrator's view of the daemon: accounts, shared limits, recent events.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountsInfo {
+    pub community: Option<String>,
+    pub pool: PoolInfo,
+    pub accounts: Vec<AccountInfo>,
+    pub events: Vec<EventDto>,
+    /// One sample per day, oldest first (the last 30).
+    pub history: Vec<UsageSample>,
 }

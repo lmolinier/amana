@@ -134,6 +134,18 @@ pub struct Node {
     pub(crate) maint_stop: Arc<std::sync::atomic::AtomicBool>,
     /// Consecutive audits in which a host was caught failing (per member).
     pub(crate) host_strikes: Mutex<HashMap<MemberId, u32>>,
+    /// Other accounts of this daemon (set on the administrator's node only).
+    pub(crate) accounts: std::sync::OnceLock<Arc<crate::accounts::Accounts>>,
+    /// Quotas: own storage, hosting for others.
+    pub(crate) quotas: Mutex<crate::quota::QuotaPolicy>,
+    /// Bytes stored for ourselves, measured at most every few seconds (scanning is costly).
+    pub(crate) stored: Mutex<Option<(std::time::Instant, u64)>>,
+    /// Default hosting quota when the policy sets none (`--hosting-quota-gib`).
+    pub(crate) hosting_default: std::sync::atomic::AtomicU64,
+    /// Writes refused for lack of storage quota.
+    pub(crate) refused_storage: Arc<std::sync::atomic::AtomicU64>,
+    /// The hosting pool is shared with other accounts: its limits are the administrator's.
+    pub(crate) shared_pool: std::sync::atomic::AtomicBool,
     /// Rate limits and time windows.
     pub(crate) policy: Mutex<crate::schedule::BandwidthPolicy>,
     pub(crate) time_source: Mutex<crate::limits::TimeSource>,
@@ -260,7 +272,8 @@ impl Node {
 
         let hosting = HostingRegistry::open(dir.join(HOSTED_DIR), DEFAULT_HOSTING_QUOTA)?;
         let policy = Node::load_policy(dir)?;
-        Ok(Node {
+        let quotas = Node::load_quotas(dir)?;
+        let node = Node {
             dir: dir.to_path_buf(),
             identity,
             state_key,
@@ -285,11 +298,19 @@ impl Node {
             maint_tx: Mutex::new(None),
             maint_stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             host_strikes: Mutex::new(HashMap::new()),
+            accounts: std::sync::OnceLock::new(),
+            quotas: Mutex::new(quotas),
+            stored: Mutex::new(None),
+            hosting_default: std::sync::atomic::AtomicU64::new(DEFAULT_HOSTING_QUOTA),
+            refused_storage: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            shared_pool: std::sync::atomic::AtomicBool::new(false),
             policy: Mutex::new(policy),
             time_source: Mutex::new(crate::limits::system_local_time()),
             replicated: Mutex::new(HashMap::new()),
             _lock: lock,
-        })
+        };
+        node.apply_quotas();
+        Ok(node)
     }
 
     pub fn dir(&self) -> &Path {
@@ -344,13 +365,15 @@ impl Node {
         source: impl Read,
     ) -> Result<FileSummary, NodeError> {
         let space = self.space(space)?;
+        let (reader, meter) = self.storage_meter(source);
         let summary = {
             let _guard = self.write_guard();
-            file_summary(
-                self.library
-                    .add_file(&space, &self.identity, path, source)?,
-            )
+            match self.library.add_file(&space, &self.identity, path, reader) {
+                Ok(info) => file_summary(info),
+                Err(error) => return Err(meter.explain(error)),
+            }
         };
+        self.note_stored(meter.bytes());
         self.kick_sync();
         Ok(summary)
     }

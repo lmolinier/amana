@@ -1084,6 +1084,571 @@ fn pack_command_reports_the_storage_layout() {
     assert!(stdout(&out).contains("Hosted storage:"), "{}", stdout(&out));
 }
 
+#[test]
+fn quota_and_usage_commands_enforce_and_report_limits() {
+    let env = Env::new();
+    env.init();
+    let _daemon = env.start_daemon(&env.file("pass"));
+    env.json(&["space", "create", "docs"]);
+
+    // Nothing is limited by default.
+    let q = env.json(&["quota", "show"]);
+    assert!(q["storage"].is_null() && q["hosting_total"].is_null());
+
+    // A storage quota refuses what does not fit, with the stable error code.
+    let q = env.json(&["quota", "set", "--storage", "100K", "--min-free", "1M"]);
+    assert_eq!(q["storage"], 100 * 1024);
+    assert_eq!(q["min_free"], 1 << 20);
+    let small = env.file("small.bin");
+    fs::write(&small, vec![1u8; 20_000]).unwrap();
+    env.json(&["files", "add", "docs", small.to_str().unwrap()]);
+    let big = env.file("big.bin");
+    fs::write(&big, vec![2u8; 400_000]).unwrap();
+    let out = env.amana(&["files", "add", "docs", big.to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("quota exceeded"), "{}", stderr(&out));
+
+    // The usage shows the quota, the refusal and the disk.
+    let u = env.json(&["usage"]);
+    assert_eq!(u["storage"]["quota"], 100 * 1024);
+    assert_eq!(u["storage"]["refused"], 1);
+    assert!(u["storage"]["used"].as_u64().unwrap() >= 20_000);
+    assert!(u["disk"]["total"].as_u64().unwrap() > 0);
+    assert_eq!(u["hosting"]["min_free"], 1 << 20);
+    let text = env.amana(&["usage"]);
+    assert!(stdout(&text).contains("Stored:"), "{}", stdout(&text));
+    assert!(stdout(&text).contains("refused"), "{}", stdout(&text));
+
+    // A limit is removed with `none`; the others stay.
+    let q = env.json(&["quota", "set", "--storage", "none"]);
+    assert!(q["storage"].is_null());
+    assert_eq!(q["min_free"], 1 << 20);
+    env.json(&["files", "add", "docs", big.to_str().unwrap()]);
+
+    // A quota for one member needs a real identifier; a prefix needs a member hosted here.
+    let member = "ab".repeat(32);
+    let q = env.json(&["quota", "member", &member, "2G"]);
+    assert_eq!(q["hosting_members"][&member], 2u64 << 30);
+    let q = env.json(&["quota", "member", &member, "default"]);
+    assert!(q["hosting_members"].as_object().unwrap().is_empty());
+    let out = env.amana(&["quota", "member", "abcd1234", "2G"]);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("no member hosted here"),
+        "{}",
+        stderr(&out)
+    );
+    let out = env.amana(&["quota", "set", "--storage", "lots"]);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("unreadable size"), "{}", stderr(&out));
+}
+
+/// A person's machine, enrolled (or not) on the family daemon.
+struct Person<'a> {
+    pc: &'a Env,
+    ticket: String,
+}
+
+impl Person<'_> {
+    fn key(&self) -> String {
+        self.pc.file("client.key").to_str().unwrap().to_string()
+    }
+
+    fn run(&self, args: &[&str]) -> Output {
+        let key = self.key();
+        let mut all = vec!["--remote", &self.ticket, "--client-key", &key];
+        all.extend_from_slice(args);
+        self.pc.amana(&all)
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let mut all = vec!["--json"];
+        all.extend_from_slice(args);
+        let out = self.run(&all);
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        serde_json::from_slice(&out.stdout).unwrap()
+    }
+}
+
+/// Enrolls the machine `pc` with the token and returns the person handle and the recovery phrase.
+fn enroll<'a>(pc: &'a Env, token: &str, passphrase: &str) -> (Person<'a>, String) {
+    let pass_file = pc.file("account-pass");
+    fs::write(&pass_file, format!("{passphrase}\n")).unwrap();
+    let key = pc.file("client.key");
+    let out = pc.amana(&[
+        "--json",
+        "--client-key",
+        key.to_str().unwrap(),
+        "remote",
+        "enroll",
+        token,
+        "--passphrase-file",
+        pass_file.to_str().unwrap(),
+    ]);
+    assert!(out.status.success(), "enroll: {}", stderr(&out));
+    let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+    (
+        Person {
+            pc,
+            ticket: v["remote"].as_str().unwrap().to_string(),
+        },
+        v["recovery_phrase"].as_str().unwrap().to_string(),
+    )
+}
+
+#[test]
+fn a_family_shares_one_daemon_with_separate_accounts() {
+    let (nas, alice_pc, bob_pc) = (Env::new(), Env::new(), Env::new());
+    nas.init();
+    let _daemon = nas.start_daemon_with(
+        &nas.file("pass"),
+        &[
+            "--listen",
+            "127.0.0.1:0",
+            "--sync-interval",
+            "0",
+            "--no-portmap",
+            "--insecure-fast-kdf",
+        ],
+    );
+
+    // The administrator reserves accounts; nothing exists yet, nobody has a key.
+    let created = nas.json(&["account", "create", "alice"]);
+    let alice_token = created["token"].as_str().unwrap().to_string();
+    assert!(alice_token.starts_with("amana-enroll:"), "{alice_token}");
+    assert_eq!(created["community"], "Family");
+    let bob_token = nas.json(&["account", "create", "bob"])["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Names are checked.
+    for bad in ["admin", "Alice", "a b", "-x", ""] {
+        assert!(
+            !nas.amana(&["account", "create", bad]).status.success(),
+            "{bad:?}"
+        );
+    }
+
+    // Alice enrolls from her machine: her passphrase, her recovery phrase, her key.
+    let (alice, phrase) = enroll(&alice_pc, &alice_token, "alice has a long passphrase");
+    assert_eq!(phrase.split_whitespace().count(), 24, "{phrase}");
+    // A key that already belongs to an account cannot enroll another one.
+    let reuse = alice_pc.amana(&[
+        "--client-key",
+        alice_pc.file("client.key").to_str().unwrap(),
+        "remote",
+        "enroll",
+        &bob_token,
+        "--passphrase-file",
+        alice_pc.file("account-pass").to_str().unwrap(),
+    ]);
+    assert!(!reuse.status.success());
+    assert!(
+        stderr(&reuse).contains("already belongs to an account"),
+        "{}",
+        stderr(&reuse)
+    );
+    // The token works once.
+    let again = alice_pc.amana(&[
+        "--client-key",
+        bob_pc.file("other.key").to_str().unwrap(),
+        "remote",
+        "enroll",
+        &alice_token,
+        "--passphrase-file",
+        alice_pc.file("account-pass").to_str().unwrap(),
+    ]);
+    assert!(!again.status.success());
+    assert!(
+        stderr(&again).contains("unknown or expired"),
+        "{}",
+        stderr(&again)
+    );
+    let (bob, _) = enroll(&bob_pc, &bob_token, "bob has a long passphrase too");
+
+    // Each account is a member of its own.
+    let (a, b, admin) = (
+        alice.json(&["status"]),
+        bob.json(&["status"]),
+        nas.json(&["status"]),
+    );
+    assert_ne!(a["member_id"], b["member_id"]);
+    assert_ne!(a["member_id"], admin["member_id"]);
+
+    // Alice stores a file and reads it back; the others see nothing of it.
+    assert!(alice.run(&["space", "create", "photos"]).status.success());
+    let source = alice_pc.file("holiday.txt");
+    fs::write(&source, "alice's holiday").unwrap();
+    let added = alice.run(&["files", "add", "photos", source.to_str().unwrap()]);
+    assert!(added.status.success(), "{}", stderr(&added));
+    let copy = alice_pc.file("copy.txt");
+    let got = alice.run(&[
+        "files",
+        "get",
+        "photos",
+        "holiday.txt",
+        copy.to_str().unwrap(),
+    ]);
+    assert!(got.status.success(), "{}", stderr(&got));
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "alice's holiday");
+    assert!(bob.json(&["space", "list"])["spaces"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(nas.json(&["space", "list"])["spaces"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // The administrator sees the accounts and what they use, never their files.
+    let list = nas.json(&["account", "list"]);
+    let row = |name: &str| -> Value {
+        list["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == name)
+            .unwrap_or_else(|| panic!("no account {name}: {list}"))
+            .clone()
+    };
+    assert_eq!(row("admin")["state"], "open");
+    assert!(
+        !list["history"].as_array().unwrap().is_empty(),
+        "the daily usage history starts with the daemon"
+    );
+    assert_eq!(row("alice")["state"], "open");
+    assert_eq!(row("alice")["clients"], 1);
+    assert_eq!(row("alice")["spaces"], 1);
+    assert!(row("alice")["stored"].as_u64().unwrap() > 0);
+    assert_eq!(row("bob")["spaces"], 0);
+    let events = list["events"].as_array().unwrap();
+    assert!(events
+        .iter()
+        .any(|e| e["account"] == "alice" && e["text"] == "enrolled"));
+    let table = nas.amana(&["account", "list"]);
+    assert!(stdout(&table).contains("alice"), "{}", stdout(&table));
+
+    // A quota on Alice's account bites for her only.
+    let q = nas.json(&["account", "quota", "alice", "--storage", "100K"]);
+    assert_eq!(q["storage"], 100 * 1024);
+    let big = alice_pc.file("big.bin");
+    fs::write(&big, vec![5u8; 400_000]).unwrap();
+    let refused = alice.run(&["files", "add", "photos", big.to_str().unwrap()]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("quota exceeded"),
+        "{}",
+        stderr(&refused)
+    );
+    let usage = alice.json(&["usage"]);
+    assert_eq!(usage["storage"]["quota"], 100 * 1024);
+    assert_eq!(usage["storage"]["refused"], 1);
+    let big_bob = bob_pc.file("big.bin");
+    fs::write(&big_bob, vec![6u8; 400_000]).unwrap();
+    assert!(bob.run(&["space", "create", "misc"]).status.success());
+    let ok = bob.run(&["files", "add", "misc", big_bob.to_str().unwrap()]);
+    assert!(ok.status.success(), "{}", stderr(&ok));
+    let q = nas.json(&["account", "quota", "alice"]);
+    assert_eq!(q["storage"], 100 * 1024, "reading changes nothing");
+    nas.json(&["account", "quota", "alice", "--storage", "none"]);
+
+    // Locking forgets the key: Alice is refused until she unlocks with her passphrase.
+    nas.json(&["account", "lock", "alice"]);
+    let locked = alice.run(&["status"]);
+    assert!(!locked.status.success());
+    assert!(stderr(&locked).contains("locked"), "{}", stderr(&locked));
+    assert_eq!(
+        nas.json(&["account", "list"])["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == "alice")
+            .unwrap()["state"],
+        "locked"
+    );
+    let wrong_file = alice_pc.file("wrong");
+    fs::write(&wrong_file, "not her passphrase\n").unwrap();
+    let wrong = alice.run(&[
+        "remote",
+        "unlock",
+        "--passphrase-file",
+        wrong_file.to_str().unwrap(),
+    ]);
+    assert!(!wrong.status.success());
+    assert!(
+        stderr(&wrong).contains("wrong passphrase"),
+        "{}",
+        stderr(&wrong)
+    );
+    let right = alice.run(&[
+        "remote",
+        "unlock",
+        "--passphrase-file",
+        alice_pc.file("account-pass").to_str().unwrap(),
+    ]);
+    assert!(right.status.success(), "{}", stderr(&right));
+    assert_eq!(
+        alice.json(&["space", "list"])["spaces"][0]["name"],
+        "photos"
+    );
+
+    // Removing an account deletes it, after a confirmation, and cuts its client off.
+    assert!(!nas.amana(&["account", "remove", "alice"]).status.success());
+    assert!(!nas
+        .amana(&["account", "remove", "alice", "--confirm", "bob"])
+        .status
+        .success());
+    nas.json(&["account", "remove", "alice", "--confirm", "alice"]);
+    assert!(!nas.data().join("accounts/alice").exists());
+    assert!(!alice.run(&["status"]).status.success());
+    assert!(
+        bob.run(&["status"]).status.success(),
+        "the others are unaffected"
+    );
+}
+
+/// A daemon with the administrator and these accounts, each enrolled from its own machine.
+fn family_of<'a>(nas: &Env, pcs: &[(&str, &'a Env)]) -> (Daemon, Vec<Person<'a>>) {
+    nas.init();
+    let daemon = nas.start_daemon_with(
+        &nas.file("pass"),
+        &[
+            "--listen",
+            "127.0.0.1:0",
+            "--sync-interval",
+            "0",
+            "--no-portmap",
+            "--insecure-fast-kdf",
+        ],
+    );
+    let people = pcs
+        .iter()
+        .map(|(name, pc)| {
+            let token = nas.json(&["account", "create", name])["token"]
+                .as_str()
+                .unwrap()
+                .to_string();
+            enroll(pc, &token, &format!("{name} has a long passphrase")).0
+        })
+        .collect();
+    (daemon, people)
+}
+
+fn account_names(readers: &Value) -> Vec<String> {
+    let mut names: Vec<String> = readers["readers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|r| r["account"].as_str().map(str::to_string))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Reads a file of a shared space through the thin client.
+fn read_shared(person: &Person, space: &str, path: &str, name: &str) -> Result<String, String> {
+    let dest = person.pc.file(name);
+    let _ = fs::remove_file(&dest);
+    let out = person.run(&["files", "get", space, path, dest.to_str().unwrap()]);
+    if out.status.success() {
+        Ok(fs::read_to_string(&dest).unwrap())
+    } else {
+        Err(stderr(&out))
+    }
+}
+
+#[test]
+fn accounts_share_spaces_and_the_administrator_manages_only_what_is_entrusted() {
+    let (nas, a, b, c) = (Env::new(), Env::new(), Env::new(), Env::new());
+    let (_daemon, people) = family_of(&nas, &[("alice", &a), ("bob", &b), ("carol", &c)]);
+    let (alice, bob, carol) = (&people[0], &people[1], &people[2]);
+
+    // Alice shares one of her spaces with Bob by name: nothing to copy and paste.
+    assert!(alice.run(&["space", "create", "photos"]).status.success());
+    let first = a.file("first.txt");
+    fs::write(&first, "first photo").unwrap();
+    assert!(alice
+        .run(&[
+            "files",
+            "add",
+            "photos",
+            first.to_str().unwrap(),
+            "--as",
+            "a.txt"
+        ])
+        .status
+        .success());
+    let shared = alice.json(&["family", "share", "photos", "--with", "bob"]);
+    assert_eq!(shared["shared"][0], "bob");
+    let spaces = bob.json(&["space", "list"]);
+    assert_eq!(spaces["spaces"][0]["name"], "alice-photos");
+    assert_eq!(spaces["spaces"][0]["owned"], false);
+    assert_eq!(
+        read_shared(bob, "alice-photos", "a.txt", "bob-a.txt").unwrap(),
+        "first photo"
+    );
+    assert!(carol.json(&["space", "list"])["spaces"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        account_names(&alice.json(&["family", "readers", "photos"])),
+        ["bob"]
+    );
+
+    // Naming an unknown account, or nobody, is an error.
+    assert!(!alice
+        .run(&["family", "share", "photos", "--with", "mallory"])
+        .status
+        .success());
+    assert!(!alice
+        .run(&["family", "share", "nope", "--with", "bob"])
+        .status
+        .success());
+
+    // The administrator cannot touch a space that was not entrusted to them.
+    let refused = nas.amana(&["account", "share", "alice", "photos", "--with", "carol"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("not under administrator management"),
+        "{}",
+        stderr(&refused)
+    );
+    assert!(!nas
+        .amana(&["account", "readers", "alice", "photos"])
+        .status
+        .success());
+    assert!(nas.json(&["space", "list"])["spaces"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+
+    // Only the owner can entrust a space, and only one they own.
+    assert!(!bob
+        .run(&["family", "manage", "alice-photos", "on"])
+        .status
+        .success());
+    let local = nas.amana(&["family", "manage", "photos", "on"]);
+    assert!(!local.status.success());
+    assert!(stderr(&local).contains("--remote"), "{}", stderr(&local));
+
+    // Alice entrusts it: the administrator now holds its keys, visibly, and can read it.
+    assert!(alice
+        .run(&["family", "manage", "photos", "on"])
+        .status
+        .success());
+    assert_eq!(
+        account_names(&alice.json(&["family", "readers", "photos"])),
+        ["admin", "bob"]
+    );
+    let listing = nas.json(&["account", "list"]);
+    let alice_row = listing["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "alice")
+        .unwrap();
+    assert_eq!(alice_row["managed"][0], "photos");
+    let dest = nas.file("admin-copy.txt");
+    let got = nas.amana(&[
+        "files",
+        "get",
+        "alice-photos",
+        "a.txt",
+        dest.to_str().unwrap(),
+    ]);
+    assert!(got.status.success(), "{}", stderr(&got));
+    assert_eq!(fs::read_to_string(&dest).unwrap(), "first photo");
+
+    // The administrator shares it with Carol on Alice's behalf.
+    let report = nas.json(&["account", "share", "alice", "photos", "--with", "carol"]);
+    assert_eq!(report["shared"][0], "carol");
+    assert_eq!(
+        read_shared(carol, "alice-photos", "a.txt", "carol-a.txt").unwrap(),
+        "first photo"
+    );
+
+    // …and takes Bob's access away: the key rotates, the others get new grants at once.
+    let second = a.file("second.txt");
+    fs::write(&second, "second photo").unwrap();
+    let removed = nas.json(&["account", "unshare", "alice", "photos", "--from", "bob"]);
+    assert!(
+        removed["manual"].as_array().unwrap().is_empty(),
+        "{removed}"
+    );
+    assert!(alice
+        .run(&[
+            "files",
+            "add",
+            "photos",
+            second.to_str().unwrap(),
+            "--as",
+            "b.txt"
+        ])
+        .status
+        .success());
+    assert_eq!(
+        account_names(&nas.json(&["account", "readers", "alice", "photos"])),
+        ["admin", "carol"]
+    );
+    assert_eq!(
+        read_shared(carol, "alice-photos", "b.txt", "carol-b.txt").unwrap(),
+        "second photo",
+        "the remaining readers received the new key"
+    );
+    assert!(
+        read_shared(bob, "alice-photos", "b.txt", "bob-b.txt").is_err(),
+        "the removed reader cannot read what came after"
+    );
+
+    // The administrator cannot drop their own access: that is the owner's to end.
+    let refused = nas.amana(&["account", "unshare", "alice", "photos", "--from", "admin"]);
+    assert!(!refused.status.success());
+    assert!(
+        stderr(&refused).contains("only the owner"),
+        "{}",
+        stderr(&refused)
+    );
+
+    // Alice takes it back: the administrator loses their grip on it again.
+    assert!(alice
+        .run(&["family", "manage", "photos", "off"])
+        .status
+        .success());
+    assert_eq!(
+        account_names(&alice.json(&["family", "readers", "photos"])),
+        ["carol"]
+    );
+    assert!(!nas
+        .amana(&["account", "share", "alice", "photos", "--with", "bob"])
+        .status
+        .success());
+    assert_eq!(
+        read_shared(carol, "alice-photos", "b.txt", "carol-b2.txt").unwrap(),
+        "second photo",
+        "the other readers were given the new key"
+    );
+
+    // The administrator's own spaces are shared the same way (a family space).
+    nas.json(&["space", "create", "recipes"]);
+    let recipe = nas.file("soup.txt");
+    fs::write(&recipe, "leek soup").unwrap();
+    nas.json(&["files", "add", "recipes", recipe.to_str().unwrap()]);
+    let everyone = nas.json(&["family", "share", "recipes", "--with", "all"]);
+    let mut got: Vec<&str> = everyone["shared"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    got.sort();
+    assert_eq!(got, ["alice", "bob", "carol"]);
+    assert_eq!(
+        read_shared(bob, "admin-recipes", "soup.txt", "bob-soup.txt").unwrap(),
+        "leek soup"
+    );
+}
+
 /// An in-process rendezvous service (the real server, on the loopback interface).
 struct Directory {
     url: String,
