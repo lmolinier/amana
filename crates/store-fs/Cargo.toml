@@ -9,6 +9,7 @@ rust-version.workspace = true
 amana-crypto = { version = "0.2.0", path = "../crypto" }
 amana-storage = { version = "0.2.0", path = "../storage" }
 hex = "0.4.3"
+rustix = { version = "1", features = ["fs"] }
 
 [lints]
 workspace = true

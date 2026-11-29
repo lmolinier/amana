@@ -373,6 +373,17 @@ impl Node {
         self.apply_quotas();
     }
 
+    /// Number of hosts each space is replicated to.
+    pub fn replication_factor(&self) -> usize {
+        self.replication_factor.load(Ordering::SeqCst)
+    }
+
+    /// Stops what runs in the background (maintenance, network): the node is being closed.
+    pub(crate) fn halt_background(&self) {
+        self.maint_stop.store(true, Ordering::SeqCst);
+        self.stop_network();
+    }
+
     /// Number of hosts to replicate each space to.
     pub fn set_replication_factor(&self, hosts: usize) {
         self.replication_factor.store(hosts, Ordering::SeqCst);

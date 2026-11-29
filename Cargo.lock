@@ -200,7 +200,6 @@ dependencies = [
  "chrono",
  "hex",
  "iroh-relay",
- "rustix",
  "serde",
  "serde_json",
  "tempfile",
@@ -309,6 +308,7 @@ dependencies = [
  "amana-crypto",
  "amana-storage",
  "hex",
+ "rustix",
  "tempfile",
 ]
 

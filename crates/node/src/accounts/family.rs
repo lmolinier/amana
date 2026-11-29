@@ -38,13 +38,10 @@ impl Accounts {
             .iter()
             .any(|e| e.name == name)
         {
-            return Err(NodeError::Invalid(format!("unknown account: {name}")));
+            return Err(NodeError::NoSuchAccount(name.to_string()));
         }
-        self.node(name).ok_or_else(|| {
-            NodeError::Invalid(format!(
-                "the account {name} is locked: its owner must unlock it first"
-            ))
-        })
+        self.node(name)
+            .ok_or_else(|| NodeError::AccountLocked(name.to_string()))
     }
 
     /// The member identifier of an account, locked or not.
@@ -59,7 +56,7 @@ impl Accounts {
             .iter()
             .find(|e| e.name == name)
             .map(|e| e.member_id.clone())
-            .ok_or_else(|| NodeError::Invalid(format!("unknown account: {name}")))
+            .ok_or_else(|| NodeError::NoSuchAccount(name.to_string()))
     }
 
     /// The account a member identifier belongs to, if it is one of this daemon's.

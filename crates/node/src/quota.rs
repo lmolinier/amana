@@ -192,7 +192,7 @@ impl StoragePool {
 
     /// (total, free) bytes of the disk holding the hosted data.
     pub(crate) fn disk(&self) -> Option<(u64, u64)> {
-        disk_space(&self.dir)
+        amana_store_fs::disk_space(&self.dir).map(|d| (d.total, d.free))
     }
 
     /// May `incoming` more bytes be hosted? On refusal: `(used, limit)` of the limit reached.
@@ -212,16 +212,6 @@ impl StoragePool {
         }
         Ok(())
     }
-}
-
-/// (total, free for unprivileged users) bytes of the file system holding `path`.
-pub(crate) fn disk_space(path: &Path) -> Option<(u64, u64)> {
-    let stat = rustix::fs::statvfs(path).ok()?;
-    let unit = stat.f_frsize;
-    Some((
-        stat.f_blocks.saturating_mul(unit),
-        stat.f_bavail.saturating_mul(unit),
-    ))
 }
 
 /// Reader that refuses to go beyond what the storage quota still allows.
@@ -302,6 +292,19 @@ impl Node {
         }
     }
 
+    /// The pool this node's hosting belongs to (the accounts of a daemon share the
+    /// administrator's).
+    pub(crate) fn shared_pool_handle(&self) -> Arc<StoragePool> {
+        self.hosting.pool()
+    }
+
+    /// Joins the pool shared by the accounts of a daemon: its limits are the administrator's.
+    pub(crate) fn join_shared_pool(&self, pool: Arc<StoragePool>) {
+        self.shared_pool.store(true, Ordering::SeqCst);
+        self.hosting.join_pool(pool);
+        self.apply_quotas();
+    }
+
     pub fn quota_policy(&self) -> QuotaPolicy {
         self.quotas.lock().expect("quota lock").clone()
     }
@@ -312,8 +315,44 @@ impl Node {
     }
 
     /// Changes some quotas, leaving the others: read, change, save and apply in one step.
-    pub fn quota_update(&self, update: QuotaUpdate) -> Result<QuotaPolicy, NodeError> {
+    pub fn quota_update(&self, mut update: QuotaUpdate) -> Result<QuotaPolicy, NodeError> {
+        if let Some((member, _)) = &mut update.member {
+            *member = self.resolve_hosted_member(member)?;
+        }
         self.change_quotas(|current| update.apply(current))
+    }
+
+    /// A full member identifier, or the unique member hosted here whose identifier starts with
+    /// the given text (8 characters or more).
+    fn resolve_hosted_member(&self, text: &str) -> Result<String, NodeError> {
+        let text = text.trim().to_lowercase();
+        let hex = text.chars().all(|c| c.is_ascii_hexdigit());
+        if text.len() == 64 && hex {
+            return Ok(text);
+        }
+        if text.len() < 8 || !hex {
+            return Err(NodeError::Invalid(
+                "give the full 64-character member identifier, or at least 8 hexadecimal \
+                 characters"
+                    .into(),
+            ));
+        }
+        let mut matches = self
+            .hosting
+            .all()
+            .into_iter()
+            .map(|(member, _)| member)
+            .filter(|member| member.starts_with(&text));
+        match (matches.next(), matches.next()) {
+            (Some(member), None) => Ok(member),
+            (None, _) => Err(NodeError::Invalid(
+                "no member hosted here starts with these characters (use the full identifier)"
+                    .into(),
+            )),
+            _ => Err(NodeError::Invalid(
+                "several members match: give more characters".into(),
+            )),
+        }
     }
 
     fn change_quotas(

@@ -30,6 +30,10 @@
 
 ### Changed
 
+- New stable error codes: `not_found` for an unknown account, `account_locked` and `forbidden`
+  (not authorized) for the control channel. A member's hosting quota can be set from the start of
+  their identifier; the daemon resolves it (not the CLI).
+- Free disk space is read by `amana-store-fs` (the disk adapter), not by the node.
 - `amanad --hosting-quota-gib` is now only a default: a quota set with `amana quota set` takes
   precedence (without the flag, the default is still 50 GiB).
 - The usage, quota and account transfer objects live in `amana-remote` where the client needs

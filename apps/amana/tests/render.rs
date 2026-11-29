@@ -413,3 +413,125 @@ fn rare_situations_are_spelled_out() {
         "{text}"
     );
 }
+
+#[test]
+fn usage_quotas_accounts_and_sharing_are_readable() {
+    let id = "ab".repeat(32);
+    let text = out(&from_json(json!({
+        "type": "usage",
+        "disk": {"total": 1u64 << 40, "free": 1u64 << 39},
+        "spaces": 2,
+        "storage": {"used": 3u64 << 30, "quota": 4u64 << 30, "chunks": 10, "dead_bytes": 2048, "refused": 2},
+        "hosting": {
+            "used": 1u64 << 30, "member_default": 50u64 << 30, "total_cap": 2u64 << 30,
+            "pool_used": 3u64 << 30, "pool_cap": 8u64 << 30, "min_free": 1u64 << 36, "refused": 1,
+            "owners": [{"member": id, "used": 1u64 << 20, "quota": 5u64 << 30}]
+        },
+        "sent_bytes": 10, "received_bytes": 20
+    })));
+    for needle in [
+        "Disk:",
+        "512.0 GiB free of 1.0 TiB",
+        "(limit 4.0 GiB, 75%)",
+        "reclaimable by `amana pack`",
+        "2 write(s) refused",
+        "Pool:",
+        "at least 64.0 GiB is left free",
+        "1 upload(s) refused",
+        "abababababababab",
+        "Transferred:",
+    ] {
+        assert!(text.contains(needle), "\"{needle}\" missing from:\n{text}");
+    }
+    let text = out(&from_json(json!({
+        "type": "quota", "storage": 100, "hosting_total": 200, "hosting_members": {id.clone(): 300}
+    })));
+    for needle in [
+        "Own storage:",
+        "no limit",
+        "default",
+        "Free space kept:",
+        "abababababababab",
+    ] {
+        assert!(text.contains(needle), "\"{needle}\" missing from:\n{text}");
+    }
+
+    let text = out(&from_json(json!({
+        "type": "enrollment", "name": "alice", "token": "amana-enroll:x:amana-peer:y",
+        "expires": 86400, "community": "Family"
+    })));
+    for needle in [
+        "Account \"alice\" reserved",
+        "\"Family\"",
+        "amana-enroll:x",
+        "amana remote enroll",
+    ] {
+        assert!(text.contains(needle), "\"{needle}\" missing from:\n{text}");
+    }
+
+    let sample = |at: u64, free: u64| {
+        json!({"at": at, "disk_total": 100, "disk_free": free, "pool_used": 5,
+               "accounts": [{"name": "alice", "stored": 1u64 << 20, "hosted": 0}]})
+    };
+    let text = out(&from_json(json!({
+        "type": "accounts",
+        "community": "Family",
+        "pool": {"used": 5, "cap": 10, "min_free": 1u64 << 30, "disk": {"total": 100, "free": 50}},
+        "accounts": [
+            {"name": "admin", "admin": true, "state": "open", "member_id": id, "spaces": 1, "stored": 1024,
+             "storage_quota": null, "hosted": 0, "hosting_cap": null, "clients": 1, "managed": [], "refused": 0},
+            {"name": "alice", "admin": false, "state": "locked", "member_id": id, "spaces": null, "stored": 2048,
+             "storage_quota": 4096, "hosted": 10, "hosting_cap": 20, "clients": 1, "managed": ["photos"], "refused": 3},
+            {"name": "bob", "admin": false, "state": "pending", "member_id": null, "spaces": null, "stored": 0,
+             "storage_quota": null, "hosted": 0, "hosting_cap": null, "clients": 0, "managed": [], "refused": 0}
+        ],
+        "events": [{"at": 1, "account": "alice", "text": "enrolled"}],
+        "history": [sample(86_400, 60), sample(172_800, 50)]
+    })));
+    for needle in [
+        "Accounts of the community \"Family\"",
+        "locked",
+        "pending",
+        "(limit 4.0 KiB, 50%)",
+        "3 request(s) refused",
+        "under administrator management: photos",
+        "Pool:",
+        "Trend",
+        "Recent events:",
+        "enrolled",
+    ] {
+        assert!(text.contains(needle), "\"{needle}\" missing from:\n{text}");
+    }
+
+    let text = out(&from_json(json!({
+        "type": "shared", "shared": ["bob"], "skipped": ["carol"],
+        "manual": [{"member_id": id, "token": "amana-grant:zzz"}]
+    })));
+    for needle in [
+        "Shared with: bob",
+        "Left out (locked",
+        "carol",
+        "amana-grant:zzz",
+    ] {
+        assert!(text.contains(needle), "\"{needle}\" missing from:\n{text}");
+    }
+    assert!(out(&from_json(
+        json!({"type": "shared", "shared": [], "skipped": [], "manual": []})
+    ))
+    .contains("Nothing to deliver"));
+    let text = out(&from_json(json!({
+        "type": "account_readers",
+        "readers": [
+            {"member_id": id, "fingerprint": "AAAA", "account": "bob"},
+            {"member_id": id, "fingerprint": "BBBB", "account": null}
+        ]
+    })));
+    assert!(
+        text.contains("account bob") && text.contains("not an account of this daemon"),
+        "{text}"
+    );
+    assert!(out(&from_json(
+        json!({"type": "account_readers", "readers": []})
+    ))
+    .contains("Nobody else"));
+}

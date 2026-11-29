@@ -75,14 +75,14 @@ fn route(
         return serve(node, node.accounts(), "admin", device, request, upload);
     }
     let Some(accounts) = node.accounts().cloned() else {
-        return Err(NodeError::Invalid("not authorized".into()));
+        return Err(NodeError::NotAuthorized);
     };
     if let RemoteRequest::Enroll { code, passphrase } = request {
         return on_plain_thread(|| accounts.enroll(device, &code, &passphrase))
             .map(RemoteReply::Enrolled);
     }
     let Some(name) = accounts.account_of(device) else {
-        return Err(NodeError::Invalid("not authorized".into()));
+        return Err(NodeError::NotAuthorized);
     };
     match (accounts.node(&name), request) {
         (Some(account), request) => {
@@ -92,9 +92,7 @@ fn route(
             on_plain_thread(|| accounts.unlock(&name, &passphrase).map(|_| ()))
                 .map(|()| RemoteReply::Done)
         }
-        (None, _) => Err(NodeError::Invalid(
-            "this account is locked: unlock it with `amana remote unlock`".into(),
-        )),
+        (None, _) => Err(NodeError::AccountLocked(name)),
     }
 }
 

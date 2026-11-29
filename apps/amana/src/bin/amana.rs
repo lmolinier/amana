@@ -1123,7 +1123,6 @@ fn quota(socket: &Path, command: &QuotaCommand, as_json: bool) -> Result<(), Fai
             },
         },
         QuotaCommand::Member { member, size: text } => {
-            let member = resolve_hosted_member(socket, member)?;
             let change = if text.trim().eq_ignore_ascii_case("default") {
                 Change::Clear
             } else {
@@ -1131,43 +1130,13 @@ fn quota(socket: &Path, command: &QuotaCommand, as_json: bool) -> Result<(), Fai
             };
             Request::QuotaUpdate {
                 update: QuotaUpdate {
-                    member: Some((member, change)),
+                    member: Some((member.clone(), change)),
                     ..QuotaUpdate::default()
                 },
             }
         }
     };
     output(&call_ok(socket, &request)?, as_json)
-}
-
-/// A full member identifier, or the unique member hosted here whose identifier starts with it.
-fn resolve_hosted_member(socket: &Path, text: &str) -> Result<String, Failure> {
-    let text = text.trim().to_lowercase();
-    if text.len() == 64 && text.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Ok(text);
-    }
-    if text.len() < 8 || !text.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(Failure::Message(
-            "give the full 64-character member identifier, or at least 8 hexadecimal characters"
-                .into(),
-        ));
-    }
-    let Reply::Hosting(hosting) = call_ok(socket, &Request::HostingInfo)? else {
-        return Err(Failure::Message("unexpected reply from the daemon".into()));
-    };
-    let mut matches = hosting
-        .owners
-        .iter()
-        .filter(|o| o.member.starts_with(&text));
-    match (matches.next(), matches.next()) {
-        (Some(owner), None) => Ok(owner.member.clone()),
-        (None, _) => Err(Failure::Message(
-            "no member hosted here starts with these characters (use the full identifier)".into(),
-        )),
-        _ => Err(Failure::Message(
-            "several members match: give more characters".into(),
-        )),
-    }
 }
 
 /// Limits: each subcommand is a daemon use case (which modifies the policy atomically); the

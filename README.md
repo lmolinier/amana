@@ -598,11 +598,11 @@ compare_congestion -- --ignored --nocapture`.
 | `amana-identity` | 24-word seed, derived member keys, device certificates |
 | `amana-community` | Foundation, single-use invitation, admission, revocation, peer verification |
 | `amana-storage` | `ChunkStore` port (hash-addressed storage) and in-memory adapter (tests). **No I/O** |
-| `amana-store-fs` | Disk adapter for the port: one file per chunk, **packs** for small chunks, private/atomic write helpers |
+| `amana-store-fs` | Disk adapter for the port: one file per chunk, **packs** for small chunks, private/atomic write helpers, free disk space |
 | `amana-library` | Spaces, sharing (`Grant`), encrypted Merkle-tree manifest, versions |
 | `amana-netsim` | Bad-network simulator (UDP proxy: loss, latency, jitter, bandwidth, outages), for resilience tests |
 | `amana-net` | Transport (iroh, QUIC), certificate handshake, access rights, chunk exchange protocol, versions, roster and hosting |
-| `amana-node` | Application layer: passphrase vault (Argon2id), state encrypted at rest, on-disk heads, `Node` facade, network (read on demand, replication, synchronization), audit, verification and garbage collection, limits, retention, control protocol |
+| `amana-node` | Application layer: passphrase vault (Argon2id), state encrypted at rest, on-disk heads, `Node` facade, network (read on demand, replication, synchronization), audit, verification and garbage collection, limits, retention, **quotas**, **family accounts** (registry, enrollment, routing, sharing, usage history), control protocol |
 | `amana-rendezvous-proto` | Rendezvous service protocol: signed requests (member key), routes, checks. No I/O |
 | `amana-rendezvous` | Rendezvous service: policy (authentication, replay, quotas, admission), SQLite storage, HTTP (axum) |
 | `amana-rendezvous-client` | Synchronous client of the service; revalidates everything the server returns |

@@ -20,6 +20,12 @@ pub enum NodeError {
     NoSuchCommunity(String),
     #[error("a community with this name already exists: {0}")]
     CommunityExists(String),
+    #[error("unknown account: {0}")]
+    NoSuchAccount(String),
+    #[error("the account {0} is locked: its owner must unlock it (`amana remote unlock`)")]
+    AccountLocked(String),
+    #[error("not authorized")]
+    NotAuthorized,
     #[error("storage quota exceeded ({used} bytes used out of {quota})")]
     QuotaExceeded { used: u64, quota: u64 },
     #[error("invalid value: {0}")]
@@ -48,7 +54,11 @@ impl NodeError {
             | NodeError::CommunityExists(_) => "exists",
             NodeError::NotInitialized => "not_initialized",
             NodeError::Locked => "locked",
-            NodeError::NoSuchSpace(_) | NodeError::NoSuchCommunity(_) => "not_found",
+            NodeError::NoSuchSpace(_)
+            | NodeError::NoSuchCommunity(_)
+            | NodeError::NoSuchAccount(_) => "not_found",
+            NodeError::AccountLocked(_) => "account_locked",
+            NodeError::NotAuthorized => "forbidden",
             NodeError::Invalid(_) => "invalid",
             NodeError::QuotaExceeded { .. } => "quota",
             NodeError::Network(_) => "network",
@@ -78,6 +88,9 @@ mod tests {
             (NodeError::NoSuchSpace("a".into()), "not_found"),
             (NodeError::NoSuchCommunity("a".into()), "not_found"),
             (NodeError::Invalid("x".into()), "invalid"),
+            (NodeError::NoSuchAccount("a".into()), "not_found"),
+            (NodeError::AccountLocked("a".into()), "account_locked"),
+            (NodeError::NotAuthorized, "forbidden"),
             (NodeError::QuotaExceeded { used: 2, quota: 1 }, "quota"),
             (NodeError::Network("x".into()), "network"),
             (NodeError::Corrupted("x".into()), "internal"),

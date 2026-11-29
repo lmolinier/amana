@@ -30,6 +30,8 @@ use amana_identity::DeviceId;
 use amana_remote::{EnrollInfo, EnrollToken};
 use serde::{Deserialize, Serialize};
 
+use journal::{append_line, load_lines};
+
 use crate::{
     config_file,
     dto::{
@@ -41,6 +43,7 @@ use crate::{
 };
 
 mod family;
+mod journal;
 
 const ACCOUNTS_FILE: &str = "accounts.json";
 const EVENTS_FILE: &str = "account-events.jsonl";
@@ -127,50 +130,6 @@ fn code_hash(code: &str) -> String {
     Hash::of(code.trim().to_lowercase().as_bytes()).to_string()
 }
 
-/// Appends one JSON line to a private file. Best effort: a failure to keep the log must not
-/// break what is being logged.
-fn append_line<T: Serialize>(path: &Path, value: &T) {
-    use std::io::Write;
-    let Ok(mut line) = serde_json::to_vec(value) else {
-        return;
-    };
-    line.push(b'\n');
-    let mut options = fs::OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let _ = options.open(path).and_then(|mut f| f.write_all(&line));
-}
-
-/// The last `keep` lines of a JSON-lines file (unreadable lines are skipped). A file that grew
-/// well beyond what is kept is rewritten with only those.
-fn load_lines<T: serde::de::DeserializeOwned + Serialize>(path: &Path, keep: usize) -> VecDeque<T> {
-    let Ok(text) = fs::read_to_string(path) else {
-        return VecDeque::new();
-    };
-    let all: Vec<T> = text
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect();
-    let skip = all.len().saturating_sub(keep);
-    let kept: VecDeque<T> = all.into_iter().skip(skip).collect();
-    if skip > 4 * keep {
-        let body: Vec<u8> = kept
-            .iter()
-            .filter_map(|v| serde_json::to_vec(v).ok())
-            .flat_map(|mut v| {
-                v.push(b'\n');
-                v
-            })
-            .collect();
-        let _ = amana_store_fs::private::write_atomic_private(path, &body);
-    }
-    kept
-}
-
 /// Bytes under a directory (best effort: unreadable entries count for nothing).
 fn dir_size(path: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(path) else {
@@ -196,7 +155,7 @@ impl Accounts {
         Ok(Arc::new(Self {
             admin: Arc::downgrade(admin),
             root: admin.dir().join(ACCOUNTS_DIR),
-            pool: admin.hosting.pool(),
+            pool: admin.shared_pool_handle(),
             kdf: Mutex::new(kdf),
             launcher,
             registry: Mutex::new(registry),
@@ -509,13 +468,10 @@ impl Accounts {
 
     /// Puts a freshly opened account node to work: shared pool, maintenance, network.
     fn adopt(&self, name: &str, node: Node) -> Result<Arc<Node>, NodeError> {
-        use std::sync::atomic::Ordering;
         let admin = self.admin()?;
         let node = Arc::new(node);
-        node.shared_pool.store(true, Ordering::SeqCst);
-        node.hosting.join_pool(self.pool.clone());
-        node.set_replication_factor(admin.replication_factor.load(Ordering::SeqCst));
-        node.apply_quotas();
+        node.join_shared_pool(self.pool.clone());
+        node.set_replication_factor(admin.replication_factor());
         (self.launcher)(&node)?;
         self.open
             .lock()
@@ -537,7 +493,7 @@ impl Accounts {
             .iter()
             .any(|e| e.name == name)
         {
-            return Err(NodeError::Invalid(format!("unknown account: {name}")));
+            return Err(NodeError::NoSuchAccount(name.to_string()));
         }
         self.throttle(name)?;
         let node = match Node::open(&self.account_dir(name), passphrase) {
@@ -570,9 +526,7 @@ impl Accounts {
     }
 
     fn stop(node: &Arc<Node>) {
-        node.maint_stop
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        node.stop_network();
+        node.halt_background();
     }
 
     /// Stops every account (the daemon is shutting down).
@@ -689,7 +643,7 @@ impl Accounts {
             let registry = self.registry.lock().expect("registry lock");
             let entry = registry.accounts.iter().find(|e| e.name == name).cloned();
             if entry.is_none() && !registry.pending.iter().any(|p| p.name == name) {
-                return Err(NodeError::Invalid(format!("unknown account: {name}")));
+                return Err(NodeError::NoSuchAccount(name.to_string()));
             }
             (entry, registry.community.clone())
         };
@@ -737,7 +691,7 @@ impl Accounts {
             .iter()
             .any(|e| e.name == name)
         {
-            return Err(NodeError::Invalid(format!("unknown account: {name}")));
+            return Err(NodeError::NoSuchAccount(name.to_string()));
         }
         let dir = self.account_dir(name);
         let mut policy = Node::load_quotas(&dir)?;
@@ -1037,25 +991,6 @@ mod tests {
         // The same day, no second sample.
         node.accounts().unwrap().sample_if_due();
         assert_eq!(node.accounts_info().unwrap().history.len(), 1);
-    }
-
-    #[test]
-    fn a_log_keeps_its_tail_and_is_compacted_when_it_grows_too_much() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("log.jsonl");
-        for n in 0..50u64 {
-            append_line(&path, &n);
-        }
-        fs::write(
-            &path,
-            format!("{}garbage\n", fs::read_to_string(&path).unwrap()),
-        )
-        .unwrap();
-        let kept: VecDeque<u64> = load_lines(&path, 3);
-        assert_eq!(kept, [47, 48, 49], "unreadable lines are skipped");
-        // Far beyond what is kept: rewritten.
-        assert_eq!(fs::read_to_string(&path).unwrap().lines().count(), 3);
-        assert!(load_lines::<u64>(&dir.path().join("none"), 3).is_empty());
     }
 
     #[test]

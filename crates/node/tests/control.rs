@@ -8,7 +8,7 @@ mod support;
 use amana_node::{
     control::{handle, Reply, Request, Response},
     schedule::{parse_days, parse_time, LimitSpec, RateSpec, Rule},
-    Change, RetentionPolicy,
+    Change, QuotaUpdate, RetentionPolicy,
 };
 use support::*;
 use tokio::runtime::Runtime;
@@ -439,6 +439,98 @@ fn every_request_goes_through_the_dispatcher() {
 }
 
 #[test]
+fn quota_usage_and_account_requests_go_through_the_dispatcher() {
+    let rt = Runtime::new().unwrap();
+    let alice = Member::new(&rt);
+    let a = &*alice.node;
+
+    // Usage and quotas.
+    let Reply::Usage(usage) = ok(a, Request::Usage) else {
+        panic!()
+    };
+    assert_eq!(usage.storage.quota, None);
+    assert!(usage.disk.is_some());
+    let Reply::Quota(policy) = ok(a, Request::QuotaGet) else {
+        panic!()
+    };
+    assert_eq!(policy, amana_node::QuotaPolicy::default());
+    let Reply::Quota(policy) = ok(
+        a,
+        Request::QuotaUpdate {
+            update: QuotaUpdate {
+                storage: Change::Set(1 << 30),
+                ..QuotaUpdate::default()
+            },
+        },
+    ) else {
+        panic!()
+    };
+    assert_eq!(policy.storage, Some(1 << 30));
+    // A bad value is refused with the stable code, and nothing changes.
+    let (code, _) = err(
+        a,
+        Request::QuotaUpdate {
+            update: QuotaUpdate {
+                storage: Change::Set(0),
+                ..QuotaUpdate::default()
+            },
+        },
+    );
+    assert_eq!(code, "invalid");
+    let (code, message) = err(
+        a,
+        Request::QuotaUpdate {
+            update: QuotaUpdate {
+                member: Some((s("abcd1234"), Change::Set(5))),
+                ..QuotaUpdate::default()
+            },
+        },
+    );
+    assert_eq!(
+        (code.as_str(), message.contains("no member hosted")),
+        ("invalid", true)
+    );
+
+    // Without family accounts enabled, every account request says so.
+    for request in [
+        Request::AccountList,
+        Request::AccountCreate {
+            name: s("alice"),
+            ttl_secs: None,
+            community: None,
+        },
+        Request::AccountLock { name: s("alice") },
+        Request::AccountRemove {
+            name: s("alice"),
+            confirm: s("alice"),
+        },
+        Request::AccountQuota {
+            name: s("alice"),
+            update: None,
+        },
+        Request::AccountShare {
+            owner: s("admin"),
+            space: s("docs"),
+            with: vec![s("all")],
+            history: false,
+        },
+        Request::AccountUnshare {
+            owner: s("admin"),
+            space: s("docs"),
+            from: vec![s("bob")],
+        },
+        Request::AccountReaders {
+            owner: s("admin"),
+            space: s("docs"),
+        },
+    ] {
+        let (code, message) = err(a, request.clone());
+        assert_eq!(code, "invalid", "{request:?}");
+        assert!(message.contains("not enabled"), "{request:?}: {message}");
+    }
+}
+
+#[test]
 fn requests_that_need_a_network_say_so_when_there_is_none() {
     let dir = tempfile::tempdir().unwrap();
     let (node, _) =
@@ -511,6 +603,43 @@ fn the_wire_format_is_stable() {
                 versions: Change::Set(5),
                 days: Change::Clear,
                 cache_max_bytes: Change::Keep,
+            },
+        ),
+        (r#"{"cmd":"usage"}"#, Request::Usage),
+        (r#"{"cmd":"quota_get"}"#, Request::QuotaGet),
+        (
+            r#"{"cmd":"quota_update","update":{"storage":{"change":"set","value":100},"member":["ab",{"change":"clear"}]}}"#,
+            Request::QuotaUpdate {
+                update: QuotaUpdate {
+                    storage: Change::Set(100),
+                    member: Some((s("ab"), Change::Clear)),
+                    ..QuotaUpdate::default()
+                },
+            },
+        ),
+        (
+            r#"{"cmd":"account_create","name":"alice"}"#,
+            Request::AccountCreate {
+                name: s("alice"),
+                ttl_secs: None,
+                community: None,
+            },
+        ),
+        (r#"{"cmd":"account_list"}"#, Request::AccountList),
+        (
+            r#"{"cmd":"account_quota","name":"alice"}"#,
+            Request::AccountQuota {
+                name: s("alice"),
+                update: None,
+            },
+        ),
+        (
+            r#"{"cmd":"account_share","owner":"admin","space":"docs","with":["all"]}"#,
+            Request::AccountShare {
+                owner: s("admin"),
+                space: s("docs"),
+                with: vec![s("all")],
+                history: false,
             },
         ),
     ];
