@@ -27,7 +27,7 @@ behind their router: they only have to call this server outbound.
 ```sh
 git clone https://github.com/lmolinier/amana && cd amana/deploy
 cp .env.example .env            # edit: domains, e-mail, relay token
-docker compose up -d --build    # builds both images (a few minutes the first time)
+docker compose up -d            # pulls the published images (ghcr.io/lmolinier/amana-*)
 docker compose ps               # the three services must be "running" ("healthy")
 ```
 
@@ -75,7 +75,11 @@ prints it; `#` for comments), then uncomment the line `./allow.txt:/config/allow
 
 ## Operations
 
-- **Update:** `git pull && docker compose up -d --build`.
+- **Update:** `docker compose pull && docker compose up -d` (set `AMANA_VERSION` in `.env` to
+  pin a release, e.g. `0.3.0`; the default follows `latest`). To build from your checkout instead
+  of pulling: `git pull && docker compose up -d --build`.
+- **Images:** `ghcr.io/lmolinier/amana-rendezvous` and `ghcr.io/lmolinier/amana-relay`, for
+  linux/amd64 and linux/arm64, published by the `Images` workflow on every release tag.
 - **Backup:** pointless in practice. The database only holds routes that expire in 15 minutes: if
   it is lost, each node republishes within 5 minutes. Only the certificates (volume `caddy-data`)
   are worth keeping, to avoid asking Let's Encrypt again (rate limits).

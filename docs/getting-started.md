@@ -29,7 +29,27 @@ A few words to know:
 
 Amana runs on **Linux and macOS** (not Windows).
 
-**Prebuilt binaries** (Linux x86_64 and arm64, macOS arm64): download the archive from the
+**Homebrew** (macOS arm64, Linux x86_64 and arm64):
+
+```sh
+brew tap lmolinier/amana https://github.com/lmolinier/amana
+brew install amana             # installs `amana` and `amanad`
+brew upgrade amana             # to update, later
+```
+
+**Linux script** (also works on macOS; verifies the checksum before installing anything):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lmolinier/amana/main/install.sh | sh
+```
+
+It installs into `~/.local/bin` (or `/usr/local/bin` as root; `--prefix DIR` to choose). **Run the
+same command again to update**: it does nothing when you are already on the latest release.
+`--check` only says whether an update exists, `--version vX.Y.Z` picks a release, and
+`--uninstall` removes the binaries. After an update, restart `amanad` so that it runs the new
+version.
+
+**By hand**: download the archive from the
 [latest release](https://github.com/lmolinier/amana/releases), verify it, unpack it:
 
 ```sh

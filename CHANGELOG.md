@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Container images** of the services, published on every release to
+  `ghcr.io/lmolinier/amana-rendezvous` and `amana-relay` (linux/amd64 and arm64; tags `X.Y.Z`,
+  `X.Y`, `latest`). `deploy/compose.yaml` pulls them (`AMANA_VERSION` pins a release) and still
+  builds from the checkout with `--build`.
+- **Homebrew formula** (`brew tap lmolinier/amana https://github.com/lmolinier/amana`, then
+  `brew install amana`): installs `amana` and `amanad`, updated with `brew upgrade`. The release
+  workflow regenerates it.
+- **`install.sh`** for Linux and macOS: verifies the SHA256SUMS, installs `amana` and `amanad`,
+  and updates when run again (`--check`, `--version`, `--prefix`, `--uninstall`).
+
 ## 0.3.0 — 2026-11-29
 
 ### Added

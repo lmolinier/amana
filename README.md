@@ -10,6 +10,18 @@ hosts the others' encrypted backups.
 > NAT hole punching and serves as a fallback (see "Crossing routers" and [deploy/README.md](deploy/README.md)).
 > Accounts and share links will come with the rendezvous service.
 
+## Install
+
+```sh
+# Homebrew (macOS arm64, Linux): `brew upgrade amana` updates it
+brew tap lmolinier/amana https://github.com/lmolinier/amana && brew install amana
+
+# Linux (and macOS): run the same line again to update
+curl -fsSL https://raw.githubusercontent.com/lmolinier/amana/main/install.sh | sh
+```
+
+The rendezvous service and the relay run as containers: see [deploy/](deploy/README.md).
+
 ## Try it
 
 ```sh
@@ -804,4 +816,9 @@ you must offer its source code to its users.
 2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
 3. The `Release` workflow checks that the tag equals the code's version, builds `amana` and
    `amanad` (Linux x86_64 and arm64, macOS arm64), and publishes a release with the archives and
-   `SHA256SUMS`. The notes are those of `CHANGELOG.md`.
+   `SHA256SUMS`. The notes are those of `CHANGELOG.md`. It then regenerates the Homebrew formula
+   (`Formula/amana.rb`, committed to `main` by the workflow).
+4. The `Images` workflow, on the same tag, publishes the container images of the services
+   (`ghcr.io/lmolinier/amana-rendezvous` and `amana-relay`, linux/amd64 and arm64, tagged
+   `X.Y.Z`, `X.Y` and `latest`). To publish the images of an existing tag, run it by hand
+   (`gh workflow run images.yml -f tag=vX.Y.Z`).

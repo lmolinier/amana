@@ -63,3 +63,24 @@ jobs:
         run: cargo test --workspace --locked --no-fail-fast -- --skip resilience
       - name: Network resilience tests
         run: cargo test --locked -p amana-net -p amana-node --test resilience -- --test-threads=1
+
+  packaging:
+    name: Packaging (install script, formula, compose)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Shell scripts
+        run: shellcheck install.sh packaging/formula.sh deploy/*.sh
+      - name: The formula generator produces valid Ruby
+        run: |
+          printf '%s  amana-v9.9.9-%s.tar.gz\n' $(printf 'a%.0s' $(seq 64)) aarch64-apple-darwin \
+            $(printf 'b%.0s' $(seq 64)) aarch64-unknown-linux-gnu \
+            $(printf 'c%.0s' $(seq 64)) x86_64-unknown-linux-gnu > "$RUNNER_TEMP/sums"
+          packaging/formula.sh v9.9.9 "$RUNNER_TEMP/sums" > "$RUNNER_TEMP/amana.rb"
+          ruby -c "$RUNNER_TEMP/amana.rb"
+          ruby -c Formula/amana.rb
+      - name: The install script runs (check only)
+        run: sh install.sh --check --prefix "$RUNNER_TEMP/bin"
+      - name: The compose file is valid
+        working-directory: deploy
+        run: docker compose --env-file test/test.env config -q

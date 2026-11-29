@@ -1,13 +1,17 @@
 # Rendezvous service + relay, on a server with a public address and two domain names.
 #
 #   cp .env.example .env     # then edit .env
-#   docker compose up -d --build
+#   docker compose up -d                # pulls the published images (ghcr.io)
+#   docker compose up -d --build        # or builds them from this checkout
 #
+# AMANA_VERSION pins the images (default: latest); AMANA_REGISTRY points to another registry or
+# fork. Build and image are both set so that `--build` produces exactly the tag that is pulled.
 # Ports to open (server firewall): 80/tcp, 443/tcp (+ 443/udp), 8443/tcp, 7842/udp.
 name: amana-rendezvous
 
 services:
   rendezvous:
+    image: ${AMANA_REGISTRY:-ghcr.io/lmolinier}/amana-rendezvous:${AMANA_VERSION:-latest}
     build:
       context: ..
       dockerfile: deploy/rendezvous.Dockerfile
@@ -41,6 +45,7 @@ services:
       - caddy-config:/config
 
   relay:
+    image: ${AMANA_REGISTRY:-ghcr.io/lmolinier}/amana-relay:${AMANA_VERSION:-latest}
     build:
       context: ..
       dockerfile: deploy/relay.Dockerfile

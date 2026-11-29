@@ -2,7 +2,8 @@ name: Release
 
 # Publishing a release: push a `vX.Y.Z` tag (which must match the workspace version in
 # Cargo.toml). The binaries are built, packaged with the license and their checksum, then
-# attached to a GitHub release.
+# attached to a GitHub release, and the Homebrew formula (`Formula/amana.rb`, on main) is
+# regenerated for that release. The container images are built by `images.yml` on the same tag.
 on:
   push:
     tags: ["v*"]
@@ -78,3 +79,29 @@ jobs:
             --title "$GITHUB_REF_NAME" \
             --notes-file CHANGELOG.md \
             --verify-tag
+
+  homebrew:
+    name: Update the Homebrew formula
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Regenerate the formula from the published checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+          packaging/formula.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/SHA256SUMS" > Formula/amana.rb
+      - name: Commit it
+        run: |
+          if git diff --quiet -- Formula/amana.rb; then
+            echo "The formula is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/amana.rb
+          git commit -m "Homebrew formula for ${GITHUB_REF_NAME}"
+          git push origin HEAD:main
