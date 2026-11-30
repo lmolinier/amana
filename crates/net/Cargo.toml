@@ -6,12 +6,12 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-amana-community = { version = "0.3.0", path = "../community" }
-amana-crypto = { version = "0.3.0", path = "../crypto" }
-amana-identity = { version = "0.3.0", path = "../identity" }
-amana-library = { version = "0.3.0", path = "../library" }
-amana-shared-kernel = { version = "0.3.0", path = "../shared-kernel" }
-amana-storage = { version = "0.3.0", path = "../storage" }
+amana-community = { version = "0.4.0", path = "../community" }
+amana-crypto = { version = "0.4.0", path = "../crypto" }
+amana-identity = { version = "0.4.0", path = "../identity" }
+amana-library = { version = "0.4.0", path = "../library" }
+amana-shared-kernel = { version = "0.4.0", path = "../shared-kernel" }
+amana-storage = { version = "0.4.0", path = "../storage" }
 iroh = "1.5.0"
 iroh-relay = "1.5.0"
 noq-proto = "1.5.0"

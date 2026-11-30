@@ -6,9 +6,9 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-amana-identity = { version = "0.3.0", path = "../identity" }
-amana-rendezvous-proto = { version = "0.3.0", path = "../rendezvous-proto" }
-amana-shared-kernel = { version = "0.3.0", path = "../shared-kernel" }
+amana-identity = { version = "0.4.0", path = "../identity" }
+amana-rendezvous-proto = { version = "0.4.0", path = "../rendezvous-proto" }
+amana-shared-kernel = { version = "0.4.0", path = "../shared-kernel" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde_json = "1.0.154"

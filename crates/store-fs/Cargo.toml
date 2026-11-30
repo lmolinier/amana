@@ -6,8 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-amana-crypto = { version = "0.3.0", path = "../crypto" }
-amana-storage = { version = "0.3.0", path = "../storage" }
+amana-crypto = { version = "0.4.0", path = "../crypto" }
+amana-storage = { version = "0.4.0", path = "../storage" }
 hex = "0.4.3"
 rustix = { version = "1", features = ["fs"] }
 

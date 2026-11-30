@@ -7,10 +7,10 @@ rust-version.workspace = true
 description = "Wire API of the Amana remote control channel (shared by the node and the thin client)"
 
 [dependencies]
-amana-community = { version = "0.3.0", path = "../community" }
-amana-identity = { version = "0.3.0", path = "../identity" }
-amana-library = { version = "0.3.0", path = "../library" }
-amana-shared-kernel = { version = "0.3.0", path = "../shared-kernel" }
+amana-community = { version = "0.4.0", path = "../community" }
+amana-identity = { version = "0.4.0", path = "../identity" }
+amana-library = { version = "0.4.0", path = "../library" }
+amana-shared-kernel = { version = "0.4.0", path = "../shared-kernel" }
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 

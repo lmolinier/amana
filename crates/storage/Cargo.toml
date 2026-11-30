@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-amana-crypto = { version = "0.3.0", path = "../crypto" }
+amana-crypto = { version = "0.4.0", path = "../crypto" }
 hex = "0.4.3"
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
