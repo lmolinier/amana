@@ -2,31 +2,38 @@
 class Amana < Formula
   desc "Self-hosted, end-to-end encrypted file store shared by a community"
   homepage "https://github.com/lmolinier/amana"
-  version "0.3.2"
+  version "0.4.0"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/lmolinier/amana/releases/download/v0.3.2/amana-v0.3.2-aarch64-apple-darwin.tar.gz"
-      sha256 "29c8cc877e3b2e6079d541dab875dfdbfb75b9c7ba444a230d82cb299df72781"
+      url "https://github.com/lmolinier/amana/releases/download/v0.4.0/amana-v0.4.0-aarch64-apple-darwin.tar.gz"
+      sha256 "577f3315d21b5d5cf91cd3e8de44da0bc1935a3705f2e718c2ed2f27d77a5bdd"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/lmolinier/amana/releases/download/v0.3.2/amana-v0.3.2-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "c07ca80a0b0e1cd9452eec0406175fda95b66f91bec63cdb894d2a3f4f84e97c"
+      url "https://github.com/lmolinier/amana/releases/download/v0.4.0/amana-v0.4.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "2d8d354e8a9f25640bc4114420d0b66a304e9b842bd279d35d55167fc632f9a6"
     end
     on_intel do
-      url "https://github.com/lmolinier/amana/releases/download/v0.3.2/amana-v0.3.2-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "49876425a68b27f7c27f7af97f89b5944518849f3f65d1574dae81dbd6963eb8"
+      url "https://github.com/lmolinier/amana/releases/download/v0.4.0/amana-v0.4.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "f2dce18c0b8fd4b8f4958b12586fd48a6e0f54806a8748977b0532c734e81b36"
     end
   end
 
   def install
-    bin.install "amana", "amanad"
+    bin.install "amana", "amanad", "amanad-service"
     generate_completions_from_executable(bin/"amana", "completions", shells: [:bash, :zsh, :fish])
     generate_completions_from_executable(bin/"amanad", "completions", shells: [:bash, :zsh, :fish])
+  end
+
+  service do
+    run [opt_bin/"amanad-service"]
+    keep_alive crashed: true
+    log_path var/"log/amanad.log"
+    error_log_path var/"log/amanad.log"
   end
 
   def caveats
@@ -34,6 +41,11 @@ class Amana < Formula
       Amana is built for Apple silicon on macOS (and for Linux x86_64 and arm64).
       Update with: brew upgrade amana ("amana update" tells you when a release is out).
       Shell completions are installed; restart your shell to use them.
+
+      To run the daemon as a service (after an upgrade: brew services restart amana):
+        1. put the node's passphrase in ~/.config/amana/passphrase (chmod 600)
+        2. brew services start amana
+      Options (relay, rendezvous, data directory...) go in ~/.config/amana/amanad.env
       The daemon (amanad) keeps running the old version until you restart it.
     EOS
   end
