@@ -9,6 +9,8 @@
 #   --version vX.Y.Z   install this release instead of the latest
 #   --prefix DIR       where to put the binaries (default: /usr/local/bin as root,
 #                      otherwise ~/.local/bin)
+#   --force            reinstall even if this version is already installed (repairs a damaged
+#                      install; with --version, also reinstalls or downgrades to that release)
 #   --no-completions   do not set up shell completions (by default the bash, zsh and fish files
 #                      are installed and, for a non-root install, a marked block is added to
 #                      ~/.zshrc and ~/.bashrc so that they are loaded; --uninstall removes it)
@@ -28,6 +30,7 @@ version=""
 prefix=""
 mode="install"
 completions=1
+force=0
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
@@ -45,6 +48,7 @@ while [ $# -gt 0 ]; do
     --version) [ $# -ge 2 ] || die "--version needs a value"; version="$2"; shift 2 ;;
     --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; prefix="$2"; shift 2 ;;
     --no-completions) completions=0; shift ;;
+    --force) force=1; shift ;;
     --check) mode="check"; shift ;;
     --uninstall) mode="uninstall"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -172,7 +176,7 @@ RC
   rm -f "$tmp"
 }
 
-if [ "$current" = "$wanted" ]; then
+if [ "$current" = "$wanted" ] && { [ "$force" -eq 0 ] || [ "$mode" = check ]; }; then
   say "amana $current is already installed in $prefix: up to date."
   [ "$mode" = "install" ] && setup_completions
   exit 0
@@ -207,7 +211,8 @@ done
 
 setup_completions
 
-if [ -n "$current" ]; then say "Updated amana $current -> $wanted in $prefix."; else say "Installed amana $wanted in $prefix."; fi
+if [ "$current" = "$wanted" ]; then say "Reinstalled amana $wanted in $prefix."
+elif [ -n "$current" ]; then say "Updated amana $current -> $wanted in $prefix."; else say "Installed amana $wanted in $prefix."; fi
 case ":$PATH:" in
   *":$prefix:"*) ;;
   *) say "Note: $prefix is not in your PATH. Add: export PATH=\"$prefix:\$PATH\"" ;;

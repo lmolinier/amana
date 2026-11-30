@@ -45,6 +45,7 @@ curl -fsSL https://raw.githubusercontent.com/lmolinier/amana/main/install.sh | s
 
 It installs into `~/.local/bin` (or `/usr/local/bin` as root; `--prefix DIR` to choose). **Run the
 same command again to update**: it does nothing when you are already on the latest release.
+`--force` reinstalls even when the version is current (to repair a damaged install),
 `--check` only says whether an update exists, `--version vX.Y.Z` picks a release, and
 `--uninstall` removes the binaries, the completions and the lines it added to your shell files.
 

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `install.sh --force` reinstalls even when the installed version is current (repairs a damaged
+  install).
+
 ### Changed
 
 - `install.sh` now makes completion work at once: besides writing the bash, zsh and fish files it
