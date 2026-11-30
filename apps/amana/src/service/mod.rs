@@ -15,6 +15,7 @@ use std::{
 };
 
 pub mod apply;
+pub mod elevate;
 pub mod plan;
 pub mod render;
 pub mod wizard;
@@ -27,6 +28,16 @@ pub const SYSTEM_USER: &str = "amana";
 pub const SYSTEM_DATA_DIR: &str = "/var/lib/amana";
 /// Where a system service keeps its configuration.
 pub const SYSTEM_CONFIG_DIR: &str = "/etc/amana";
+/// Where the programs of a system service live when they have to be put somewhere the service's
+/// user can reach them.
+pub const SYSTEM_BINDIR: &str = "/usr/local/bin";
+
+/// A directory a dedicated system user can run programs from (not somebody's home).
+pub fn system_safe(dir: &Path) -> bool {
+    !["/home", "/root", "/Users"]
+        .iter()
+        .any(|h| dir.starts_with(h))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
@@ -117,6 +128,10 @@ pub struct Environment {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServiceSpec {
     pub env: Environment,
+    /// Where the service finds `amanad` and `amanad-service`: the installer's own directory,
+    /// or, for a system service installed from a user's home, [`SYSTEM_BINDIR`] (the programs
+    /// are copied there).
+    pub service_bindir: PathBuf,
     pub scope: Scope,
     pub data_dir: PathBuf,
     pub passphrase: PassphraseSetup,
@@ -197,6 +212,11 @@ impl Layout {
 }
 
 impl ServiceSpec {
+    /// The programs have to be copied to `service_bindir` first.
+    pub fn copies_binaries(&self) -> bool {
+        self.service_bindir != self.env.bindir
+    }
+
     pub fn layout(&self) -> Layout {
         Layout::of(self.env.platform, self.scope, &self.env)
     }
@@ -213,8 +233,8 @@ impl ServiceSpec {
         }
         if self.scope == Scope::System && env.uid != 0 {
             return Err(
-                "a system service must be installed as root: run it again with sudo \
-                 (`sudo amana service install --system`)"
+                "a system service is installed as root (amana asks for it through sudo or doas \
+                 by itself: this is a bug if you see this)"
                     .into(),
             );
         }
@@ -228,6 +248,10 @@ impl ServiceSpec {
         for (what, path) in [
             ("the data directory", &self.data_dir),
             ("the directory of the amana binaries", &env.bindir),
+            (
+                "the directory of the service's programs",
+                &self.service_bindir,
+            ),
             ("the home directory", &env.home),
         ] {
             check_path(what, path)?;
@@ -238,18 +262,14 @@ impl ServiceSpec {
                 self.data_dir.display()
             ));
         }
-        if self.scope == Scope::System {
-            let under_home = ["/home", "/root", "/Users"]
-                .iter()
-                .any(|h| env.bindir.starts_with(h));
-            if under_home {
-                return Err(format!(
-                    "the service runs as the user \"{SYSTEM_USER}\", which cannot run programs \
-                     from {}: install Amana system-wide first \
-                     (`sudo sh install.sh --prefix /usr/local/bin`)",
-                    env.bindir.display()
-                ));
-            }
+        if self.scope == Scope::System && !system_safe(&self.service_bindir) {
+            return Err(format!(
+                "the service runs as the user \"{SYSTEM_USER}\", which cannot run programs from {}",
+                self.service_bindir.display()
+            ));
+        }
+        if self.scope == Scope::User && self.copies_binaries() {
+            return Err("a user service runs the programs where they are".into());
         }
         match &self.passphrase {
             PassphraseSetup::Write(secret) if secret.expose().is_empty() => {

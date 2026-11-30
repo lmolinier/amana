@@ -2017,9 +2017,14 @@ impl ServiceSandbox {
     }
 
     fn amana(&self, args: &[&str], stdin: Option<&str>) -> Output {
+        self.amana_with(args, stdin, &[])
+    }
+
+    fn amana_with(&self, args: &[&str], stdin: Option<&str>, env: &[(&str, &Path)]) -> Output {
         use std::io::Write as _;
         let mut child = Command::new(env!("CARGO_BIN_EXE_amana"))
             .args(args)
+            .envs(env.iter().copied())
             .env("HOME", self.home())
             .env("AMANA_BINDIR", self.bin())
             .env_remove("AMANA_DATA_DIR")
@@ -2158,4 +2163,99 @@ fn the_service_installer_writes_private_files_and_never_prints_the_passphrase() 
         "{}",
         stderr(&out)
     );
+}
+
+#[test]
+fn a_system_service_asks_for_root_by_itself_instead_of_asking_for_sudo() {
+    use std::os::unix::fs::PermissionsExt;
+    let sandbox = ServiceSandbox::new();
+    // A `sudo` that records what it is asked to run, and fails with a recognizable code.
+    let fake = sandbox.root.path().join("fake-path");
+    fs::create_dir_all(&fake).unwrap();
+    let log = sandbox.root.path().join("sudo.log");
+    fs::write(
+        fake.join("sudo"),
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexit 3\n",
+            log.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(fake.join("sudo"), fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/id", fake.join("id")).unwrap();
+
+    let out = sandbox.amana_with(
+        &["service", "install", "--system", "--yes"],
+        None,
+        &[("PATH", &fake)],
+    );
+    if cfg!(target_os = "linux") {
+        // The command is repeated through sudo, same arguments, and its outcome is ours.
+        assert_eq!(
+            out.status.code(),
+            Some(3),
+            "{}{}",
+            stdout(&out),
+            stderr(&out)
+        );
+        assert!(
+            stdout(&out).contains("Running it again through sudo"),
+            "{}",
+            stdout(&out)
+        );
+        let asked = fs::read_to_string(&log).unwrap();
+        let lines: Vec<&str> = asked.lines().collect();
+        assert!(lines.contains(&"--preserve-env=AMANA_BINDIR"), "{asked}");
+        assert!(lines.contains(&"--"), "{asked}");
+        let from = lines
+            .iter()
+            .position(|l| l.ends_with("/amana"))
+            .expect("the program itself");
+        assert_eq!(
+            &lines[from + 1..],
+            ["service", "install", "--system", "--yes"],
+            "{asked}"
+        );
+        // Nothing was written by the unprivileged run.
+        assert!(fs::read_dir(sandbox.home()).unwrap().next().is_none());
+
+        // Removing it asks for root the same way.
+        fs::remove_file(&log).unwrap();
+        let out = sandbox.amana_with(
+            &["service", "uninstall", "--system", "--yes"],
+            None,
+            &[("PATH", &fake)],
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(3),
+            "{}{}",
+            stdout(&out),
+            stderr(&out)
+        );
+        assert!(fs::read_to_string(&log).unwrap().contains("uninstall"));
+
+        // Without sudo or doas, say how to do it by hand rather than fail obscurely.
+        fs::remove_file(fake.join("sudo")).unwrap();
+        let out = sandbox.amana_with(
+            &["service", "install", "--system", "--yes"],
+            None,
+            &[("PATH", &fake)],
+        );
+        assert_eq!(out.status.code(), Some(1));
+        assert!(
+            stderr(&out).contains("neither sudo nor doas") && stderr(&out).contains("--system"),
+            "{}",
+            stderr(&out)
+        );
+    } else {
+        // macOS has no system service: refused as such, with no attempt to become root.
+        assert!(!out.status.success());
+        assert!(
+            stderr(&out).contains("only available on Linux"),
+            "{}",
+            stderr(&out)
+        );
+        assert!(!log.exists());
+    }
 }

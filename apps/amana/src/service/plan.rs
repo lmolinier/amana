@@ -36,6 +36,11 @@ pub enum Step {
     RemoveFile {
         path: PathBuf,
     },
+    /// Copies one of the programs (atomically: a running program keeps working).
+    CopyFile {
+        from: PathBuf,
+        to: PathBuf,
+    },
     /// A command. `optional`: a failure is reported but does not stop the rest.
     Run {
         argv: Vec<String>,
@@ -83,6 +88,9 @@ impl Plan {
                     }
                 ),
                 Step::RemoveFile { path } => format!("remove {}", path.display()),
+                Step::CopyFile { from, to } => {
+                    format!("copy {} to {}", from.display(), to.display())
+                }
                 Step::Run { argv, why, .. } => format!("run `{}` ({why})", argv.join(" ")),
             };
             out.push_str(&format!("  {}. {text}\n", i + 1));
@@ -120,6 +128,15 @@ pub fn install_plan(spec: &ServiceSpec) -> Result<Plan, String> {
     let mut plan = Plan::default();
     let steps = &mut plan.steps;
 
+    if spec.copies_binaries() {
+        // The service's user cannot run programs from a home directory: put them where it can.
+        for program in ["amana", "amanad", "amanad-service"] {
+            steps.push(Step::CopyFile {
+                from: spec.env.bindir.join(program),
+                to: spec.service_bindir.join(program),
+            });
+        }
+    }
     if system {
         steps.push(Step::CreateUser {
             name: SYSTEM_USER.into(),
@@ -255,7 +272,11 @@ pub fn install_plan(spec: &ServiceSpec) -> Result<Plan, String> {
 /// `amana init`, with the passphrase the service will use. As the service's own user for a
 /// system service, so that the node's files belong to it.
 fn init_node(spec: &ServiceSpec, layout: &Layout) -> Step {
-    let amana = spec.env.bindir.join("amana").to_string_lossy().into_owned();
+    let amana = spec
+        .service_bindir
+        .join("amana")
+        .to_string_lossy()
+        .into_owned();
     let passphrase = match &spec.passphrase {
         PassphraseSetup::ExistingFile(path) => path.clone(),
         _ => layout.passphrase_file.clone(),

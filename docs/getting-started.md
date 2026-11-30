@@ -383,9 +383,16 @@ amana service uninstall          # remove it (your data, settings and passphrase
 It asks, in this order, and skips what you already gave as flags:
 
 1. **User or system service.** *User*: runs as you, no root; it starts when you log in, or at boot
-   if you also enable "lingering" (Linux). *System* (Linux, run it with `sudo`): starts at boot as
-   a dedicated `amana` user, with the data in `/var/lib/amana` and the settings in `/etc/amana`.
-   On macOS only the user service exists (a launchd agent).
+   if you also enable "lingering" (Linux). *System* (Linux): starts at boot as a dedicated `amana`
+   user, with the data in `/var/lib/amana` and the settings in `/etc/amana`. A system service
+   needs root: you do not have to run anything with `sudo`, `amana` runs itself again through
+   `sudo` (or `doas`) with the same arguments, in the same terminal, and sudo asks for your
+   password. The rest of the questions are then asked by that run, and what it will write is shown
+   before anything is done. If Amana is installed in your home directory (`~/.local/bin`), which
+   the `amana` user cannot reach, the installer offers to copy `amana`, `amanad` and
+   `amanad-service` to `/usr/local/bin`; to update that copy later, run
+   `sudo sh install.sh --prefix /usr/local/bin`. On macOS only the user service exists (a launchd
+   agent).
 2. **Where the data lives**, and, if there is no node yet, whether to create it now (you get the
    recovery phrase).
 3. **The passphrase**: typed now (stored in a file only the service's user can read), already in a
@@ -406,8 +413,9 @@ directory. Edit it, then restart the service. With a system service, run the CLI
 
 - **Homebrew** can also manage it without the installer: `brew services start amana` (put the
   passphrase in `~/.config/amana/passphrase` first); after an upgrade, `brew services restart amana`.
-- `install.sh --service` installs Amana, then runs `amana service install` for you (as root it
-  proposes a system service). Updating with `install.sh` restarts a running service itself.
+- `install.sh --service` installs Amana, then runs `amana service install` for you. Updating with
+  `install.sh` restarts a running service itself (a system service only when `install.sh` runs as
+  root: otherwise it tells you the `sudo systemctl restart amanad` to run).
 
 Nothing is ever started without your agreement. The daemon stops cleanly on SIGTERM (what the
 service managers and `docker stop` send).

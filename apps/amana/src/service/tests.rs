@@ -26,6 +26,7 @@ fn env(platform: Platform, uid: u32, bindir: &str) -> Environment {
 fn user_spec() -> ServiceSpec {
     ServiceSpec {
         env: env(Platform::Linux, 1000, "/home/ann/.local/bin"),
+        service_bindir: "/home/ann/.local/bin".into(),
         scope: Scope::User,
         data_dir: "/home/ann/.amana".into(),
         passphrase: PassphraseSetup::Write(Secret::new("hunter2 hunter2")),
@@ -39,6 +40,7 @@ fn user_spec() -> ServiceSpec {
 fn system_spec() -> ServiceSpec {
     ServiceSpec {
         env: env(Platform::Linux, 0, "/usr/local/bin"),
+        service_bindir: "/usr/local/bin".into(),
         scope: Scope::System,
         data_dir: "/var/lib/amana".into(),
         passphrase: PassphraseSetup::Write(Secret::new("hunter2 hunter2")),
@@ -52,6 +54,7 @@ fn system_spec() -> ServiceSpec {
 fn mac_spec() -> ServiceSpec {
     ServiceSpec {
         env: env(Platform::MacOs, 501, "/opt/homebrew/bin"),
+        service_bindir: "/opt/homebrew/bin".into(),
         scope: Scope::User,
         data_dir: "/Users/ann/.amana".into(),
         linger: false,
@@ -294,15 +297,22 @@ fn what_cannot_work_is_refused_with_what_to_do() {
 
     let mut spec = system_spec();
     spec.env.uid = 1000;
-    assert!(spec.validate().unwrap_err().contains("sudo"));
+    assert!(spec.validate().unwrap_err().contains("installed as root"));
 
     let mut spec = user_spec();
     spec.env.uid = 0;
     assert!(spec.validate().unwrap_err().contains("not to root"));
 
+    // The service's user cannot run programs from a home directory, whatever copies exist.
     let mut spec = system_spec();
     spec.env.bindir = "/home/ann/.local/bin".into();
-    assert!(spec.validate().unwrap_err().contains("system-wide"));
+    spec.service_bindir = "/home/ann/.local/bin".into();
+    assert!(spec.validate().unwrap_err().contains("cannot run programs"));
+
+    // A user service runs the programs where they are.
+    let mut spec = user_spec();
+    spec.service_bindir = "/usr/local/bin".into();
+    assert!(spec.validate().unwrap_err().contains("where they are"));
 
     let mut spec = user_spec();
     spec.data_dir = "relative/dir".into();
@@ -394,6 +404,11 @@ impl Host for Recorder {
     fn remove_file(&mut self, path: &Path) -> io::Result<()> {
         self.calls.push(format!("rm {}", path.display()));
         Err(io::ErrorKind::NotFound.into())
+    }
+    fn copy_executable(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.calls
+            .push(format!("copy {} {}", from.display(), to.display()));
+        Ok(())
     }
     fn chown(&mut self, path: &Path, owner: &str) -> io::Result<()> {
         self.calls.push(format!("chown {owner} {}", path.display()));
@@ -642,4 +657,178 @@ fn a_homebrew_keg_path_becomes_its_stable_link() {
         stable_bindir(Path::new("/home/ann/.local/bin")),
         Path::new("/home/ann/.local/bin")
     );
+}
+
+#[test]
+fn the_elevated_command_repeats_the_arguments_and_never_asks_twice() {
+    use super::elevate::{command, find_elevator, manual_hint, with_system_flag, Elevator};
+    let args: Vec<String> = ["service", "install", "--yes"].map(String::from).to_vec();
+    let exe = Path::new("/home/ann/.local/bin/amana");
+
+    assert_eq!(
+        with_system_flag(&args),
+        ["service", "install", "--yes", "--system"]
+    );
+    let again = with_system_flag(&with_system_flag(&args));
+    assert_eq!(again.iter().filter(|a| *a == "--system").count(), 1);
+
+    assert_eq!(
+        command(Elevator::Sudo, exe, &with_system_flag(&args), &[]),
+        [
+            "sudo",
+            "--",
+            "/home/ann/.local/bin/amana",
+            "service",
+            "install",
+            "--yes",
+            "--system"
+        ]
+    );
+    assert_eq!(
+        command(Elevator::Sudo, exe, &args, &["AMANA_BINDIR".to_string()])[1],
+        "--preserve-env=AMANA_BINDIR"
+    );
+    assert_eq!(
+        command(Elevator::Doas, exe, &args, &[]),
+        [
+            "doas",
+            "/home/ann/.local/bin/amana",
+            "service",
+            "install",
+            "--yes"
+        ]
+    );
+
+    // sudo first, then doas, else nothing.
+    assert_eq!(
+        find_elevator(|p| p == "sudo" || p == "doas"),
+        Some(Elevator::Sudo)
+    );
+    assert_eq!(find_elevator(|p| p == "doas"), Some(Elevator::Doas));
+    assert_eq!(find_elevator(|_| false), None);
+    let hint = manual_hint(exe, &args);
+    assert!(
+        hint.contains("log in as root") && hint.contains("--system"),
+        "{hint}"
+    );
+}
+
+#[test]
+fn a_system_service_installed_from_a_home_directory_copies_the_programs_first() {
+    let mut spec = system_spec();
+    spec.env.bindir = "/home/ann/.local/bin".into();
+    spec.service_bindir = "/usr/local/bin".into();
+    assert!(spec.copies_binaries());
+    spec.validate().unwrap();
+    let plan = install_plan(&spec).unwrap();
+    let copies: Vec<_> = plan
+        .steps
+        .iter()
+        .filter_map(|s| match s {
+            Step::CopyFile { from, to } => {
+                Some((from.display().to_string(), to.display().to_string()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        copies,
+        [
+            (
+                "/home/ann/.local/bin/amana".to_string(),
+                "/usr/local/bin/amana".to_string()
+            ),
+            (
+                "/home/ann/.local/bin/amanad".to_string(),
+                "/usr/local/bin/amanad".to_string()
+            ),
+            (
+                "/home/ann/.local/bin/amanad-service".to_string(),
+                "/usr/local/bin/amanad-service".to_string()
+            ),
+        ]
+    );
+    assert!(
+        matches!(plan.steps[0], Step::CopyFile { .. }),
+        "before anything runs them"
+    );
+    // The unit and the node creation use the copies, not the home directory.
+    let unit = written(&plan)
+        .into_iter()
+        .find(|(p, _, _)| p.ends_with("amanad.service"))
+        .unwrap();
+    assert_eq!(unit.0, Path::new("/etc/systemd/system/amanad.service"));
+    let text = render::systemd_unit(&spec, &spec.layout());
+    assert!(
+        text.contains("ExecStart=/usr/local/bin/amanad-service"),
+        "{text}"
+    );
+    assert!(!text.contains("/home/ann"), "{text}");
+    spec.create_node = true;
+    let plan = install_plan(&spec).unwrap();
+    assert!(
+        runs(&plan)[0].contains("/usr/local/bin/amana init"),
+        "{:?}",
+        runs(&plan)
+    );
+    assert!(plan
+        .describe()
+        .contains("copy /home/ann/.local/bin/amana to /usr/local/bin/amana"));
+
+    let mut host = Recorder::default();
+    apply(&plan, &mut host, true, &mut Vec::new()).unwrap();
+    assert_eq!(
+        host.calls[0],
+        "copy /home/ann/.local/bin/amana /usr/local/bin/amana"
+    );
+
+    // Nothing to copy when the programs already are in a system location.
+    assert!(!install_plan(&system_spec())
+        .unwrap()
+        .steps
+        .iter()
+        .any(|s| matches!(s, Step::CopyFile { .. })));
+}
+
+#[test]
+fn the_wizard_offers_to_copy_the_programs_for_a_system_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let environment = Environment {
+        bindir: "/home/ann/.local/bin".into(),
+        ..fresh_env(Platform::Linux, 0, dir.path())
+    };
+    let answers = || Answers {
+        scope: Some(Scope::System),
+        data_dir: Some(dir.path().join("data")),
+        create_node: Some(false),
+        passphrase: Some(PassphraseSetup::Later),
+        rendezvous: Some("https://rdv.example.org".into()),
+        hosting_quota_gib: Some(10),
+        start: Some(false),
+        ..Answers::default()
+    };
+
+    let mut ui = Script::new(&["y"]);
+    let spec = complete(&environment, answers(), Some(&mut ui)).unwrap();
+    assert_eq!(ui.asked.len(), 1);
+    assert!(ui.asked[0].contains("Copy amana, amanad and amanad-service to /usr/local/bin"));
+    assert_eq!(spec.service_bindir, Path::new("/usr/local/bin"));
+    assert!(spec.copies_binaries());
+
+    let mut ui = Script::new(&["n"]);
+    let error = complete(&environment, answers(), Some(&mut ui)).unwrap_err();
+    assert!(
+        error.contains("install.sh --prefix /usr/local/bin"),
+        "{error}"
+    );
+
+    // Without a terminal the copy is part of the plan, which is shown before it is applied.
+    let spec = complete(&environment, answers(), None).unwrap();
+    assert_eq!(spec.service_bindir, Path::new("/usr/local/bin"));
+
+    // Nothing is asked when the programs are already in a system location.
+    let environment = fresh_env(Platform::Linux, 0, dir.path());
+    let mut ui = Script::new(&[]);
+    complete(&environment, answers(), Some(&mut ui)).unwrap();
+    assert!(ui.asked.is_empty());
 }

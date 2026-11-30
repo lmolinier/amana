@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use amana_node::Node;
 
 use super::{
-    DaemonOptions, Environment, PassphraseSetup, Platform, RelayToken, Scope, Secret, ServiceSpec,
-    SYSTEM_DATA_DIR,
+    system_safe, DaemonOptions, Environment, PassphraseSetup, Platform, RelayToken, Scope, Secret,
+    ServiceSpec, SYSTEM_BINDIR, SYSTEM_DATA_DIR,
 };
 
 /// What was given up front (command-line flags). `None`: not decided yet.
@@ -37,6 +37,38 @@ pub trait Ui {
     fn secret(&mut self, question: &str, confirm: bool) -> Result<String, String>;
 }
 
+/// User or system service: what was asked for, else a question, else a default (a system
+/// service for root, a user service for anybody else; macOS has no system service).
+pub fn choose_scope(
+    env: &Environment,
+    given: Option<Scope>,
+    ui: &mut Option<&mut dyn Ui>,
+) -> Result<Scope, String> {
+    match given {
+        Some(scope) => Ok(scope),
+        None if env.platform == Platform::MacOs => Ok(Scope::User),
+        None => match ui.as_deref_mut() {
+            Some(ui) => {
+                let labels = [
+                    "User service: runs as you, no root needed (starts when you log in, or at \
+                     boot with \"lingering\")",
+                    "System service: runs at boot as a dedicated user \"amana\" (asks for root \
+                     itself)",
+                ];
+                let default = usize::from(env.uid == 0);
+                Ok(
+                    match ui.choose("How should the daemon run?", &labels, default)? {
+                        0 => Scope::User,
+                        _ => Scope::System,
+                    },
+                )
+            }
+            None if env.uid == 0 => Ok(Scope::System),
+            None => Ok(Scope::User),
+        },
+    }
+}
+
 /// Completes `answers` into a validated spec. `ui`: `None` when there is nobody to ask.
 pub fn complete(
     env: &Environment,
@@ -46,26 +78,7 @@ pub fn complete(
     let ui = &mut ui;
 
     // 1. User or system service.
-    let scope = match answers.scope {
-        Some(scope) => scope,
-        None if env.platform == Platform::MacOs => Scope::User,
-        None => match ui.as_deref_mut() {
-            Some(ui) => {
-                let labels = [
-                    "User service: runs as you, no root needed (starts when you log in, or at \
-                     boot with \"lingering\")",
-                    "System service: runs at boot as a dedicated user \"amana\" (needs root)",
-                ];
-                let default = usize::from(env.uid == 0);
-                match ui.choose("How should the daemon run?", &labels, default)? {
-                    0 => Scope::User,
-                    _ => Scope::System,
-                }
-            }
-            None if env.uid == 0 => Scope::System,
-            None => Scope::User,
-        },
-    };
+    let scope = choose_scope(env, answers.scope, ui)?;
 
     // 2. Where the data lives.
     let default_dir = match scope {
@@ -223,8 +236,36 @@ pub fn complete(
         false
     };
 
+    // A system service runs as a dedicated user, which cannot run programs from a home
+    // directory: offer to copy them where it can.
+    let service_bindir = if scope == Scope::System && !system_safe(&env.bindir) {
+        let target = PathBuf::from(SYSTEM_BINDIR);
+        let agreed = match ui.as_deref_mut() {
+            Some(ui) => ui.confirm(
+                &format!(
+                    "The service's user cannot run programs from {}. Copy amana, amanad and \
+                     amanad-service to {}?",
+                    env.bindir.display(),
+                    target.display()
+                ),
+                true,
+            )?,
+            None => true,
+        };
+        if !agreed {
+            return Err(format!(
+                "a system service needs the programs in a system location: install Amana \
+                 there first (`sudo sh install.sh --prefix {SYSTEM_BINDIR}`)"
+            ));
+        }
+        target
+    } else {
+        env.bindir.clone()
+    };
+
     let spec = ServiceSpec {
         env: env.clone(),
+        service_bindir,
         scope,
         data_dir,
         passphrase,

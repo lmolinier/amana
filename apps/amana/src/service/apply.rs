@@ -17,6 +17,8 @@ pub trait Host {
     fn create_dir(&mut self, path: &Path, mode: u32) -> io::Result<()>;
     fn write_file(&mut self, path: &Path, mode: u32, content: &[u8]) -> io::Result<()>;
     fn remove_file(&mut self, path: &Path) -> io::Result<()>;
+    /// Copies an executable next to its destination, then renames it over it.
+    fn copy_executable(&mut self, from: &Path, to: &Path) -> io::Result<()>;
     fn chown(&mut self, path: &Path, owner: &str) -> io::Result<()>;
     /// Runs a command with the terminal as its input and output; its exit code.
     fn run(&mut self, argv: &[String]) -> io::Result<i32>;
@@ -65,6 +67,11 @@ pub fn apply(
                         .map_err(|e| format!("giving {} to {owner}: {e}", path.display()))?;
                 }
                 say(report, &format!("wrote {}", path.display()));
+            }
+            Step::CopyFile { from, to } => {
+                host.copy_executable(from, to)
+                    .map_err(|e| format!("copying {} to {}: {e}", from.display(), to.display()))?;
+                say(report, &format!("copied {}", to.display()));
             }
             Step::RemoveFile { path } => match host.remove_file(path) {
                 Ok(()) => say(report, &format!("removed {}", path.display())),
@@ -155,6 +162,16 @@ impl Host for SystemHost {
 
     fn remove_file(&mut self, path: &Path) -> io::Result<()> {
         fs::remove_file(path)
+    }
+
+    fn copy_executable(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        let name = to
+            .file_name()
+            .ok_or_else(|| io::Error::other("no file name"))?;
+        let staging = to.with_file_name(format!(".{}.new", name.to_string_lossy()));
+        fs::copy(from, &staging)?;
+        fs::set_permissions(&staging, fs::Permissions::from_mode(0o755))?;
+        fs::rename(&staging, to)
     }
 
     fn chown(&mut self, path: &Path, owner: &str) -> io::Result<()> {

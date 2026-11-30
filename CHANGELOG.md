@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **A system service gets root by itself.** `amana service install --system` (or choosing a system
+  service in the questions) used to tell you to rerun it with `sudo`. It now runs itself again
+  through `sudo` (or `doas`), with the same arguments and terminal, and the elevated run asks the
+  rest of the questions and shows its plan. Without `sudo` or `doas` it prints the command to run
+  as root. The same goes for `amana service uninstall --system`.
+- When Amana is installed in a home directory, which the dedicated `amana` user cannot run
+  programs from, a system service now copies `amana`, `amanad` and `amanad-service` to
+  `/usr/local/bin` (offered in the questions, part of the plan) instead of refusing.
+
 ## 0.5.0 — 2026-11-30
 
 ### Added

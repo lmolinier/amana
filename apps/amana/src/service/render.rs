@@ -57,7 +57,7 @@ fn shell_quote(value: &str) -> String {
 
 /// The systemd unit, for a user or a system service.
 pub fn systemd_unit(spec: &ServiceSpec, layout: &Layout) -> String {
-    let bindir = spec.env.bindir.display();
+    let bindir = spec.service_bindir.display();
     let env_file = layout.env_file.display();
     let mut out = String::from(
         "# Written by `amana service install`. Settings: the environment file below; logs: \
@@ -153,7 +153,7 @@ pub fn launchd_plist(spec: &ServiceSpec, layout: &Layout) -> String {
 </dict>
 </plist>
 "#,
-        bindir = spec.env.bindir.display(),
+        bindir = spec.service_bindir.display(),
         env_file = layout.env_file.display(),
     )
 }
