@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `install.sh` now makes completion work at once: besides writing the bash, zsh and fish files it
+  adds a marked block to `~/.zshrc` and `~/.bashrc` (replaced on update, removed by
+  `--uninstall`), also when it is re-run on an up-to-date install. `--no-completions` skips it.
+
 ## 0.3.2 — 2026-11-30
 
 ### Added

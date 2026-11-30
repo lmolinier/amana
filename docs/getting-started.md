@@ -46,7 +46,12 @@ curl -fsSL https://raw.githubusercontent.com/lmolinier/amana/main/install.sh | s
 It installs into `~/.local/bin` (or `/usr/local/bin` as root; `--prefix DIR` to choose). **Run the
 same command again to update**: it does nothing when you are already on the latest release.
 `--check` only says whether an update exists, `--version vX.Y.Z` picks a release, and
-`--uninstall` removes the binaries and the completions. After an update, restart `amanad` so that it runs the new
+`--uninstall` removes the binaries, the completions and the lines it added to your shell files.
+
+The script also **sets up shell completion**: it writes the bash, zsh and fish files and, for a
+user install, adds a block delimited by `# >>> amana completions >>>` markers to `~/.zshrc` and
+`~/.bashrc` (fish needs nothing) so that they are loaded. Open a new shell to use them;
+`--no-completions` skips all of this. After an update, restart `amanad` so that it runs the new
 version.
 
 **By hand**: download the archive from the

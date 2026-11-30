@@ -9,7 +9,9 @@
 #   --version vX.Y.Z   install this release instead of the latest
 #   --prefix DIR       where to put the binaries (default: /usr/local/bin as root,
 #                      otherwise ~/.local/bin)
-#   --no-completions   do not install the bash/zsh/fish completion files
+#   --no-completions   do not set up shell completions (by default the bash, zsh and fish files
+#                      are installed and, for a non-root install, a marked block is added to
+#                      ~/.zshrc and ~/.bashrc so that they are loaded; --uninstall removes it)
 #   --check            only say whether an update is available
 #   --uninstall        remove the binaries (your data, in ~/.amana or wherever you put it, is kept)
 #   --help
@@ -78,7 +80,28 @@ completion_file() { # shell binary
   esac
 }
 
+# Shells that do not look in our directory by themselves (zsh, and bash without the
+# bash-completion package) get a small block, delimited by markers so that it is replaced on
+# update and removed on uninstall.
+BEGIN_MARK="# >>> amana completions >>>"
+END_MARK="# <<< amana completions <<<"
+rc_remove() { # file
+  [ -f "$1" ] || return 0
+  grep -qF "$BEGIN_MARK" "$1" || return 0
+  awk -v b="$BEGIN_MARK" -v e="$END_MARK" '$0 == b {skip=1} !skip {print} $0 == e {skip=0}' "$1" > "$1.amana.tmp" \
+    && cat "$1.amana.tmp" > "$1"
+  rm -f "$1.amana.tmp"
+}
+rc_add() { # file, then the block's lines on stdin
+  rc_remove "$1"
+  { printf '\n%s\n' "$BEGIN_MARK"; cat; printf '%s\n' "$END_MARK"; } >> "$1"
+}
+zshrc="${ZDOTDIR:-$HOME}/.zshrc"
+bashrc="$HOME/.bashrc"
+[ -f "$bashrc" ] || bashrc="$HOME/.bash_profile"
+
 if [ "$mode" = "uninstall" ]; then
+  if [ "$(id -u)" -ne 0 ]; then rc_remove "$zshrc"; rc_remove "$HOME/.bashrc"; rc_remove "$HOME/.bash_profile"; fi
   for b in $BINARIES; do
     if [ -e "$prefix/$b" ]; then rm -f "$prefix/$b"; say "removed $prefix/$b"; fi
     for sh in bash zsh fish; do rm -f "$(completion_file "$sh" "$b")"; done
@@ -114,8 +137,44 @@ case "$version" in v[0-9]*) ;; *) version="v$version" ;; esac
 wanted="${version#v}"
 current="$(installed_version || true)"
 
+# Completions come from the binary that is installed, so they always match its commands. A
+# failure here (read-only home, older release without the command) never fails the install.
+setup_completions() {
+  [ "$completions" -eq 1 ] || return 0
+  tmp=$(mktemp)
+  for b in $BINARIES; do
+    for sh in bash zsh fish; do
+      file=$(completion_file "$sh" "$b")
+      if mkdir -p "$(dirname "$file")" 2>/dev/null \
+        && "$prefix/$b" completions "$sh" > "$tmp" 2>/dev/null \
+        && cp "$tmp" "$file" 2>/dev/null; then :; else rm -f "$file" 2>/dev/null || true; fi
+    done
+  done
+  if [ "$(id -u)" -ne 0 ]; then
+    if [ -f "$(completion_file zsh amana)" ] && { [ -f "$zshrc" ] || [ "${SHELL##*/}" = zsh ]; }; then
+      rc_add "$zshrc" <<RC
+fpath=("$zsh_dir" \$fpath)
+autoload -Uz compinit && compinit
+RC
+    fi
+    if [ -f "$(completion_file bash amana)" ] && [ -f "$bashrc" ]; then
+      rc_add "$bashrc" <<RC
+for f in "$bash_dir/amana" "$bash_dir/amanad"; do [ -r "\$f" ] && . "\$f"; done
+RC
+    fi
+  fi
+  for sh in bash zsh fish; do
+    if [ -f "$(completion_file "$sh" amana)" ]; then
+      say "Completions installed: open a new shell to use them."
+      break
+    fi
+  done
+  rm -f "$tmp"
+}
+
 if [ "$current" = "$wanted" ]; then
   say "amana $current is already installed in $prefix: up to date."
+  [ "$mode" = "install" ] && setup_completions
   exit 0
 fi
 if [ "$mode" = "check" ]; then
@@ -146,21 +205,7 @@ for b in $BINARIES; do
   cp "$dir/$b" "$prefix/.$b.new" && chmod 755 "$prefix/.$b.new" && mv -f "$prefix/.$b.new" "$prefix/$b"
 done
 
-# Completions come from the binary just installed, so they always match its commands. A
-# failure here (read-only home, older release without the command) never fails the install.
-if [ "$completions" -eq 1 ]; then
-  for b in $BINARIES; do
-    for sh in bash zsh fish; do
-      file=$(completion_file "$sh" "$b")
-      if mkdir -p "$(dirname "$file")" 2>/dev/null \
-        && "$prefix/$b" completions "$sh" > "$work/completion" 2>/dev/null \
-        && cp "$work/completion" "$file" 2>/dev/null; then :; else rm -f "$file" 2>/dev/null || true; fi
-    done
-  done
-  if [ -f "$(completion_file zsh amana)" ]; then
-    say "zsh: make sure $zsh_dir is in your fpath (before compinit) to use the completions."
-  fi
-fi
+setup_completions
 
 if [ -n "$current" ]; then say "Updated amana $current -> $wanted in $prefix."; else say "Installed amana $wanted in $prefix."; fi
 case ":$PATH:" in
