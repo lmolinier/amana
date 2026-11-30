@@ -430,9 +430,11 @@ mod tests {
             let mut packet = vec![0u8; size];
             packet[..8].copy_from_slice(&(i as u64).to_be_bytes());
             client.send_to(&packet, proxy.addr()).await.unwrap();
-            if i % 50 == 49 {
-                tokio::task::yield_now().await;
-            }
+            // Hand the thread over after every packet: the proxy must empty its socket before
+            // the next one arrives. In a burst of 50 (a 1 KiB packet takes ~2.3 KiB of the
+            // 212 KiB kernel buffer), a loaded machine overflows that buffer and the test
+            // sees losses the simulation did not ask for.
+            tokio::task::yield_now().await;
         }
         reader.await.unwrap()
     }
