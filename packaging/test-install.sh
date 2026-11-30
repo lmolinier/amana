@@ -15,20 +15,19 @@ case "$(uname -s)-$(uname -m)" in
   Darwin-arm64) target=aarch64-apple-darwin ;;
   *) echo "no build for this platform: skipped"; exit 0 ;;
 esac
-if [ "$(uname -s)" = Darwin ]; then unit="Library/LaunchAgents/org.amana.amanad.plist"; else unit=".config/systemd/user/amanad.service"; fi
 
 # --- the fake release
 version=v9.9.9
 pkg="$work/pkg/amana-$version-$target"
 dl="$work/srv/o/r/releases/download/$version"
-mkdir -p "$pkg/service" "$dl" "$work/home"
+mkdir -p "$pkg" "$dl" "$work/home"
 for b in amana amanad; do
+  # The fake binaries answer --version and completions, and `amana` records `service` calls.
   # shellcheck disable=SC2016 # the fake binary expands $1 and $2 itself
-  printf '#!/bin/sh\ncase "$1" in --version) echo "%s 9.9.9";; completions) echo "# completions of %s for $2";; esac\n' "$b" "$b" > "$pkg/$b"
+  printf '#!/bin/sh\ncase "$1" in --version) echo "%s 9.9.9";; completions) echo "# completions of %s for $2";; service) echo "$*" >> "$HOME/service-calls";; esac\n' "$b" "$b" > "$pkg/$b"
   chmod +x "$pkg/$b"
 done
 cp "$root/packaging/service/amanad-service" "$pkg/"
-cp "$root/packaging/service/amanad.service" "$root/packaging/service/org.amana.amanad.plist" "$pkg/service/"
 (cd "$work/pkg" && tar czf "$dl/amana-$version-$target.tar.gz" "amana-$version-$target")
 (cd "$dl" && if command -v sha256sum >/dev/null 2>&1; then sha256sum "amana-$version-$target.tar.gz"; else shasum -a 256 "amana-$version-$target.tar.gz"; fi > SHA256SUMS)
 
@@ -83,16 +82,17 @@ out=$(install --force); has "$out" "Reinstalled amana 9.9.9"
 "$prefix/amanad" --version | grep -q 9.9.9 || fail "--force did not repair amanad"
 echo "ok  --force"
 
-[ ! -f "$HOME/$unit" ] || fail "service installed without --service"
-out=$(install --service); has "$out" "Installed the service"
-[ -f "$HOME/$unit" ] || fail "service file missing"
-grep -q "$prefix/amanad-service" "$HOME/$unit" || fail "unit does not point at the installed script"
-! grep -q '@BINDIR@\|@HOME@' "$HOME/$unit" || fail "placeholders left in the unit"
-has "$out" "passphrase"
-echo "ok  --service (never started for you)"
+[ ! -f "$HOME/service-calls" ] || fail "the service installer ran without --service"
+: > "$work/tty" # stands in for the terminal
+out=$(AMANA_TTY="$work/tty" install --service)
+grep -q '^service install$' "$HOME/service-calls" || fail "--service did not run amana service install"
+out=$(AMANA_TTY="$work/no-such-tty" install --service); has "$out" "No terminal here"
+[ "$(grep -c '^service install$' "$HOME/service-calls")" = 1 ] || fail "ran without a terminal"
+echo "ok  --service hands over to amana service install (when there is a terminal)"
 
 out=$(install --uninstall)
-[ ! -e "$prefix/amana" ] && [ ! -e "$prefix/amanad-service" ] && [ ! -e "$HOME/$unit" ] || fail "uninstall left files"
+[ ! -e "$prefix/amana" ] && [ ! -e "$prefix/amanad-service" ] || fail "uninstall left files"
+has "$out" "removed the service"
 [ "$(count "$HOME/.zshrc")" = 0 ] && [ "$(count "$HOME/.bashrc")" = 0 ] || fail "uninstall left shell blocks"
 [ ! -e "$HOME/.config/fish/completions/amana.fish" ] || fail "uninstall left completions"
-echo "ok  --uninstall removes binaries, service, completions and shell blocks"
+echo "ok  --uninstall asks amana to remove the service, then removes binaries, completions and shell blocks"

@@ -14,9 +14,9 @@
 #   --no-completions   do not set up shell completions (by default the bash, zsh and fish files
 #                      are installed and, for a non-root install, a marked block is added to
 #                      ~/.zshrc and ~/.bashrc so that they are loaded; --uninstall removes it)
-#   --service          also install the daemon as a user service (systemd on Linux, launchd on
-#                      macOS) from the release; it is never started for you: it needs the
-#                      node's passphrase in a file first (the script tells you how)
+#   --service          then run `amana service install`, which asks a few questions and sets
+#                      the daemon up as a service (user or system; systemd on Linux, launchd on
+#                      macOS). As root it proposes a system service.
 #   --check            only say whether an update is available
 #   --uninstall        remove the binaries (your data, in ~/.amana or wherever you put it, is kept)
 #   --help
@@ -109,26 +109,32 @@ zshrc="${ZDOTDIR:-$HOME}/.zshrc"
 bashrc="$HOME/.bashrc"
 [ -f "$bashrc" ] || bashrc="$HOME/.bash_profile"
 
-# The daemon as a user service (systemd user unit, or launchd agent on macOS).
+# The daemon as a service, set up by `amana service install`. Here we only deal with what an
+# install or an update must do about it: restart it, and remove it.
 uid=$(id -u)
 if [ "$(uname -s)" = Darwin ]; then
-  unit_src="org.amana.amanad.plist"
   unit_file="$HOME/Library/LaunchAgents/org.amana.amanad.plist"
 else
-  unit_src="amanad.service"
   unit_file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/amanad.service"
 fi
-service_installed() { [ -f "$unit_file" ]; }
+system_unit=/etc/systemd/system/amanad.service
+service_installed() { [ -f "$unit_file" ] || [ -f "$system_unit" ]; }
 service_active() {
   if [ "$(uname -s)" = Darwin ]; then
     launchctl print "gui/$uid/org.amana.amanad" >/dev/null 2>&1
+  elif ! command -v systemctl >/dev/null 2>&1; then
+    return 1
+  elif [ -f "$system_unit" ] && systemctl is-active --quiet amanad 2>/dev/null; then
+    return 0
   else
-    command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet amanad 2>/dev/null
+    systemctl --user is-active --quiet amanad 2>/dev/null
   fi
 }
 service_restart() {
   if [ "$(uname -s)" = Darwin ]; then
     launchctl kickstart -k "gui/$uid/org.amana.amanad"
+  elif [ -f "$system_unit" ] && systemctl is-active --quiet amanad 2>/dev/null; then
+    if [ "$uid" -eq 0 ]; then systemctl restart amanad; else say "Restart the system service yourself: sudo systemctl restart amanad"; fi
   else
     systemctl --user restart amanad
   fi
@@ -146,29 +152,13 @@ service_remove() {
   fi
   say "removed the service ($unit_file)"
 }
-# Installs the unit shipped in the archive ($1 = its directory), pointing at $prefix.
-service_install() {
-  [ "$uid" -ne 0 ] || die "--service installs a *user* service: run it as the user who owns the node, not as root"
-  [ -f "$1/service/$unit_src" ] || die "this release has no service files (needs a newer release)"
-  mkdir -p "$(dirname "$unit_file")"
-  sed -e "s|@BINDIR@|$prefix|g" -e "s|@HOME@|$HOME|g" "$1/service/$unit_src" > "$unit_file"
-  [ "$(uname -s)" = Darwin ] && mkdir -p "$HOME/Library/Logs"
-  say "Installed the service: $unit_file"
-  pass="${XDG_CONFIG_HOME:-$HOME/.config}/amana/passphrase"
-  say "To start it:"
-  say "  1. put the node's passphrase in $pass (chmod 600: whoever reads it can unlock the node)"
-  if [ "$(uname -s)" = Darwin ]; then
-    say "  2. launchctl bootstrap gui/$uid $unit_file"
-  else
-    command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload >/dev/null 2>&1 || true
-    say "  2. systemctl --user enable --now amanad"
-    say "  3. loginctl enable-linger \"\$USER\"   (keeps it running when you are logged out)"
-  fi
-  say "Options (relay, rendezvous, data directory...) go in ~/.config/amana/amanad.env"
-}
-
 if [ "$mode" = "uninstall" ]; then
-  service_remove
+  # amana knows which service it installed (and how); older releases did not have the command.
+  if [ -x "$prefix/amana" ] && "$prefix/amana" service uninstall --yes >/dev/null 2>&1; then
+    say "removed the service"
+  else
+    service_remove
+  fi
   if [ "$(id -u)" -ne 0 ]; then rc_remove "$zshrc"; rc_remove "$HOME/.bashrc"; rc_remove "$HOME/.bash_profile"; fi
   rm -f "$prefix/amanad-service"
   for b in $BINARIES; do
@@ -241,9 +231,25 @@ RC
   rm -f "$tmp"
 }
 
-if [ "$current" = "$wanted" ] && { { [ "$force" -eq 0 ] && [ "$service" -eq 0 ]; } || [ "$mode" = check ]; }; then
+# `amana service install` asks questions: they need the terminal, which a script piped into sh
+# does not have on its standard input. AMANA_TTY lets tests stand in for it.
+offer_service() {
+  [ "$service" -eq 1 ] || return 0
+  tty="${AMANA_TTY:-/dev/tty}"
+  say ""
+  if (: <"$tty") 2>/dev/null; then
+    "$prefix/amana" service install <"$tty" || say "The service was not installed: run $prefix/amana service install"
+  else
+    say "No terminal here: run $prefix/amana service install"
+  fi
+}
+
+if [ "$current" = "$wanted" ] && { [ "$force" -eq 0 ] || [ "$mode" = check ]; }; then
   say "amana $current is already installed in $prefix: up to date."
-  [ "$mode" = "install" ] && setup_completions
+  if [ "$mode" = "install" ]; then
+    setup_completions
+    offer_service
+  fi
   exit 0
 fi
 if [ "$mode" = "check" ]; then
@@ -281,7 +287,6 @@ if [ -f "$dir/amanad-service" ]; then
 fi
 
 setup_completions
-[ "$service" -eq 0 ] || service_install "$dir"
 
 if [ "$current" = "$wanted" ]; then say "Reinstalled amana $wanted in $prefix."
 elif [ -n "$current" ]; then say "Updated amana $current -> $wanted in $prefix."; else say "Installed amana $wanted in $prefix."; fi
@@ -296,3 +301,4 @@ elif command -v pgrep >/dev/null 2>&1 && pgrep -x amanad >/dev/null 2>&1; then
   say "amanad is running: restart it to use the new version."
 fi
 say "Check: $prefix/amana --version"
+offer_service

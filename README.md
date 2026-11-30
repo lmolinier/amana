@@ -23,8 +23,8 @@ curl -fsSL https://raw.githubusercontent.com/lmolinier/amana/main/install.sh | s
 `amana update` tells you when a newer release exists and how to install it; `amana completions
 <shell>` prints the shell completion script (Homebrew and `install.sh` install it for you).
 
-To keep the daemon running: `brew services start amana`, or `install.sh --service` (systemd user
-unit, launchd agent), or the `amana-daemon` container ([deploy/daemon/](deploy/daemon/compose.yaml)); see
+To keep the daemon running: `amana service install` (a guided setup: user or system service with
+systemd, or a launchd agent on macOS), or `brew services start amana`, or the `amana-daemon` container ([deploy/daemon/](deploy/daemon/compose.yaml)); see
 "Running it permanently" in the [getting started guide](docs/getting-started.md).
 
 The rendezvous service and the relay run as containers: see [deploy/](deploy/README.md).

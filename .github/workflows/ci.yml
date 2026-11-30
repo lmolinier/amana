@@ -61,6 +61,16 @@ jobs:
       # depend on real time, so they run on their own rather than concurrently with the rest.
       - name: Fast tests
         run: cargo test --workspace --locked --no-fail-fast -- --skip resilience
+      - name: The systemd unit that `amana service install` generates is valid
+        if: runner.os == 'Linux'
+        run: |
+          bin=$(mktemp -d); home=$(mktemp -d)
+          printf '#!/bin/sh\n' > "$bin/amanad"; cp packaging/service/amanad-service "$bin/"
+          chmod +x "$bin/amanad" "$bin/amanad-service"
+          printf 'a passphrase' | HOME="$home" AMANA_BINDIR="$bin" target/debug/amana service install \
+            --user --yes --files-only --passphrase-stdin --rendezvous-url https://rdv.example.org
+          cat "$home/.config/systemd/user/amanad.service"
+          systemd-analyze --user verify "$home/.config/systemd/user/amanad.service"
       - name: Network resilience tests
         run: cargo test --locked -p amana-net -p amana-node --test resilience -- --test-threads=1
 
@@ -81,17 +91,6 @@ jobs:
           ruby -c Formula/amana.rb
       - name: The install script, end to end, against a fake release
         run: packaging/test-install.sh
-      - name: The service files are valid
-        run: |
-          python3 - <<'PY'
-          import plistlib
-          text = open("packaging/service/org.amana.amanad.plist").read()
-          plistlib.loads(text.replace("@BINDIR@", "/usr/local/bin").replace("@HOME@", "/home/x").encode())
-          PY
-          mkdir -p "$RUNNER_TEMP/svc"
-          printf '#!/bin/sh\n' > "$RUNNER_TEMP/svc/amanad-service" && chmod +x "$RUNNER_TEMP/svc/amanad-service"
-          sed "s|@BINDIR@|$RUNNER_TEMP/svc|" packaging/service/amanad.service > "$RUNNER_TEMP/svc/amanad.service"
-          systemd-analyze --user verify "$RUNNER_TEMP/svc/amanad.service"
       - name: The compose files are valid
         run: |
           (cd deploy && docker compose --env-file test/test.env config -q)

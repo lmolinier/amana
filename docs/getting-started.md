@@ -370,27 +370,47 @@ reboots unless you give it the passphrase. Two choices:
   can read that file and your disk can then unlock the node: it is a trade-off you accept, not a
   protection.
 
-For the second choice, let a service manager run it. All of them start `amanad-service`, which
-reads the passphrase from `~/.config/amana/passphrase` and the options from
-`~/.config/amana/amanad.env` (`KEY=value` lines: every `amanad run` option has an `AMANAD_*`
-variable, for example `AMANAD_RELAY=https://relay.example.org:8443`, and `AMANA_DATA_DIR` moves the
-data):
+For the second choice, let a service manager run it. `amana service install` sets that up: it
+asks a few questions, shows what it is about to do (files, commands, nothing hidden), and does it
+only once you agree.
 
 ```sh
-mkdir -p ~/.config/amana && (umask 077; cat > ~/.config/amana/passphrase)   # type it, Ctrl-D
+amana service install            # the questions
+amana service status             # is it running?
+amana service uninstall          # remove it (your data, settings and passphrase file stay)
 ```
 
-- **Homebrew** (macOS and Linux): `brew services start amana`; after an upgrade,
-  `brew services restart amana`.
-- **systemd** (Linux): `install.sh --service` installs a *user* unit, then
-  `systemctl --user enable --now amanad` and, to keep it running when you are logged out,
-  `loginctl enable-linger "$USER"`. Logs: `journalctl --user -u amanad`.
-- **launchd** (macOS without Homebrew): `install.sh --service`, then
-  `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.amana.amanad.plist`. Logs:
-  `~/Library/Logs/amanad.log`.
+It asks, in this order, and skips what you already gave as flags:
 
-Nothing is ever started for you. The daemon stops cleanly on SIGTERM (what the service managers
-and `docker stop` send), and `install.sh` restarts the service itself when it updates Amana.
+1. **User or system service.** *User*: runs as you, no root; it starts when you log in, or at boot
+   if you also enable "lingering" (Linux). *System* (Linux, run it with `sudo`): starts at boot as
+   a dedicated `amana` user, with the data in `/var/lib/amana` and the settings in `/etc/amana`.
+   On macOS only the user service exists (a launchd agent).
+2. **Where the data lives**, and, if there is no node yet, whether to create it now (you get the
+   recovery phrase).
+3. **The passphrase**: typed now (stored in a file only the service's user can read), already in a
+   file, or left for you to put there later. You are never asked to put it on a command line.
+4. **Reaching members behind a router** (rendezvous, relay, relay token), and the hosting quota.
+5. **Start now?** and, for a Linux user service, **lingering**.
+
+For scripts, give the answers as flags and add `--yes` (`--dry-run` shows the plan and changes
+nothing): `amana service install --system --yes --passphrase-file /root/amana.pass
+--rendezvous-url https://rendezvous.example.org`. See `amana service install --help`.
+
+Whatever you choose, the service starts `amanad-service`, which reads the passphrase from the file
+and the options from the environment file the installer wrote (`~/.config/amana/amanad.env`, or
+`/etc/amana/amanad.env` for a system service). It is a plain `KEY=value` file: every `amanad run`
+option has an `AMANAD_*` variable (`AMANAD_RELAY=...`), and `AMANA_DATA_DIR` sets the data
+directory. Edit it, then restart the service. With a system service, run the CLI as its user:
+`sudo -u amana env AMANA_DATA_DIR=/var/lib/amana amana status`.
+
+- **Homebrew** can also manage it without the installer: `brew services start amana` (put the
+  passphrase in `~/.config/amana/passphrase` first); after an upgrade, `brew services restart amana`.
+- `install.sh --service` installs Amana, then runs `amana service install` for you (as root it
+  proposes a system service). Updating with `install.sh` restarts a running service itself.
+
+Nothing is ever started without your agreement. The daemon stops cleanly on SIGTERM (what the
+service managers and `docker stop` send).
 
 **In a container** (a NAS, a server): the `amana-daemon` image holds `amanad` and `amana`.
 `deploy/daemon/compose.yaml` runs it with host networking, your data in a bind mount and the

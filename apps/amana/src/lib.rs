@@ -7,6 +7,7 @@ use std::{
 };
 
 pub mod render;
+pub mod service;
 pub mod update;
 
 /// Prints the completion script of `command` for `shell` on standard output. The script is

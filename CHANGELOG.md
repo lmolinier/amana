@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`amana service install|uninstall|status`**: a guided installation of the daemon as a service.
+  It asks what it needs (user or system service, data directory, creating the node, the
+  passphrase, rendezvous and relay, hosting quota, start now, lingering), shows the files it will
+  write and the commands it will run, and acts only on your confirmation (`--yes` and flags for
+  scripts, `--dry-run` to only see the plan). A **user** service runs as you (systemd user unit, or
+  a launchd agent on macOS); a **system** service (Linux, as root) runs at boot as a dedicated
+  `amana` user with its data in `/var/lib/amana` and its settings in `/etc/amana`, under a
+  hardened unit. The passphrase is written to a private file, never to a command line, a plan or
+  a log. The prompts are `inquire`; everything else (the plan, the unit files, the steps) is plain
+  data covered by tests.
+
+### Changed
+
+- `install.sh --service` now hands over to `amana service install` instead of copying a unit
+  itself, and `--uninstall` asks `amana service uninstall` to remove the service. The release
+  archives no longer contain the `service/` directory (only `amanad-service`).
+
 ## 0.4.0 — 2026-11-30
 
 ### Added

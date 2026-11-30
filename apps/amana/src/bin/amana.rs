@@ -60,6 +60,74 @@ struct Cli {
     command: Command,
 }
 
+#[derive(Subcommand)]
+enum ServiceCommand {
+    /// Install the daemon as a service. It asks what it needs to know (or take the answers from
+    /// flags), shows what it is about to do, and does it only once you agree.
+    Install(ServiceInstallArgs),
+    /// Remove the service. Your data, settings and passphrase file are kept.
+    Uninstall(ServiceScopeArgs),
+    /// Show whether the service is running.
+    Status(ServiceScopeArgs),
+}
+
+#[derive(Args)]
+struct ServiceScopeArgs {
+    /// The system service, which runs at boot as a dedicated user (needs root, Linux only).
+    #[arg(long, conflicts_with = "user")]
+    system: bool,
+    /// The service of the current user.
+    #[arg(long)]
+    user: bool,
+    /// Do not ask: take the flags and the defaults, and go ahead.
+    #[arg(long, short = 'y')]
+    yes: bool,
+    /// Write or remove the files but run no command (systemctl, launchctl, ...).
+    #[arg(long, hide = true)]
+    files_only: bool,
+}
+
+#[derive(Args)]
+struct ServiceInstallArgs {
+    #[command(flatten)]
+    scope: ServiceScopeArgs,
+    /// File that holds the node's passphrase (first line), which the service will read.
+    #[arg(long, conflicts_with = "passphrase_stdin")]
+    passphrase_file: Option<PathBuf>,
+    /// Read the node's passphrase from standard input and store it for the service (a file only
+    /// the service's user can read).
+    #[arg(long)]
+    passphrase_stdin: bool,
+    /// Create the node (`amana init`) if there is none in the data directory yet; needs the
+    /// passphrase and prints the recovery phrase.
+    #[arg(long)]
+    create_node: bool,
+    /// Rendezvous service (`https://rendezvous.example.org`).
+    #[arg(long)]
+    rendezvous_url: Option<String>,
+    /// NAT traversal relay (`https://relay.example.org:8443`).
+    #[arg(long)]
+    relay_url: Option<String>,
+    /// UDP address-discovery port of the relay.
+    #[arg(long)]
+    relay_udp_port: Option<u16>,
+    /// File that holds the relay's access token.
+    #[arg(long)]
+    relay_token_path: Option<PathBuf>,
+    /// Space offered to each member to host their backups, in GiB.
+    #[arg(long)]
+    hosting_quota_gib: Option<u64>,
+    /// Install it without starting it.
+    #[arg(long)]
+    no_start: bool,
+    /// Linux user service: keep it running when you are logged out.
+    #[arg(long)]
+    linger: bool,
+    /// Show what would be done, and do nothing.
+    #[arg(long)]
+    dry_run: bool,
+}
+
 #[derive(Args)]
 struct PassphraseArgs {
     /// Read the passphrase from this file (first line).
@@ -92,6 +160,9 @@ enum Command {
     },
     /// Check whether a newer release exists, and say how to update.
     Update,
+    /// Run the daemon as a service (systemd, launchd): guided installation, removal, status.
+    #[command(subcommand)]
+    Service(ServiceCommand),
     /// Node status.
     Status,
     /// Your public identity, and the token to hand out to receive a share.
@@ -523,6 +594,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Command::Update => update(cli.json),
+        Command::Service(command) => service_command(&cli, command),
         Command::Recover {
             mnemonic_file,
             passphrase,
@@ -703,6 +775,152 @@ fn client_key_path(cli: &Cli) -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
         .unwrap_or_else(|| PathBuf::from(".config"));
     config.join("amana").join("client.key")
+}
+
+/// `amana service ...`: the questions and the confirmation are here, the rest is in
+/// `amana_app::service`.
+fn service_command(cli: &Cli, command: &ServiceCommand) -> Result<(), Failure> {
+    use amana_app::service::{self, apply, plan, wizard, Scope};
+    use std::io::IsTerminal as _;
+
+    let env = apply::detect_environment()?;
+    let layout_of = |scope| service::Layout::of(env.platform, scope, &env);
+    let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    // The scope of an installed service: the one asked for, or the only one there is.
+    let installed = |args: &ServiceScopeArgs| -> Result<Scope, String> {
+        if args.system {
+            return Ok(Scope::System);
+        }
+        if args.user {
+            return Ok(Scope::User);
+        }
+        let found: Vec<Scope> = [Scope::User, Scope::System]
+            .into_iter()
+            .filter(|s| env.platform == service::Platform::Linux || *s == Scope::User)
+            .filter(|s| layout_of(*s).unit.exists())
+            .collect();
+        match found.as_slice() {
+            [one] => Ok(*one),
+            [] => Err("no amanad service is installed (see `amana service install`)".into()),
+            _ => {
+                Err("both a user and a system service exist: say which (--user or --system)".into())
+            }
+        }
+    };
+    let confirm = |question: &str, assume: bool| -> Result<bool, String> {
+        if assume {
+            Ok(true)
+        } else if terminal {
+            wizard::Ui::confirm(&mut wizard::TerminalUi, question, true)
+        } else {
+            Err("not a terminal: add --yes to go ahead (or --dry-run to only see the plan)".into())
+        }
+    };
+    let run_plan = |plan: &plan::Plan, files_only: bool| -> Result<(), String> {
+        println!("Doing it:");
+        apply::apply(
+            plan,
+            &mut apply::SystemHost,
+            files_only,
+            &mut std::io::stdout(),
+        )?;
+        println!();
+        for note in &plan.notes {
+            println!("- {note}");
+        }
+        Ok(())
+    };
+
+    match command {
+        ServiceCommand::Install(args) => {
+            let passphrase = if let Some(file) = &args.passphrase_file {
+                if !file.is_file() {
+                    return Err(
+                        format!("the passphrase file {} does not exist", file.display()).into(),
+                    );
+                }
+                Some(service::PassphraseSetup::ExistingFile(file.clone()))
+            } else if args.passphrase_stdin {
+                let secret = read_passphrase(&PassphraseSource::Stdin, "", false)?;
+                Some(service::PassphraseSetup::Write(service::Secret::new(
+                    secret,
+                )))
+            } else {
+                None
+            };
+            let answers = wizard::Answers {
+                scope: args
+                    .scope
+                    .system
+                    .then_some(Scope::System)
+                    .or(args.scope.user.then_some(Scope::User)),
+                data_dir: cli.data_dir.clone(),
+                passphrase,
+                create_node: args.create_node.then_some(true),
+                rendezvous: args.rendezvous_url.clone(),
+                relay: args.relay_url.clone(),
+                relay_quic_port: args.relay_udp_port,
+                relay_token: args.relay_token_path.clone().map(service::RelayToken::File),
+                hosting_quota_gib: args.hosting_quota_gib,
+                start: args.no_start.then_some(false),
+                linger: args.linger.then_some(true),
+            };
+            let interactive = terminal && !args.scope.yes;
+            let mut ui = wizard::TerminalUi;
+            let spec = wizard::complete(
+                &env,
+                answers,
+                if interactive { Some(&mut ui) } else { None },
+            )?;
+            let plan = plan::install_plan(&spec)?;
+            println!("\nThis will:\n{}", plan.describe());
+            for step in &plan.steps {
+                if let plan::Step::WriteFile { path, .. } = step {
+                    if path.exists() {
+                        println!("  (replacing the existing {})", path.display());
+                    }
+                }
+            }
+            if args.dry_run {
+                println!("\n(dry run: nothing was changed)");
+                for note in &plan.notes {
+                    println!("- {note}");
+                }
+                return Ok(());
+            }
+            if !confirm("Go ahead?", args.scope.yes)? {
+                return Err("cancelled: nothing was changed".to_string().into());
+            }
+            run_plan(&plan, args.scope.files_only)?;
+        }
+        ServiceCommand::Uninstall(args) => {
+            let scope = installed(args)?;
+            let layout = layout_of(scope);
+            if scope == Scope::System && env.uid != 0 {
+                return Err("removing the system service needs root: run it with sudo"
+                    .to_string()
+                    .into());
+            }
+            let plan = plan::uninstall_plan(env.platform, scope, &layout, env.uid);
+            println!("\nThis will:\n{}", plan.describe());
+            if !confirm("Go ahead?", args.yes)? {
+                return Err("cancelled: nothing was changed".to_string().into());
+            }
+            run_plan(&plan, args.files_only)?;
+        }
+        ServiceCommand::Status(args) => {
+            let scope = installed(args)?;
+            let argv = plan::status_command(env.platform, scope, env.uid);
+            let status = std::process::Command::new(&argv[0])
+                .args(&argv[1..])
+                .status()
+                .map_err(|e| format!("running `{}`: {e}", argv.join(" ")))?;
+            if !status.success() {
+                return Err(format!("`{}` exited with {status}", argv.join(" ")).into());
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `amana update`: one request to GitHub, on demand only.
@@ -1483,7 +1701,8 @@ fn to_request(command: &Command) -> Request {
         Command::Init(_)
         | Command::Recover { .. }
         | Command::Completions { .. }
-        | Command::Update => {
+        | Command::Update
+        | Command::Service(_) => {
             unreachable!("local commands are handled earlier")
         }
     }

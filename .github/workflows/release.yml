@@ -51,8 +51,6 @@ jobs:
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/amana" "target/${{ matrix.target }}/release/amanad" "target/${{ matrix.target }}/release/rendezvous" "$name/"
           cp packaging/service/amanad-service "$name/"
-          cp -r packaging/service "$name/service"
-          rm "$name/service/amanad-service"
           cp README.md LICENSE "$name/"
           tar czf "$name.tar.gz" "$name"
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"

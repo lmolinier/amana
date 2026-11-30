@@ -1980,3 +1980,182 @@ fn quota_show_displays_the_default_the_daemon_really_applies() {
         "{shown}"
     );
 }
+
+/// A directory that looks like an installation of Amana: the binaries the service installer
+/// expects beside `amana` (it is pointed to with `AMANA_BINDIR`), and an empty home.
+struct ServiceSandbox {
+    root: tempfile::TempDir,
+}
+
+impl ServiceSandbox {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(root.path().join("home")).unwrap();
+        for name in ["amanad", "amanad-service"] {
+            fs::write(bin.join(name), "#!/bin/sh\n").unwrap();
+        }
+        Self { root }
+    }
+
+    fn home(&self) -> PathBuf {
+        self.root.path().join("home")
+    }
+
+    fn bin(&self) -> PathBuf {
+        self.root.path().join("bin")
+    }
+
+    fn unit(&self) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            self.home()
+                .join("Library/LaunchAgents/org.amana.amanad.plist")
+        } else {
+            self.home().join(".config/systemd/user/amanad.service")
+        }
+    }
+
+    fn amana(&self, args: &[&str], stdin: Option<&str>) -> Output {
+        use std::io::Write as _;
+        let mut child = Command::new(env!("CARGO_BIN_EXE_amana"))
+            .args(args)
+            .env("HOME", self.home())
+            .env("AMANA_BINDIR", self.bin())
+            .env_remove("AMANA_DATA_DIR")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        if let Some(text) = stdin {
+            input.write_all(text.as_bytes()).unwrap();
+        }
+        drop(input);
+        child.wait_with_output().unwrap()
+    }
+}
+
+#[test]
+fn the_service_installer_shows_its_plan_and_changes_nothing_on_a_dry_run() {
+    let sandbox = ServiceSandbox::new();
+    let out = sandbox.amana(
+        &[
+            "service",
+            "install",
+            "--user",
+            "--yes",
+            "--dry-run",
+            "--rendezvous-url",
+            "https://rdv.example.org",
+            "--hosting-quota-gib",
+            "20",
+        ],
+        None,
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    let shown = stdout(&out);
+    assert!(
+        shown.contains("This will:") && shown.contains("amanad.env"),
+        "{shown}"
+    );
+    assert!(shown.contains("nothing was changed"), "{shown}");
+    assert!(!sandbox.unit().exists());
+    assert!(
+        fs::read_dir(sandbox.home()).unwrap().next().is_none(),
+        "the home is untouched"
+    );
+}
+
+#[test]
+fn the_service_installer_refuses_to_act_without_a_terminal_or_a_yes() {
+    let sandbox = ServiceSandbox::new();
+    let out = sandbox.amana(&["service", "install", "--user"], None);
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("--yes"), "{}", stderr(&out));
+    assert!(!sandbox.unit().exists());
+
+    let out = sandbox.amana(&["service", "install", "--user", "--system"], None);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "the two scopes exclude each other"
+    );
+
+    let out = sandbox.amana(
+        &[
+            "service",
+            "install",
+            "--user",
+            "--yes",
+            "--passphrase-file",
+            "/nonexistent/p",
+        ],
+        None,
+    );
+    assert!(!out.status.success());
+    assert!(stderr(&out).contains("does not exist"), "{}", stderr(&out));
+}
+
+#[test]
+fn the_service_installer_writes_private_files_and_never_prints_the_passphrase() {
+    use std::os::unix::fs::PermissionsExt;
+    let sandbox = ServiceSandbox::new();
+    let data = sandbox.root.path().join("node-data");
+    let out = sandbox.amana(
+        &[
+            "--data-dir",
+            data.to_str().unwrap(),
+            "service",
+            "install",
+            "--user",
+            "--yes",
+            "--files-only",
+            "--passphrase-stdin",
+            "--rendezvous-url",
+            "https://rdv.example.org",
+        ],
+        Some("s3cret passphrase value\n"),
+    );
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!stdout(&out).contains("s3cret") && !stderr(&out).contains("s3cret"));
+
+    let config = sandbox.home().join(".config/amana");
+    let mode = |p: &Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(
+        fs::read_to_string(config.join("passphrase")).unwrap(),
+        "s3cret passphrase value"
+    );
+    assert_eq!(mode(&config.join("passphrase")), 0o600);
+    assert_eq!(mode(&config.join("amanad.env")), 0o600);
+    let env = fs::read_to_string(config.join("amanad.env")).unwrap();
+    assert!(
+        env.contains(&format!("AMANA_DATA_DIR='{}'", data.display())),
+        "{env}"
+    );
+    assert!(
+        env.contains("AMANAD_RENDEZVOUS='https://rdv.example.org'"),
+        "{env}"
+    );
+    assert!(env.contains("AMANAD_PASSPHRASE_FILE="), "{env}");
+    let unit = fs::read_to_string(sandbox.unit()).unwrap();
+    assert!(
+        unit.contains(&format!("{}/amanad-service", sandbox.bin().display())),
+        "{unit}"
+    );
+    // The hint about the data directory is given, since it is not the default one.
+    assert!(stdout(&out).contains("AMANA_DATA_DIR"), "{}", stdout(&out));
+
+    // Removing the service leaves the data, the settings and the passphrase file.
+    let out = sandbox.amana(&["service", "uninstall", "--yes", "--files-only"], None);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(!sandbox.unit().exists());
+    assert!(config.join("passphrase").exists() && config.join("amanad.env").exists());
+    let out = sandbox.amana(&["service", "uninstall", "--yes", "--files-only"], None);
+    assert!(
+        stderr(&out).contains("no amanad service is installed"),
+        "{}",
+        stderr(&out)
+    );
+}

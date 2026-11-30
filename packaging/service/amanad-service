@@ -15,7 +15,7 @@
 # Arguments given to this script are passed to `amanad run`.
 set -eu
 
-config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+config_home="${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}"
 env_file="${AMANAD_ENV_FILE:-$config_home/amana/amanad.env}"
 if [ -r "$env_file" ]; then
   set -a
