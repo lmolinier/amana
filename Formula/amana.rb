@@ -2,35 +2,38 @@
 class Amana < Formula
   desc "Self-hosted, end-to-end encrypted file store shared by a community"
   homepage "https://github.com/lmolinier/amana"
-  version "0.3.1"
+  version "0.3.2"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/lmolinier/amana/releases/download/v0.3.1/amana-v0.3.1-aarch64-apple-darwin.tar.gz"
-      sha256 "0e6fcb3b7424f949abaabd655c301f0dc613979d13d0addbc03699f7516a37b2"
+      url "https://github.com/lmolinier/amana/releases/download/v0.3.2/amana-v0.3.2-aarch64-apple-darwin.tar.gz"
+      sha256 "29c8cc877e3b2e6079d541dab875dfdbfb75b9c7ba444a230d82cb299df72781"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/lmolinier/amana/releases/download/v0.3.1/amana-v0.3.1-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "7f819f92e7ba7630e0eaca1db366bfe733871dbc8348028bb6d4d69ddfd1a76e"
+      url "https://github.com/lmolinier/amana/releases/download/v0.3.2/amana-v0.3.2-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "c07ca80a0b0e1cd9452eec0406175fda95b66f91bec63cdb894d2a3f4f84e97c"
     end
     on_intel do
-      url "https://github.com/lmolinier/amana/releases/download/v0.3.1/amana-v0.3.1-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "b402614caaa1df103971341f3c29ba36d41c0b00d744c079a15699fccb868dec"
+      url "https://github.com/lmolinier/amana/releases/download/v0.3.2/amana-v0.3.2-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "49876425a68b27f7c27f7af97f89b5944518849f3f65d1574dae81dbd6963eb8"
     end
   end
 
   def install
     bin.install "amana", "amanad"
+    generate_completions_from_executable(bin/"amana", "completions", shells: [:bash, :zsh, :fish])
+    generate_completions_from_executable(bin/"amanad", "completions", shells: [:bash, :zsh, :fish])
   end
 
   def caveats
     <<~EOS
       Amana is built for Apple silicon on macOS (and for Linux x86_64 and arm64).
-      Update with: brew upgrade amana
+      Update with: brew upgrade amana ("amana update" tells you when a release is out).
+      Shell completions are installed; restart your shell to use them.
       The daemon (amanad) keeps running the old version until you restart it.
     EOS
   end
@@ -38,5 +41,6 @@ class Amana < Formula
   test do
     assert_match version.to_s, shell_output("#{bin}/amana --version")
     assert_match version.to_s, shell_output("#{bin}/amanad --version")
+    assert_match "update", shell_output("#{bin}/amana completions bash")
   end
 end
