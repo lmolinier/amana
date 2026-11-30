@@ -20,6 +20,9 @@ brew tap lmolinier/amana https://github.com/lmolinier/amana && brew install aman
 curl -fsSL https://raw.githubusercontent.com/lmolinier/amana/main/install.sh | sh
 ```
 
+`amana update` tells you when a newer release exists and how to install it; `amana completions
+<shell>` prints the shell completion script (Homebrew and `install.sh` install it for you).
+
 The rendezvous service and the relay run as containers: see [deploy/](deploy/README.md).
 
 ## Try it

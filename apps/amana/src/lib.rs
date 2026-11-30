@@ -7,6 +7,17 @@ use std::{
 };
 
 pub mod render;
+pub mod update;
+
+/// Prints the completion script of `command` for `shell` on standard output. The script is
+/// built in memory first, so that `| head` (a closed pipe) ends quietly instead of panicking.
+pub fn print_completions(shell: clap_complete::Shell, command: &mut clap::Command) {
+    use std::io::Write as _;
+    let name = command.get_name().to_string();
+    let mut script = Vec::new();
+    clap_complete::generate(shell, command, name, &mut script);
+    let _ = io::stdout().write_all(&script);
+}
 
 /// Data directory: `$AMANA_DATA_DIR`, otherwise `~/.amana`.
 pub fn default_data_dir() -> PathBuf {

@@ -30,7 +30,12 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Unlock the node and serve requests from the CLI and from peers.
-    Run(RunArgs),
+    Run(Box<RunArgs>),
+    /// Print the shell completion script (bash, zsh, fish, elvish or powershell).
+    Completions {
+        /// The shell to generate completions for.
+        shell: clap_complete::Shell,
+    },
 }
 
 #[derive(clap::Args)]
@@ -125,7 +130,11 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let data_dir = cli.data_dir.unwrap_or_else(default_data_dir);
     match cli.command {
-        Command::Run(args) => match run(&data_dir, args) {
+        Command::Completions { shell } => {
+            amana_app::print_completions(shell, &mut <Cli as clap::CommandFactory>::command());
+            ExitCode::SUCCESS
+        }
+        Command::Run(args) => match run(&data_dir, *args) {
             Ok(()) => ExitCode::SUCCESS,
             Err(message) => {
                 eprintln!("amanad: {message}");

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Shell completion**: `amana completions <bash|zsh|fish|elvish|powershell>` and the same for
+  `amanad`. Homebrew installs them; `install.sh` puts bash, zsh and fish files in the right
+  per-user (or system, as root) directory and removes them on `--uninstall`
+  (`--no-completions` to skip).
+- **Update check**: `amana update` compares the running version with the latest release (one
+  request to GitHub, only when you run it) and prints the command that updates this copy:
+  `brew upgrade`, the install script, or `cargo install`, depending on how it was installed.
+  `--json` gives `current`, `latest`, `update_available`, `method` and `command`.
+
 ## 0.3.1 — 2026-11-29
 
 ### Added

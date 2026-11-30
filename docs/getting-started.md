@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/lmolinier/amana/main/install.sh | s
 It installs into `~/.local/bin` (or `/usr/local/bin` as root; `--prefix DIR` to choose). **Run the
 same command again to update**: it does nothing when you are already on the latest release.
 `--check` only says whether an update exists, `--version vX.Y.Z` picks a release, and
-`--uninstall` removes the binaries. After an update, restart `amanad` so that it runs the new
+`--uninstall` removes the binaries and the completions. After an update, restart `amanad` so that it runs the new
 version.
 
 **By hand**: download the archive from the
@@ -66,6 +66,17 @@ cargo install --path apps/amana --locked      # installs `amana` and `amanad`
 ```
 
 Check: `amana --version`.
+
+**Is there a newer release?** `amana update` says so and prints the command that updates *your*
+copy (`brew upgrade amana`, the install script, or `cargo install`). It makes a single request to
+GitHub, only when you run it; nothing is ever checked in the background.
+
+**Shell completion.** Homebrew and `install.sh` set it up. By hand:
+
+```sh
+amana completions zsh > ~/.local/share/zsh/site-functions/_amana     # or bash, fish
+amanad completions zsh > ~/.local/share/zsh/site-functions/_amanad
+```
 
 ```text
 amana 0.1.0

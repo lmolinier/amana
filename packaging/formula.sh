@@ -41,12 +41,15 @@ class Amana < Formula
 
   def install
     bin.install "amana", "amanad"
+    generate_completions_from_executable(bin/"amana", "completions", shells: [:bash, :zsh, :fish])
+    generate_completions_from_executable(bin/"amanad", "completions", shells: [:bash, :zsh, :fish])
   end
 
   def caveats
     <<~EOS
       Amana is built for Apple silicon on macOS (and for Linux x86_64 and arm64).
-      Update with: brew upgrade amana
+      Update with: brew upgrade amana ("amana update" tells you when a release is out).
+      Shell completions are installed; restart your shell to use them.
       The daemon (amanad) keeps running the old version until you restart it.
     EOS
   end
@@ -54,6 +57,7 @@ class Amana < Formula
   test do
     assert_match version.to_s, shell_output("#{bin}/amana --version")
     assert_match version.to_s, shell_output("#{bin}/amanad --version")
+    assert_match "update", shell_output("#{bin}/amana completions bash")
   end
 end
 RUBY

@@ -85,6 +85,13 @@ enum Command {
         #[command(flatten)]
         passphrase: PassphraseArgs,
     },
+    /// Print the shell completion script (bash, zsh, fish, elvish or powershell).
+    Completions {
+        /// The shell to generate completions for.
+        shell: clap_complete::Shell,
+    },
+    /// Check whether a newer release exists, and say how to update.
+    Update,
     /// Node status.
     Status,
     /// Your public identity, and the token to hand out to receive a share.
@@ -511,6 +518,11 @@ fn main() -> ExitCode {
     let data_dir = cli.data_dir.clone().unwrap_or_else(default_data_dir);
     let result = match &cli.command {
         Command::Init(args) => init(&data_dir, args, cli.json),
+        Command::Completions { shell } => {
+            amana_app::print_completions(*shell, &mut <Cli as clap::CommandFactory>::command());
+            Ok(())
+        }
+        Command::Update => update(cli.json),
         Command::Recover {
             mnemonic_file,
             passphrase,
@@ -691,6 +703,20 @@ fn client_key_path(cli: &Cli) -> PathBuf {
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
         .unwrap_or_else(|| PathBuf::from(".config"));
     config.join("amana").join("client.key")
+}
+
+/// `amana update`: one request to GitHub, on demand only.
+fn update(as_json: bool) -> Result<(), Failure> {
+    let exe = std::env::current_exe()
+        .and_then(std::fs::canonicalize)
+        .map_err(|e| format!("cannot locate the running executable: {e}"))?;
+    let report = amana_app::update::check(env!("CARGO_PKG_VERSION"), &exe)?;
+    if as_json {
+        println!("{}", json!(report));
+    } else {
+        print!("{}", report.render());
+    }
+    Ok(())
 }
 
 fn remote_init(cli: &Cli) -> Result<(), Failure> {
@@ -1454,7 +1480,10 @@ fn to_request(command: &Command) -> Request {
         Command::Retention(_) => unreachable!("retention goes through `retention`"),
         Command::Limits(_) => unreachable!("limits go through `limits`"),
         Command::Quota(_) => unreachable!("quotas go through `quota`"),
-        Command::Init(_) | Command::Recover { .. } => {
+        Command::Init(_)
+        | Command::Recover { .. }
+        | Command::Completions { .. }
+        | Command::Update => {
             unreachable!("local commands are handled earlier")
         }
     }

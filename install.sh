@@ -9,6 +9,7 @@
 #   --version vX.Y.Z   install this release instead of the latest
 #   --prefix DIR       where to put the binaries (default: /usr/local/bin as root,
 #                      otherwise ~/.local/bin)
+#   --no-completions   do not install the bash/zsh/fish completion files
 #   --check            only say whether an update is available
 #   --uninstall        remove the binaries (your data, in ~/.amana or wherever you put it, is kept)
 #   --help
@@ -18,10 +19,13 @@
 set -eu
 
 REPO="${AMANA_REPO:-lmolinier/amana}"
+# Only tests change this: the server that stands in for github.com.
+SITE="${AMANA_SITE:-https://github.com}"
 BINARIES="amana amanad"
 version=""
 prefix=""
 mode="install"
+completions=1
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
@@ -38,6 +42,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --version) [ $# -ge 2 ] || die "--version needs a value"; version="$2"; shift 2 ;;
     --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; prefix="$2"; shift 2 ;;
+    --no-completions) completions=0; shift ;;
     --check) mode="check"; shift ;;
     --uninstall) mode="uninstall"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -54,9 +59,29 @@ installed_version() {
   "$prefix/amana" --version 2>/dev/null | awk '{print $2}' | head -n 1
 }
 
+# Where each shell looks for completions: system-wide as root, in the home directory otherwise.
+if [ "$(id -u)" -eq 0 ]; then
+  bash_dir=/usr/share/bash-completion/completions
+  zsh_dir=/usr/local/share/zsh/site-functions
+  fish_dir=/usr/share/fish/vendor_completions.d
+else
+  data="${XDG_DATA_HOME:-$HOME/.local/share}"
+  bash_dir="$data/bash-completion/completions"
+  zsh_dir="$data/zsh/site-functions"
+  fish_dir="${XDG_CONFIG_HOME:-$HOME/.config}/fish/completions"
+fi
+completion_file() { # shell binary
+  case "$1" in
+    bash) printf '%s/%s' "$bash_dir" "$2" ;;
+    zsh) printf '%s/_%s' "$zsh_dir" "$2" ;;
+    fish) printf '%s/%s.fish' "$fish_dir" "$2" ;;
+  esac
+}
+
 if [ "$mode" = "uninstall" ]; then
   for b in $BINARIES; do
     if [ -e "$prefix/$b" ]; then rm -f "$prefix/$b"; say "removed $prefix/$b"; fi
+    for sh in bash zsh fish; do rm -f "$(completion_file "$sh" "$b")"; done
   done
   exit 0
 fi
@@ -80,7 +105,7 @@ esac
 
 if [ -z "$version" ]; then
   # The "latest" redirect avoids the API (and its rate limit).
-  url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest") \
+  url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$SITE/$REPO/releases/latest") \
     || die "cannot reach GitHub"
   version="${url##*/}"
   case "$version" in v[0-9]*) ;; *) die "no release found for $REPO" ;; esac
@@ -99,7 +124,7 @@ if [ "$mode" = "check" ]; then
 fi
 
 archive="amana-$version-$target.tar.gz"
-base="https://github.com/$REPO/releases/download/$version"
+base="$SITE/$REPO/releases/download/$version"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 
@@ -120,6 +145,22 @@ for b in $BINARIES; do
   # failure never leaves a half-written executable.
   cp "$dir/$b" "$prefix/.$b.new" && chmod 755 "$prefix/.$b.new" && mv -f "$prefix/.$b.new" "$prefix/$b"
 done
+
+# Completions come from the binary just installed, so they always match its commands. A
+# failure here (read-only home, older release without the command) never fails the install.
+if [ "$completions" -eq 1 ]; then
+  for b in $BINARIES; do
+    for sh in bash zsh fish; do
+      file=$(completion_file "$sh" "$b")
+      if mkdir -p "$(dirname "$file")" 2>/dev/null \
+        && "$prefix/$b" completions "$sh" > "$work/completion" 2>/dev/null \
+        && cp "$work/completion" "$file" 2>/dev/null; then :; else rm -f "$file" 2>/dev/null || true; fi
+    done
+  done
+  if [ -f "$(completion_file zsh amana)" ]; then
+    say "zsh: make sure $zsh_dir is in your fpath (before compinit) to use the completions."
+  fi
+fi
 
 if [ -n "$current" ]; then say "Updated amana $current -> $wanted in $prefix."; else say "Installed amana $wanted in $prefix."; fi
 case ":$PATH:" in

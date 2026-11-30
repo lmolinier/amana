@@ -1870,3 +1870,33 @@ fn a_remote_client_reads_and_writes_through_the_control_channel() {
     node.json(&["remote", "revoke", &key[..16]]);
     assert!(!remote(&["status"]).status.success());
 }
+
+#[test]
+fn completion_scripts_are_generated_for_both_binaries_and_every_shell() {
+    for (bin, name) in [
+        (env!("CARGO_BIN_EXE_amana"), "amana"),
+        (env!("CARGO_BIN_EXE_amanad"), "amanad"),
+    ] {
+        for shell in ["bash", "zsh", "fish", "elvish", "powershell"] {
+            let out = Command::new(bin)
+                .args(["completions", shell])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{name} completions {shell}");
+            let script = String::from_utf8(out.stdout).unwrap();
+            assert!(script.contains(name), "{name} {shell}: names the command");
+            // A real subcommand shows that the script knows the command tree.
+            let known = if name == "amana" { "update" } else { "run" };
+            assert!(script.contains(known), "{name} {shell}: knows `{known}`");
+        }
+    }
+    let refused = Command::new(env!("CARGO_BIN_EXE_amana"))
+        .args(["completions", "tcsh"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        refused.status.code(),
+        Some(2),
+        "an unknown shell is a usage error"
+    );
+}
