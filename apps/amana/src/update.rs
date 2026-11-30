@@ -198,10 +198,12 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         std::thread::spawn(move || {
-            for stream in listener.incoming().take(2) {
+            for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
                 // Read the whole request head before answering: closing a socket that still
-                // has unread data resets the connection, and the client sees an error.
+                // has unread data resets the connection, and the client sees an error. Every
+                // reply says `Connection: close`: the client must not try to reuse a socket
+                // that this server is about to close (it follows the redirect on a new one).
                 let mut request = Vec::new();
                 let mut buf = [0u8; 1024];
                 while !request.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -214,10 +216,11 @@ mod tests {
                 let request = String::from_utf8_lossy(&request);
                 let reply = if request.starts_with("GET /releases/latest") {
                     format!(
-                        "HTTP/1.1 302 Found\r\nLocation: {tag_path}\r\nContent-Length: 0\r\n\r\n"
+                        "HTTP/1.1 302 Found\r\nLocation: {tag_path}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                     )
                 } else {
-                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_string()
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                        .to_string()
                 };
                 stream.write_all(reply.as_bytes()).unwrap();
             }
