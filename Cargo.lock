@@ -54,7 +54,7 @@ dependencies = [
 
 [[package]]
 name = "amana"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-client",
  "amana-node",
@@ -73,7 +73,7 @@ dependencies = [
 
 [[package]]
 name = "amana-client"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-community",
  "amana-crypto",
@@ -94,7 +94,7 @@ dependencies = [
 
 [[package]]
 name = "amana-community"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-crypto",
  "amana-identity",
@@ -106,7 +106,7 @@ dependencies = [
 
 [[package]]
 name = "amana-crypto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "amana-identity"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-crypto",
  "amana-shared-kernel",
@@ -139,7 +139,7 @@ dependencies = [
 
 [[package]]
 name = "amana-library"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-crypto",
  "amana-identity",
@@ -154,7 +154,7 @@ dependencies = [
 
 [[package]]
 name = "amana-net"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-community",
  "amana-crypto",
@@ -176,14 +176,14 @@ dependencies = [
 
 [[package]]
 name = "amana-netsim"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "amana-node"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-community",
  "amana-crypto",
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "amana-remote"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-community",
  "amana-identity",
@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "amana-rendezvous"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-identity",
  "amana-rendezvous-proto",
@@ -241,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "amana-rendezvous-client"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-crypto",
  "amana-identity",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "amana-rendezvous-proto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-crypto",
  "amana-identity",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "amana-rendezvous-server"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-identity",
  "amana-rendezvous",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "amana-shared-kernel"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "postcard",
  "serde",
@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "amana-storage"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-crypto",
  "hex",
@@ -306,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "amana-store-fs"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "amana-crypto",
  "amana-storage",
