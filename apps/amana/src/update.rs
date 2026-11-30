@@ -200,9 +200,18 @@ mod tests {
         std::thread::spawn(move || {
             for stream in listener.incoming().take(2) {
                 let mut stream = stream.unwrap();
+                // Read the whole request head before answering: closing a socket that still
+                // has unread data resets the connection, and the client sees an error.
+                let mut request = Vec::new();
                 let mut buf = [0u8; 1024];
-                let n = stream.read(&mut buf).unwrap();
-                let request = String::from_utf8_lossy(&buf[..n]);
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = stream.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buf[..n]);
+                }
+                let request = String::from_utf8_lossy(&request);
                 let reply = if request.starts_with("GET /releases/latest") {
                     format!(
                         "HTTP/1.1 302 Found\r\nLocation: {tag_path}\r\nContent-Length: 0\r\n\r\n"
