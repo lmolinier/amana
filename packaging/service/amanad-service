@@ -1,0 +1,43 @@
+#!/bin/sh
+# Starts amanad for a service manager (systemd, launchd, Homebrew services), so that all of them
+# are configured the same way.
+#
+# Configuration, in this order (the first that applies):
+#   $AMANAD_ENV_FILE, else ~/.config/amana/amanad.env   shell syntax, one KEY=value per line
+#       AMANAD_RENDEZVOUS=https://rendezvous.example.org
+#       AMANAD_RELAY=https://relay.example.org:8443
+#       AMANAD_RELAY_TOKEN_FILE=/home/me/.config/amana/relay-token
+#       AMANA_DATA_DIR=/srv/amana           (default: ~/.amana)
+#     Every `amanad run` option has its AMANAD_* variable: see `amanad run --help`.
+#   AMANAD_PASSPHRASE_FILE, default ~/.config/amana/passphrase: the node's passphrase (first
+#       line). Keep it readable by you only (chmod 600): whoever reads it can unlock the node.
+#
+# Arguments given to this script are passed to `amanad run`.
+set -eu
+
+config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+env_file="${AMANAD_ENV_FILE:-$config_home/amana/amanad.env}"
+if [ -r "$env_file" ]; then
+  set -a
+  # shellcheck disable=SC1090
+  . "$env_file"
+  set +a
+fi
+
+passphrase="${AMANAD_PASSPHRASE_FILE:-$config_home/amana/passphrase}"
+if [ ! -r "$passphrase" ]; then
+  echo "amanad-service: no passphrase file at $passphrase" >&2
+  echo "Create it (the node's passphrase on one line), readable by you only:" >&2
+  echo "  mkdir -p \"$(dirname "$passphrase")\" && umask 077 && cat > \"$passphrase\"" >&2
+  exit 78 # EX_CONFIG: a service manager must not restart in a loop
+fi
+# shellcheck disable=SC2012 # only the mode string is read
+perms=$(ls -ld "$passphrase" | cut -c5-10)
+if [ "$perms" != "------" ]; then
+  echo "amanad-service: warning: $passphrase is readable by other users (chmod 600 it)" >&2
+fi
+export AMANAD_PASSPHRASE_FILE="$passphrase"
+
+here=$(dirname "$0")
+if [ -x "$here/amanad" ]; then amanad="$here/amanad"; else amanad=amanad; fi
+exec "$amanad" run "$@"

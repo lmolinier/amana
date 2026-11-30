@@ -40,9 +40,16 @@ class Amana < Formula
   end
 
   def install
-    bin.install "amana", "amanad"
+    bin.install "amana", "amanad", "amanad-service"
     generate_completions_from_executable(bin/"amana", "completions", shells: [:bash, :zsh, :fish])
     generate_completions_from_executable(bin/"amanad", "completions", shells: [:bash, :zsh, :fish])
+  end
+
+  service do
+    run [opt_bin/"amanad-service"]
+    keep_alive crashed: true
+    log_path var/"log/amanad.log"
+    error_log_path var/"log/amanad.log"
   end
 
   def caveats
@@ -50,6 +57,11 @@ class Amana < Formula
       Amana is built for Apple silicon on macOS (and for Linux x86_64 and arm64).
       Update with: brew upgrade amana ("amana update" tells you when a release is out).
       Shell completions are installed; restart your shell to use them.
+
+      To run the daemon as a service (after an upgrade: brew services restart amana):
+        1. put the node's passphrase in ~/.config/amana/passphrase (chmod 600)
+        2. brew services start amana
+      Options (relay, rendezvous, data directory...) go in ~/.config/amana/amanad.env
       The daemon (amanad) keeps running the old version until you restart it.
     EOS
   end

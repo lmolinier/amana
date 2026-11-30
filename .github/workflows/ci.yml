@@ -70,7 +70,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Shell scripts
-        run: shellcheck install.sh packaging/formula.sh deploy/*.sh
+        run: shellcheck install.sh packaging/*.sh packaging/service/amanad-service deploy/*.sh
       - name: The formula generator produces valid Ruby
         run: |
           printf '%s  amana-v9.9.9-%s.tar.gz\n' $(printf 'a%.0s' $(seq 64)) aarch64-apple-darwin \
@@ -79,8 +79,20 @@ jobs:
           packaging/formula.sh v9.9.9 "$RUNNER_TEMP/sums" > "$RUNNER_TEMP/amana.rb"
           ruby -c "$RUNNER_TEMP/amana.rb"
           ruby -c Formula/amana.rb
-      - name: The install script runs (check only)
-        run: sh install.sh --check --prefix "$RUNNER_TEMP/bin"
-      - name: The compose file is valid
-        working-directory: deploy
-        run: docker compose --env-file test/test.env config -q
+      - name: The install script, end to end, against a fake release
+        run: packaging/test-install.sh
+      - name: The service files are valid
+        run: |
+          python3 - <<'PY'
+          import plistlib
+          text = open("packaging/service/org.amana.amanad.plist").read()
+          plistlib.loads(text.replace("@BINDIR@", "/usr/local/bin").replace("@HOME@", "/home/x").encode())
+          PY
+          mkdir -p "$RUNNER_TEMP/svc"
+          printf '#!/bin/sh\n' > "$RUNNER_TEMP/svc/amanad-service" && chmod +x "$RUNNER_TEMP/svc/amanad-service"
+          sed "s|@BINDIR@|$RUNNER_TEMP/svc|" packaging/service/amanad.service > "$RUNNER_TEMP/svc/amanad.service"
+          systemd-analyze --user verify "$RUNNER_TEMP/svc/amanad.service"
+      - name: The compose files are valid
+        run: |
+          (cd deploy && docker compose --env-file test/test.env config -q)
+          (cd deploy/daemon && printf x > "$RUNNER_TEMP/pass" && AMANA_PASSPHRASE_FILE="$RUNNER_TEMP/pass" docker compose config -q)

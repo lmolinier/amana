@@ -634,7 +634,11 @@ pub fn render_reply(reply: &Reply) -> Rendered {
             o!(
                 out,
                 "Per member hosted:  {}",
-                limit(q.hosting_member, "50.0 GiB (default)")
+                match (q.hosting_member, q.hosting_member_effective) {
+                    (Some(set), _) => human_size(set),
+                    (None, Some(default)) => format!("{} (default)", human_size(default)),
+                    (None, None) => "default".to_string(),
+                }
             );
             o!(
                 out,

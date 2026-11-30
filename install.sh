@@ -14,6 +14,9 @@
 #   --no-completions   do not set up shell completions (by default the bash, zsh and fish files
 #                      are installed and, for a non-root install, a marked block is added to
 #                      ~/.zshrc and ~/.bashrc so that they are loaded; --uninstall removes it)
+#   --service          also install the daemon as a user service (systemd on Linux, launchd on
+#                      macOS) from the release; it is never started for you: it needs the
+#                      node's passphrase in a file first (the script tells you how)
 #   --check            only say whether an update is available
 #   --uninstall        remove the binaries (your data, in ~/.amana or wherever you put it, is kept)
 #   --help
@@ -31,6 +34,7 @@ prefix=""
 mode="install"
 completions=1
 force=0
+service=0
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
@@ -49,6 +53,7 @@ while [ $# -gt 0 ]; do
     --prefix) [ $# -ge 2 ] || die "--prefix needs a value"; prefix="$2"; shift 2 ;;
     --no-completions) completions=0; shift ;;
     --force) force=1; shift ;;
+    --service) service=1; shift ;;
     --check) mode="check"; shift ;;
     --uninstall) mode="uninstall"; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -104,8 +109,68 @@ zshrc="${ZDOTDIR:-$HOME}/.zshrc"
 bashrc="$HOME/.bashrc"
 [ -f "$bashrc" ] || bashrc="$HOME/.bash_profile"
 
+# The daemon as a user service (systemd user unit, or launchd agent on macOS).
+uid=$(id -u)
+if [ "$(uname -s)" = Darwin ]; then
+  unit_src="org.amana.amanad.plist"
+  unit_file="$HOME/Library/LaunchAgents/org.amana.amanad.plist"
+else
+  unit_src="amanad.service"
+  unit_file="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/amanad.service"
+fi
+service_installed() { [ -f "$unit_file" ]; }
+service_active() {
+  if [ "$(uname -s)" = Darwin ]; then
+    launchctl print "gui/$uid/org.amana.amanad" >/dev/null 2>&1
+  else
+    command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet amanad 2>/dev/null
+  fi
+}
+service_restart() {
+  if [ "$(uname -s)" = Darwin ]; then
+    launchctl kickstart -k "gui/$uid/org.amana.amanad"
+  else
+    systemctl --user restart amanad
+  fi
+}
+service_remove() {
+  service_installed || return 0
+  if [ "$(uname -s)" = Darwin ]; then
+    launchctl bootout "gui/$uid/org.amana.amanad" >/dev/null 2>&1 || true
+  elif command -v systemctl >/dev/null 2>&1; then
+    systemctl --user disable --now amanad >/dev/null 2>&1 || true
+  fi
+  rm -f "$unit_file"
+  if [ "$(uname -s)" != Darwin ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+  fi
+  say "removed the service ($unit_file)"
+}
+# Installs the unit shipped in the archive ($1 = its directory), pointing at $prefix.
+service_install() {
+  [ "$uid" -ne 0 ] || die "--service installs a *user* service: run it as the user who owns the node, not as root"
+  [ -f "$1/service/$unit_src" ] || die "this release has no service files (needs a newer release)"
+  mkdir -p "$(dirname "$unit_file")"
+  sed -e "s|@BINDIR@|$prefix|g" -e "s|@HOME@|$HOME|g" "$1/service/$unit_src" > "$unit_file"
+  [ "$(uname -s)" = Darwin ] && mkdir -p "$HOME/Library/Logs"
+  say "Installed the service: $unit_file"
+  pass="${XDG_CONFIG_HOME:-$HOME/.config}/amana/passphrase"
+  say "To start it:"
+  say "  1. put the node's passphrase in $pass (chmod 600: whoever reads it can unlock the node)"
+  if [ "$(uname -s)" = Darwin ]; then
+    say "  2. launchctl bootstrap gui/$uid $unit_file"
+  else
+    command -v systemctl >/dev/null 2>&1 && systemctl --user daemon-reload >/dev/null 2>&1 || true
+    say "  2. systemctl --user enable --now amanad"
+    say "  3. loginctl enable-linger \"\$USER\"   (keeps it running when you are logged out)"
+  fi
+  say "Options (relay, rendezvous, data directory...) go in ~/.config/amana/amanad.env"
+}
+
 if [ "$mode" = "uninstall" ]; then
+  service_remove
   if [ "$(id -u)" -ne 0 ]; then rc_remove "$zshrc"; rc_remove "$HOME/.bashrc"; rc_remove "$HOME/.bash_profile"; fi
+  rm -f "$prefix/amanad-service"
   for b in $BINARIES; do
     if [ -e "$prefix/$b" ]; then rm -f "$prefix/$b"; say "removed $prefix/$b"; fi
     for sh in bash zsh fish; do rm -f "$(completion_file "$sh" "$b")"; done
@@ -176,7 +241,7 @@ RC
   rm -f "$tmp"
 }
 
-if [ "$current" = "$wanted" ] && { [ "$force" -eq 0 ] || [ "$mode" = check ]; }; then
+if [ "$current" = "$wanted" ] && { { [ "$force" -eq 0 ] && [ "$service" -eq 0 ]; } || [ "$mode" = check ]; }; then
   say "amana $current is already installed in $prefix: up to date."
   [ "$mode" = "install" ] && setup_completions
   exit 0
@@ -209,7 +274,14 @@ for b in $BINARIES; do
   cp "$dir/$b" "$prefix/.$b.new" && chmod 755 "$prefix/.$b.new" && mv -f "$prefix/.$b.new" "$prefix/$b"
 done
 
+# The service script is optional: releases before it was added do not have one.
+if [ -f "$dir/amanad-service" ]; then
+  cp "$dir/amanad-service" "$prefix/.amanad-service.new" && chmod 755 "$prefix/.amanad-service.new" \
+    && mv -f "$prefix/.amanad-service.new" "$prefix/amanad-service"
+fi
+
 setup_completions
+[ "$service" -eq 0 ] || service_install "$dir"
 
 if [ "$current" = "$wanted" ]; then say "Reinstalled amana $wanted in $prefix."
 elif [ -n "$current" ]; then say "Updated amana $current -> $wanted in $prefix."; else say "Installed amana $wanted in $prefix."; fi
@@ -217,7 +289,10 @@ case ":$PATH:" in
   *":$prefix:"*) ;;
   *) say "Note: $prefix is not in your PATH. Add: export PATH=\"$prefix:\$PATH\"" ;;
 esac
-if command -v pgrep >/dev/null 2>&1 && pgrep -x amanad >/dev/null 2>&1; then
+if service_installed && service_active; then
+  # The daemon keeps running the old binary until it restarts: the service manager does it.
+  if service_restart; then say "Restarted the amanad service on the new version."; else say "Could not restart the amanad service: restart it yourself."; fi
+elif command -v pgrep >/dev/null 2>&1 && pgrep -x amanad >/dev/null 2>&1; then
   say "amanad is running: restart it to use the new version."
 fi
 say "Check: $prefix/amana --version"

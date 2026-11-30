@@ -4,6 +4,7 @@ name: Images
 #
 #   ghcr.io/<owner>/amana-rendezvous   the rendezvous service
 #   ghcr.io/<owner>/amana-relay        the NAT traversal relay (iroh-relay, pinned version)
+#   ghcr.io/<owner>/amana-daemon       the node: `amanad` and `amana` (deploy/daemon/compose.yaml)
 #
 # Published for linux/amd64 and linux/arm64 on every `vX.Y.Z` tag. Each architecture is built
 # natively (no emulation) and the two are merged into one multi-architecture tag.
@@ -34,6 +35,7 @@ jobs:
         service:
           - { name: rendezvous, dockerfile: deploy/rendezvous.Dockerfile }
           - { name: relay, dockerfile: deploy/relay.Dockerfile }
+          - { name: daemon, dockerfile: deploy/daemon.Dockerfile }
         platform:
           - { arch: amd64, os: ubuntu-latest }
           - { arch: arm64, os: ubuntu-24.04-arm }
@@ -83,7 +85,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        service: [rendezvous, relay]
+        service: [rendezvous, relay, daemon]
     steps:
       - name: Image name
         run: echo "IMAGE=${REGISTRY}/${GITHUB_REPOSITORY_OWNER,,}/amana-${{ matrix.service }}" >> "$GITHUB_ENV"

@@ -1900,3 +1900,83 @@ fn completion_scripts_are_generated_for_both_binaries_and_every_shell() {
         "an unknown shell is a usage error"
     );
 }
+
+#[test]
+fn the_daemon_stops_cleanly_on_sigterm_and_sigint() {
+    for signal in ["TERM", "INT"] {
+        let env = Env::new();
+        env.init();
+        let mut daemon = env.start_daemon(&env.file("pass"));
+        let pid = daemon.0.as_ref().unwrap().id().to_string();
+        let sent = Command::new("kill")
+            .args([&format!("-{signal}"), &pid])
+            .status()
+            .unwrap();
+        assert!(sent.success());
+        assert!(
+            daemon.wait_exit(),
+            "SIG{signal}: the daemon must exit with success"
+        );
+        assert!(
+            !env.data().join("run/amanad.sock").exists(),
+            "SIG{signal}: the socket must be removed"
+        );
+    }
+}
+
+#[test]
+fn the_daemon_is_configured_from_the_environment() {
+    let env = Env::new();
+    env.init();
+    // No flag but `run`: the passphrase file and the listening address come from AMANAD_*.
+    let child = Command::new(env!("CARGO_BIN_EXE_amanad"))
+        .arg("--data-dir")
+        .arg(env.data())
+        .arg("run")
+        .env("AMANAD_PASSPHRASE_FILE", env.file("pass"))
+        .env("AMANAD_LISTEN", "127.0.0.1:0")
+        .env("AMANAD_NO_PORTMAP", "true")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let daemon = Daemon(Some(child), env.data());
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !env.amana(&["status"]).status.success() {
+        assert!(
+            Instant::now() < deadline,
+            "the daemon did not start from its environment"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    let net = env.json(&["net", "info"]);
+    assert!(
+        net.to_string().contains("127.0.0.1"),
+        "listening where AMANAD_LISTEN said: {net}"
+    );
+    drop(daemon);
+}
+
+#[test]
+fn quota_show_displays_the_default_the_daemon_really_applies() {
+    let env = Env::new();
+    env.init();
+    let _daemon = env.start_daemon_with(
+        &env.file("pass"),
+        &["--no-network", "--hosting-quota-gib", "7"],
+    );
+    let shown = stdout(&env.amana(&["quota", "show"]));
+    assert!(
+        shown.contains("7.0 GiB (default)"),
+        "the flag's value must be shown, not a fixed 50 GiB:\n{shown}"
+    );
+    assert!(env
+        .amana(&["quota", "set", "--hosting-member", "2GiB"])
+        .status
+        .success());
+    let shown = stdout(&env.amana(&["quota", "show"]));
+    assert!(
+        shown.contains("2.0 GiB") && !shown.contains("(default)"),
+        "{shown}"
+    );
+}

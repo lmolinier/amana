@@ -366,9 +366,37 @@ reboots unless you give it the passphrase. Two choices:
 
 - **Safer:** start it yourself after each reboot (`tmux new -d 'amanad run'`, then
   `tmux attach` to type the passphrase).
-- **More convenient:** `amanad run --passphrase-file /path/to/passphrase` with a file readable only
-  by you (`chmod 600`). Anyone who can read that file and your disk can then unlock the node: it is
-  a trade-off you accept, not a protection.
+- **More convenient:** give it a passphrase file readable only by you (`chmod 600`). Anyone who
+  can read that file and your disk can then unlock the node: it is a trade-off you accept, not a
+  protection.
+
+For the second choice, let a service manager run it. All of them start `amanad-service`, which
+reads the passphrase from `~/.config/amana/passphrase` and the options from
+`~/.config/amana/amanad.env` (`KEY=value` lines: every `amanad run` option has an `AMANAD_*`
+variable, for example `AMANAD_RELAY=https://relay.example.org:8443`, and `AMANA_DATA_DIR` moves the
+data):
+
+```sh
+mkdir -p ~/.config/amana && (umask 077; cat > ~/.config/amana/passphrase)   # type it, Ctrl-D
+```
+
+- **Homebrew** (macOS and Linux): `brew services start amana`; after an upgrade,
+  `brew services restart amana`.
+- **systemd** (Linux): `install.sh --service` installs a *user* unit, then
+  `systemctl --user enable --now amanad` and, to keep it running when you are logged out,
+  `loginctl enable-linger "$USER"`. Logs: `journalctl --user -u amanad`.
+- **launchd** (macOS without Homebrew): `install.sh --service`, then
+  `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/org.amana.amanad.plist`. Logs:
+  `~/Library/Logs/amanad.log`.
+
+Nothing is ever started for you. The daemon stops cleanly on SIGTERM (what the service managers
+and `docker stop` send), and `install.sh` restarts the service itself when it updates Amana.
+
+**In a container** (a NAS, a server): the `amana-daemon` image holds `amanad` and `amana`.
+`deploy/daemon/compose.yaml` runs it with host networking, your data in a bind mount and the
+passphrase as a Docker secret; its header lists the three commands (create the node, write the
+passphrase file, `docker compose up -d`). Use the native install on macOS: Docker Desktop has no
+real host networking, which Amana needs for direct connections and family accounts.
 
 ## 9. Day to day
 

@@ -1,0 +1,46 @@
+# An Amana node (daemon + CLI) in a container, typically on a NAS.
+#
+#   mkdir data && sudo chown 10003 data           # the container runs as uid 10003
+#   cp .env.example .env                          # then edit (relay, rendezvous...), optional
+#   # 1. Create the node once (prompts for a passphrase, prints the 24 recovery words):
+#   docker compose run --rm -it --entrypoint amana amanad init
+#   # 2. Give the daemon the passphrase (a file only you can read), then start it:
+#   (umask 077; printf '%s' 'your passphrase' > passphrase)
+#   docker compose up -d
+#   # 3. Use the CLI inside the container:
+#   docker compose exec amanad amana status
+#
+# AMANA_VERSION pins the image (default: latest); AMANA_REGISTRY points to another registry.
+name: amana-daemon
+
+services:
+  amanad:
+    image: ${AMANA_REGISTRY:-ghcr.io/lmolinier}/amana-daemon:${AMANA_VERSION:-latest}
+    build:
+      context: ../..
+      dockerfile: deploy/daemon.Dockerfile
+    restart: unless-stopped
+    # Host networking: Amana reaches other members directly (QUIC over UDP, with NAT hole
+    # punching and local discovery), and family accounts listen on ports chosen at run time,
+    # which cannot be published one by one. On Docker Desktop (macOS, Windows) there is no real
+    # host networking: run the daemon natively there (brew, install.sh).
+    # Without host networking only the node's own port can be published ("7653:7653/udp"),
+    # and family accounts are then reachable through the relay only.
+    network_mode: host
+    stop_grace_period: 30s   # SIGTERM is a clean stop
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      # A bind mount on the disk that holds the data: quotas and the free-space reserve are
+      # measured on the file system the node writes to.
+      - ${AMANA_DATA:-./data}:/data
+    secrets: [amana_passphrase]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+
+secrets:
+  amana_passphrase:
+    file: ${AMANA_PASSPHRASE_FILE:-./passphrase}

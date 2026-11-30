@@ -1,0 +1,30 @@
+# systemd user service for the Amana daemon. `install.sh --service` installs it as
+# ~/.config/systemd/user/amanad.service (with @BINDIR@ replaced).
+#
+#   1. Put the node's passphrase in ~/.config/amana/passphrase (chmod 600).
+#   2. systemctl --user enable --now amanad
+#   3. loginctl enable-linger "$USER"      # keep it running when you are not logged in
+#
+# Options go in ~/.config/amana/amanad.env (see amanad-service); logs: journalctl --user -u amanad
+[Unit]
+Description=Amana node daemon
+Documentation=https://github.com/lmolinier/amana
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=@BINDIR@/amanad-service
+# SIGTERM is a clean stop (accounts and network stopped, socket removed).
+KillSignal=SIGTERM
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=10
+# 78: no passphrase file yet, restarting would not help.
+RestartPreventExitStatus=78
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=default.target

@@ -4,11 +4,32 @@
 
 ### Added
 
+- **Run the daemon as a service**: `amanad-service` (shipped in the release archive, installed by
+  Homebrew and `install.sh`) starts `amanad` for any service manager, reading the passphrase from
+  `~/.config/amana/passphrase` and options from `~/.config/amana/amanad.env`. Provided: a systemd
+  user unit and a launchd agent (`install.sh --service`, never started for you), and a Homebrew
+  `service` block (`brew services start amana`). `install.sh` restarts a running service when it
+  updates Amana, and `--uninstall` removes it.
+- **`amanad` reads `AMANAD_*` environment variables** for every `run` option
+  (`AMANAD_PASSPHRASE_FILE`, `AMANAD_RELAY`, `AMANAD_RENDEZVOUS`, `AMANAD_LISTEN`...; lists are
+  comma-separated), so services and containers need no command line. A flag still wins.
+- **`amana-daemon` container image** (`ghcr.io/lmolinier/amana-daemon`, linux/amd64 and arm64) with
+  `amanad` and `amana`, and `deploy/daemon/compose.yaml`: host networking, a bind-mounted data
+  directory, the passphrase as a Docker secret, read-only root file system, no capabilities.
+
 - `install.sh --force` reinstalls even when the installed version is current (repairs a damaged
   install).
 
 ### Changed
 
+- **`amanad` stops cleanly on SIGTERM and SIGINT** (accounts and network stopped, socket removed),
+  like `amana stop`. Before, a signal killed it outright, and as a container's first process it
+  ignored SIGTERM, so `docker stop` waited for the kill.
+- **`amana quota show` (and the replies to `quota set`, `account quota`) show the default that
+  really applies** to members without a quota of their own. They always printed "50.0 GiB
+  (default)", even when `--hosting-quota-gib` (or `AMANAD_HOSTING_QUOTA_GIB`) had changed it. The
+  limit enforced was right; only the display was wrong. The reply gains a `hosting_member_effective`
+  field, which is never stored.
 - `install.sh` now makes completion work at once: besides writing the bash, zsh and fish files it
   adds a marked block to `~/.zshrc` and `~/.bashrc` (replaced on update, removed by
   `--uninstall`), also when it is re-run on an up-to-date install. `--no-completions` skips it.

@@ -453,7 +453,14 @@ fn quota_usage_and_account_requests_go_through_the_dispatcher() {
     let Reply::Quota(policy) = ok(a, Request::QuotaGet) else {
         panic!()
     };
-    assert_eq!(policy, amana_node::QuotaPolicy::default());
+    // Nothing is set, and the reply says what members get by default (50 GiB).
+    assert_eq!(
+        policy,
+        amana_node::QuotaPolicy {
+            hosting_member_effective: Some(50 << 30),
+            ..amana_node::QuotaPolicy::default()
+        }
+    );
     let Reply::Quota(policy) = ok(
         a,
         Request::QuotaUpdate {

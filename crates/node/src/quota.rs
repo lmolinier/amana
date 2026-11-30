@@ -57,6 +57,10 @@ pub struct QuotaPolicy {
     /// Free disk space that hosting must leave (set on the administrator's node).
     #[serde(default)]
     pub min_free: Option<u64>,
+    /// What each member really gets: `hosting_member` when set, otherwise the daemon's default
+    /// (50 GiB, or `--hosting-quota-gib`). Filled in the replies only, never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosting_member_effective: Option<u64>,
 }
 
 impl QuotaPolicy {
@@ -306,7 +310,19 @@ impl Node {
     }
 
     pub fn quota_policy(&self) -> QuotaPolicy {
-        self.quotas.lock().expect("quota lock").clone()
+        let policy = self.quotas.lock().expect("quota lock").clone();
+        self.with_effective(policy)
+    }
+
+    /// The policy as shown to a person: with the default that applies to members that have no
+    /// quota of their own.
+    fn with_effective(&self, mut policy: QuotaPolicy) -> QuotaPolicy {
+        policy.hosting_member_effective = Some(
+            policy
+                .hosting_member
+                .unwrap_or_else(|| self.hosting_default.load(Ordering::SeqCst)),
+        );
+        policy
     }
 
     /// Replaces the quotas (validated, saved, applied at once).
@@ -371,12 +387,14 @@ impl Node {
                     "the pool limits belong to the administrator's node".into(),
                 ));
             }
+            // Whatever the caller sent, the derived field is never stored.
+            next.hosting_member_effective = None;
             config_file::save(self.dir(), QUOTA_FILE, &next)?;
             *guard = next.clone();
             next
         };
         self.apply_quotas();
-        Ok(saved)
+        Ok(self.with_effective(saved))
     }
 
     /// Bytes this node stores for itself, measured at most every [`STORED_TTL`].
@@ -628,6 +646,45 @@ mod tests {
             })
             .is_err());
         assert_eq!(reopened.quota_policy(), policy);
+    }
+
+    #[test]
+    fn the_policy_shown_carries_the_default_that_really_applies_but_never_stores_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let node = node(dir.path());
+        let gib = 1u64 << 30;
+        // No flag, no quota: the built-in 50 GiB.
+        assert_eq!(node.quota_policy().hosting_member, None);
+        assert_eq!(node.quota_policy().hosting_member_effective, Some(50 * gib));
+        // The start-up default (`--hosting-quota-gib`) is what is shown while no quota is set.
+        node.set_hosting_quota(7 * gib);
+        assert_eq!(node.quota_policy().hosting_member_effective, Some(7 * gib));
+        // A quota replaces it, and the reply to the change says so.
+        let reply = node
+            .quota_update(QuotaUpdate {
+                hosting_member: Change::Set(3 * gib),
+                ..QuotaUpdate::default()
+            })
+            .unwrap();
+        assert_eq!(reply.hosting_member_effective, Some(3 * gib));
+        // The derived value is not written to disk, even if a caller sends it back.
+        node.quota_set(QuotaPolicy {
+            hosting_member_effective: Some(1),
+            ..node.quota_policy()
+        })
+        .unwrap();
+        assert_eq!(
+            node.quotas.lock().unwrap().hosting_member_effective,
+            None,
+            "the stored policy has no derived field"
+        );
+        drop(node);
+        let reopened = Node::open(dir.path(), "correct horse battery").unwrap();
+        assert_eq!(
+            reopened.quotas.lock().unwrap().hosting_member_effective,
+            None,
+            "nor does what was written to disk"
+        );
     }
 
     #[test]

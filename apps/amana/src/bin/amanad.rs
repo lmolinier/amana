@@ -38,85 +38,89 @@ enum Command {
     },
 }
 
+/// Every option also reads an `AMANAD_*` environment variable (named after the flag:
+/// `--relay-token-file` is `AMANAD_RELAY_TOKEN_FILE`; lists are comma-separated), so
+/// that systemd, launchd and containers can configure the daemon without a command line. A flag
+/// given on the command line wins.
 #[derive(clap::Args)]
 struct RunArgs {
     /// Read the passphrase from this file (first line).
-    #[arg(long)]
+    #[arg(long, env = "AMANAD_PASSPHRASE_FILE")]
     passphrase_file: Option<PathBuf>,
     /// Read the passphrase from standard input.
     #[arg(long)]
     passphrase_stdin: bool,
     /// Control socket (default: <data>/run/amanad.sock).
-    #[arg(long)]
+    #[arg(long, env = "AMANAD_SOCKET")]
     socket: Option<PathBuf>,
 
     /// UDP address to listen on for the network, repeatable (default: 0.0.0.0:7653).
-    #[arg(long = "listen")]
+    #[arg(long = "listen", env = "AMANAD_LISTEN", value_delimiter = ',')]
     listen: Vec<SocketAddr>,
     /// Public address to add to the ticket, repeatable (port forward on the router).
-    #[arg(long = "advertise")]
+    #[arg(long = "advertise", env = "AMANAD_ADVERTISE", value_delimiter = ',')]
     advertise: Vec<SocketAddr>,
     /// Do not start the network: the node talks to nobody.
-    #[arg(long)]
+    #[arg(long, env = "AMANAD_NO_NETWORK")]
     no_network: bool,
     /// Seconds between two automatic synchronizations (0: disabled).
-    #[arg(long, default_value_t = 60)]
+    #[arg(long, env = "AMANAD_SYNC_INTERVAL", default_value_t = 60)]
     sync_interval: u64,
     /// Space offered to each member to host their backups, in GiB (default 50). Quotas set with
     /// `amana quota set` take precedence.
-    #[arg(long)]
+    #[arg(long, env = "AMANAD_HOSTING_QUOTA_GIB")]
     hosting_quota_gib: Option<u64>,
     /// Directory holding one file per family account, named after the account, whose first line
     /// is that account's passphrase: those accounts are unlocked at start-up. Without it, each
     /// person unlocks their own account with `amana remote unlock` after a restart.
-    #[arg(long)]
+    #[arg(long, env = "AMANAD_ACCOUNT_PASSPHRASE_DIR")]
     account_passphrase_dir: Option<PathBuf>,
     /// Faster, weaker passphrase hashing for accounts created from now on (tests only).
     #[arg(long, hide = true)]
     insecure_fast_kdf: bool,
     /// Number of hosts to replicate each space to.
-    #[arg(long, default_value_t = 2)]
+    #[arg(long, env = "AMANAD_REPLICATION", default_value_t = 2)]
     replication: usize,
     /// Congestion control: `bbr` (default, much faster when the link drops packets) or `cubic`
     /// (more polite to the connection's other flows, but slow under loss).
-    #[arg(long, value_enum, default_value_t = CongestionArg::Bbr)]
+    #[arg(long, env = "AMANAD_CONGESTION", value_enum, default_value_t = CongestionArg::Bbr)]
     congestion: CongestionArg,
     /// Silence tolerated (in seconds) before giving up on an exchange. A slow but continuous
     /// transfer is never abandoned.
-    #[arg(long, default_value_t = 60)]
+    #[arg(long, env = "AMANAD_STALL_TIMEOUT", default_value_t = 60)]
     stall_timeout: u64,
     /// Do not ask the router to open a port (UPnP, NAT-PMP, PCP). Use this if multicast
     /// discovery gets in the way (firewall) or if you do not want the daemon to modify the
     /// router.
-    #[arg(long)]
+    #[arg(long, env = "AMANAD_NO_PORTMAP")]
     no_portmap: bool,
     /// Hours between two audits of the hosts (0: no automatic audit; `amana audit` remains
     /// available).
-    #[arg(long, default_value_t = 6)]
+    #[arg(long, env = "AMANAD_AUDIT_INTERVAL_HOURS", default_value_t = 6)]
     audit_interval_hours: u64,
     /// Days between two full storage integrity check passes (0: no automatic pass;
     /// `amana verify --now` remains available). The check's disk rate is set with
     /// `amana limits set --disk`.
-    #[arg(long, default_value_t = 7)]
+    #[arg(long, env = "AMANAD_SCRUB_INTERVAL_DAYS", default_value_t = 7)]
     scrub_interval_days: u64,
     /// Rendezvous service (`https://rendezvous.example.org`): this node publishes its routes
     /// there (device certificate, addresses, relay), and `amana net add --member <identity>`
     /// finds another member's routes there without a ticket. The service sees no data.
-    #[arg(long)]
+    #[arg(long, env = "AMANAD_RENDEZVOUS")]
     rendezvous: Option<String>,
     /// URL of the NAT traversal relay (`https://relay.example.org`). It helps with hole punching
     /// and serves as an end-to-end encrypted fallback when no direct link is possible.
-    #[arg(long)]
+    #[arg(long, env = "AMANAD_RELAY")]
     relay: Option<String>,
     /// Certificate (PEM) of an authority to trust for the relay, in addition to the usual
     /// authorities: for a relay with a self-signed certificate or one from a private authority.
-    #[arg(long, requires = "relay")]
+    #[arg(long, env = "AMANAD_RELAY_CA", requires = "relay")]
     relay_ca: Option<PathBuf>,
     /// UDP address-discovery port of the relay (QUIC), if it offers one.
-    #[arg(long, requires = "relay")]
+    #[arg(long, env = "AMANAD_RELAY_QUIC_PORT", requires = "relay")]
     relay_quic_port: Option<u16>,
     /// File containing the relay's access token, if it requires one.
-    #[arg(long, requires = "relay")]
+    #[arg(long, env = "AMANAD_RELAY_TOKEN_FILE", requires = "relay")]
     relay_token_file: Option<PathBuf>,
 }
 
@@ -176,6 +180,23 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
         .thread_name("amana-net")
         .build()
         .map_err(|e| format!("runtime: {e}"))?;
+    // SIGTERM (systemd, launchd, `docker stop`) and SIGINT (Ctrl-C) end the daemon cleanly, like
+    // `amana stop`: accounts and network stopped, socket removed. Without a handler, a daemon
+    // running as a container's first process would ignore SIGTERM.
+    let shutdown = Arc::new(AtomicBool::new(false));
+    for kind in [
+        tokio::signal::unix::SignalKind::terminate(),
+        tokio::signal::unix::SignalKind::interrupt(),
+    ] {
+        let shutdown = shutdown.clone();
+        runtime.spawn(async move {
+            if let Ok(mut stream) = tokio::signal::unix::signal(kind) {
+                stream.recv().await;
+                eprintln!("amanad: stop signal received, shutting down");
+                shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+    }
     let mut account_net: Option<NetOptions> = None;
     if !args.no_network {
         let mut options = NetOptions::default();
@@ -263,7 +284,6 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
             .map_err(|e| format!("accounts: {e}"))?;
     }
 
-    let shutdown = Arc::new(AtomicBool::new(false));
     let result =
         control::serve(node.clone(), listener, shutdown).map_err(|e| format!("server: {e}"));
     node.accounts_stop();
