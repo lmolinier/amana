@@ -1,0 +1,46 @@
+# Amana for Android: the node in the Files app, and photo backup
+
+- **A documents provider**: each Amana space is a folder in the system file picker and the Files
+  app (like OneDrive or Nextcloud there). Files are downloaded from the swarm when opened, and
+  uploaded when a writer closes them. Creating, renaming, moving (inside a space) and deleting
+  work.
+- **Photo backup**: new photos and videos are uploaded to a space (default `photos`) as
+  `<album>/<year>/<month>/<name>`, as soon as they appear (within a couple of minutes) and every
+  hour, on Wi-Fi only by default, not on a low battery. A file the node already has at that path
+  with the same size counts as done, so reinstalling never uploads twice; a different file with
+  the same name keeps both (`name_<id>.jpg`).
+
+The app talks to the node through `crates/ffi` (UniFFI Kotlin bindings of `amana-client`), as an
+authorized remote device: with a local or a remote node, whichever the ticket points to.
+
+## Build
+
+```sh
+rustup toolchain install stable -t aarch64-linux-android -t x86_64-linux-android
+cd apps/android
+./scripts/build-rust.sh        # libamana_ffi.so (arm64, x86_64) + Kotlin bindings
+./gradlew :app:assembleDebug   # app/build/outputs/apk/debug/app-debug.apk
+```
+
+It needs the Android SDK and NDK (Android Studio installs both); `local.properties` must hold
+`sdk.dir=...`.
+
+## Use
+
+1. Open the app, copy "This phone's key" and authorize it on the node:
+   `amana remote authorize <key> --label phone`.
+2. Paste the node's ticket (`amana net info`) and tap "Save and connect".
+3. Switch on "Back up photos automatically" and allow access to photos. Choose the space first.
+
+## Tested
+
+On an Android 14 (arm64) emulator against a node on the same network: connection, first backup
+(3 photos), nothing uploaded twice after resetting the progress, a new photo uploaded by itself
+within seconds. **Not tested**: a physical phone, the Files app screens (document provider
+calls), large videos (a pass stopped by the system resumes where it left off), Android's
+"selected photos only" access (the backup then sees only those).
+
+## Not yet
+
+Renaming, moving or deleting a **space**; moving a file to another space; notifications for
+changes made elsewhere (the Files app shows them when a folder is opened again).

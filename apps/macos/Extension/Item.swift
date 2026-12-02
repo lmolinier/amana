@@ -63,8 +63,14 @@ final class AmanaItem: NSObject, NSFileProviderItem {
     }
 
     var capabilities: NSFileProviderItemCapabilities {
-        if isDir { return writable ? [.allowsReading, .allowsContentEnumerating, .allowsAddingSubItems, .allowsDeleting] : [.allowsReading, .allowsContentEnumerating] }
-        return writable ? [.allowsReading, .allowsWriting, .allowsDeleting] : [.allowsReading]
+        if isDir {
+            // A space (the root of itself) can be neither renamed, moved nor deleted yet.
+            guard writable else { return [.allowsReading, .allowsContentEnumerating] }
+            var caps: NSFileProviderItemCapabilities = [.allowsReading, .allowsContentEnumerating, .allowsAddingSubItems]
+            if !itemIdentifier.rawValue.hasSuffix("/") { caps.formUnion([.allowsDeleting, .allowsRenaming, .allowsReparenting]) }
+            return caps
+        }
+        return writable ? [.allowsReading, .allowsWriting, .allowsDeleting, .allowsRenaming, .allowsReparenting] : [.allowsReading]
     }
 
     var documentSize: NSNumber? { isDir ? nil : NSNumber(value: size) }
@@ -83,6 +89,7 @@ extension Error {
         switch e {
         case .NotAuthorized: return NSFileProviderError(.notAuthenticated)
         case .NotFound: return NSFileProviderError(.noSuchItem)
+        case .AlreadyExists: return NSFileProviderError(.filenameCollision)
         case .Network: return NSFileProviderError(.serverUnreachable)
         case .Other: return self
         }

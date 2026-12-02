@@ -147,10 +147,13 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
             }
             guard let parent = ItemPath(template.parentItemIdentifier) else { throw NSFileProviderError(.noSuchItem) }
             let at = parent.child(template.filename)
-            // The node has no empty folders: a folder exists once a file is in it.
-            guard !isFolder else { throw NSFileProviderError(.cannotSynchronize) }
-            guard let url else { throw NSFileProviderError(.noSuchItem) }
-            _ = try client.upload(space: at.space, path: at.path, source: url.path)
+            if isFolder {
+                do { try client.makeDir(space: at.space, path: at.path) }
+                catch AmanaError.AlreadyExists { throw NSFileProviderError(.filenameCollision) }
+            } else {
+                guard let url else { throw NSFileProviderError(.noSuchItem) }
+                _ = try client.upload(space: at.space, path: at.path, source: url.path)
+            }
             return try self.lookup(at)
         }) { r in
             switch r {
@@ -165,17 +168,33 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
                     options: NSFileProviderModifyItemOptions = [], request: NSFileProviderRequest,
                     completionHandler: @escaping (NSFileProviderItem?, NSFileProviderItemFields, Bool, Error?) -> Void) -> Progress {
         let p = Progress(totalUnitCount: 1)
-        // Renaming and moving are not offered by the node yet.
-        let unsupported: NSFileProviderItemFields = [.filename, .parentItemIdentifier]
-        if !changedFields.intersection(unsupported).isEmpty {
-            completionHandler(nil, [], false, NSFileProviderError(.cannotSynchronize)); return p
-        }
-        guard let at = ItemPath(item.itemIdentifier) else {
+        guard var at = ItemPath(item.itemIdentifier) else {
             completionHandler(nil, [], false, NSFileProviderError(.noSuchItem)); return p
         }
+        let moves = !changedFields.intersection([.filename, .parentItemIdentifier]).isEmpty
+        // Where it goes: another folder of the same space, and/or another name.
+        var destination = at
+        if moves {
+            if item.parentItemIdentifier == .rootContainer {
+                // Only spaces live at the root, and a space cannot be renamed or moved.
+                completionHandler(nil, [], false, NSFileProviderError(.cannotSynchronize)); return p
+            }
+            guard let parent = ItemPath(item.parentItemIdentifier), parent.space == at.space else {
+                completionHandler(nil, [], false, NSFileProviderError(.cannotSynchronize)); return p
+            }
+            destination = parent.child(item.filename)
+        }
+        let source = at
+        at = destination
         return finish(p, { () -> AmanaItem in
+            let client = try self.connected()
+            // Content first, at the current place, then the move: one failure never loses both.
             if changedFields.contains(.contents), let newContents {
-                _ = try self.connected().upload(space: at.space, path: at.path, source: newContents.path)
+                _ = try client.upload(space: source.space, path: source.path, source: newContents.path)
+            }
+            if moves && source != destination {
+                do { try client.rename(space: source.space, from: source.path, to: destination.path) }
+                catch AmanaError.AlreadyExists { throw NSFileProviderError(.filenameCollision) }
             }
             return try self.lookup(at)
         }) { r in

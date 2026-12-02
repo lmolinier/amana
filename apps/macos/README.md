@@ -31,13 +31,13 @@ team the project builds (`CODE_SIGNING_ALLOWED=NO`) but the extension will not l
 ## What works
 
 - Spaces as folders; browsing, opening (download from the swarm), creating and modifying files,
-  deleting, creating a space (new folder at the root).
+  creating folders, renaming and moving (inside a space), deleting, creating a space (new folder
+  at the root).
 - Changes made elsewhere appear within ~30 s (the sync anchor is the space's latest version).
 - Read-only spaces (not owned) are shown read-only.
 
 ## Not yet
 
-The remote protocol has no empty folders, rename or move: creating a folder inside a space,
-renaming and moving fail with a sync error in the Finder. Uploading a file into a path creates
-its folders. Deletion of a whole space is refused. Files are not kept offline ("keep downloaded")
-beyond what the system caches.
+Renaming, moving and deleting a **space** itself (the node cannot do it yet), and moving a file
+from one space to another (a copy and a delete: not offered). Files are not kept offline
+("keep downloaded") beyond what the system caches.
