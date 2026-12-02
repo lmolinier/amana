@@ -477,16 +477,21 @@ impl HostingRegistry {
     pub(crate) fn put_heads(&self, owner: &str, heads: &[Head]) -> Result<(), BackendError> {
         let hosted = self.hosted(owner)?;
         for head in heads {
-            let known = hosted
-                .heads
-                .get(&head.body.space, &head.hash())
-                .map_err(|e| BackendError::Internal(e.to_string()))?
-                .is_some();
-            if known {
+            let is_known = || -> Result<bool, BackendError> {
+                Ok(hosted
+                    .heads
+                    .get(&head.body.space, &head.hash())
+                    .map_err(|e| BackendError::Internal(e.to_string()))?
+                    .is_some())
+            };
+            if is_known()? {
                 continue;
             }
             match hosted.heads.append(head) {
                 Ok(()) => {}
+                // Two syncs pushing the same version at once: the other one won the race and
+                // stored this very head. That is no fork, the version is there.
+                Err(HeadStoreError::Conflict) if is_known()? => {}
                 Err(HeadStoreError::Conflict) => return Err(BackendError::Conflict),
                 Err(e) => return Err(BackendError::Invalid(e.to_string())),
             }
@@ -508,6 +513,52 @@ mod tests {
             hosting.put_chunk_part(owner, ChunkId::of(bytes), bytes.len() as u64, 0, bytes)?;
         assert!(progress.complete);
         Ok(progress.newly)
+    }
+
+    /// Two syncs pushing the same versions at once (automatic + manual): none is a conflict.
+    #[test]
+    fn concurrent_push_of_the_same_heads_is_not_a_conflict() {
+        use amana_identity::MemberSeed;
+        use amana_library::{Epoch, HeadBody, Space};
+        use amana_shared_kernel::Timestamp;
+
+        let author = MemberSeed::generate().identity();
+        let space = Space::create(&author).id();
+        let sign = |seq: u64, prev| {
+            Head::sign(
+                &author,
+                HeadBody {
+                    space,
+                    epoch: Epoch::FIRST,
+                    seq,
+                    prev,
+                    root: ChunkId::of(&seq.to_le_bytes()),
+                    author: author.id(),
+                    timestamp: Timestamp::from_secs(seq),
+                },
+            )
+            .unwrap()
+        };
+        for _ in 0..50 {
+            let (_dir, hosting) = registry(1 << 20);
+            let h0 = sign(0, None);
+            let h1 = sign(1, Some(h0.hash()));
+            let heads = [h0, h1];
+            let barrier = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                let workers: Vec<_> = (0..4)
+                    .map(|_| {
+                        scope.spawn(|| {
+                            barrier.wait();
+                            hosting.put_heads(OWNER, &heads)
+                        })
+                    })
+                    .collect();
+                for worker in workers {
+                    worker.join().unwrap().expect("same heads pushed twice");
+                }
+            });
+        }
     }
 
     fn registry(quota: u64) -> (tempfile::TempDir, HostingRegistry) {
