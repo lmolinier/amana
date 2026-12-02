@@ -3,7 +3,7 @@ class Amana < Formula
   desc "Self-hosted, end-to-end encrypted file store shared by a community"
   homepage "https://github.com/lmolinier/amana"
   version "0.5.1"
-  license "Apache-2.0"
+  license "AGPL-3.0-or-later"
 
   on_macos do
     on_arm do
