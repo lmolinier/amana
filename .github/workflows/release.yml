@@ -3,7 +3,8 @@ name: Release
 # Publishing a release: push a `vX.Y.Z` tag (which must match the workspace version in
 # Cargo.toml). The binaries are built, packaged with the license and their checksum, then
 # attached to a GitHub release, and the Homebrew formula (`Formula/amana.rb`, on main) is
-# regenerated for that release. The container images are built by `images.yml` on the same tag.
+# regenerated for that release. The container images are built by `images.yml` on the same tag, and
+# the macOS and Android apps by `apps.yml` (the macOS one is not signed: see that file).
 on:
   push:
     tags: ["v*"]
@@ -61,9 +62,17 @@ jobs:
             amana-*.tar.gz
             amana-*.tar.gz.sha256
 
+  apps:
+    name: macOS and Android apps
+    needs: check
+    uses: ./.github/workflows/apps.yml
+    with:
+      version: ${{ github.ref_name }}
+    secrets: inherit
+
   publish:
     name: Publish the release
-    needs: build
+    needs: [build, apps]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -76,7 +85,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat dist/*.sha256 > dist/SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/*.apk dist/SHA256SUMS \
             --title "$GITHUB_REF_NAME" \
             --notes-file CHANGELOG.md \
             --verify-tag

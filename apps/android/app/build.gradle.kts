@@ -10,11 +10,28 @@ android {
         applicationId = "fr.sentiens.amana"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.5.1"
+        // CI passes the release version: -PversionName=0.5.2 -PversionCode=502.
+        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
+        versionName = (project.findProperty("versionName") as String?) ?: "0.5.1"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
-    buildTypes { release { isMinifyEnabled = false } }
+    // A release is signed with the keystore of ANDROID_KEYSTORE_FILE (and _PASSWORD, ANDROID_KEY_ALIAS,
+    // ANDROID_KEY_PASSWORD); without it, only the debug build (signed with the debug key) exists.
+    val keystore = System.getenv("ANDROID_KEYSTORE_FILE")
+    if (!keystore.isNullOrEmpty()) {
+        signingConfigs.create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            if (!keystore.isNullOrEmpty()) signingConfig = signingConfigs.getByName("release")
+        }
+    }
     sourceSets["main"].java.srcDir("src/main/generated")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

@@ -15,6 +15,14 @@
   Finder integration (File Provider extension, `apps/macos`) and an Android one (documents
   provider, `apps/android`).
 
+### Changed
+
+- **CI builds the apps.** `apps.yml` builds the macOS app and the Android APK (on the changes that
+  concern them, and at each release, where `release.yml` attaches them with their checksums). The
+  macOS app is not signed (the Finder extension loads only for an app signed with a developer
+  team); the Android release is signed when the `ANDROID_KEYSTORE_*` secrets exist, otherwise the
+  APK is the debug one.
+
 ### Fixed
 
 - A node hosting a member's backup answered `conflict` when two synchronizations pushed the same

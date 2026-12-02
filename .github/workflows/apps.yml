@@ -1,0 +1,146 @@
+name: Apps
+
+# The macOS app (Finder integration) and the Android app (Files integration, photo backup).
+# Built on the changes that concern them, and by release.yml, which attaches the results to the
+# release (it calls this workflow with the tag as `version`).
+#
+# The macOS app is NOT signed here: macOS loads a File Provider extension only for an app signed
+# with a developer team, so this build checks that it compiles and gives an app to sign. The
+# Android release is signed when the ANDROID_KEYSTORE_* secrets exist; otherwise the APK is the
+# debug one (signed with the debug key: installable by hand, not publishable).
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Release tag (vX.Y.Z); empty for a development build"
+        type: string
+        default: ""
+  push:
+    branches: [main]
+    paths: &paths
+      - "apps/macos/**"
+      - "apps/android/**"
+      - "crates/ffi/**"
+      - "crates/client/**"
+      - "crates/remote/**"
+      - "crates/net/**"
+      - "Cargo.lock"
+      - ".github/workflows/apps.yml"
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: apps-${{ github.ref }}-${{ inputs.version }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS app
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust stable
+        run: rustup update stable --no-self-update
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: apps-macos-${{ hashFiles('Cargo.lock') }}
+          restore-keys: apps-macos-
+      - name: XcodeGen
+        run: brew install xcodegen
+      - name: Library, bindings and project
+        run: |
+          apps/macos/Scripts/build-rust.sh
+          cd apps/macos && xcodegen generate
+      - name: Build (not signed)
+        env:
+          TAG: ${{ inputs.version }}
+        run: |
+          version="${TAG#v}"; version="${version:-0.0.0}"
+          cd apps/macos
+          xcodebuild -project Amana.xcodeproj -scheme Amana -configuration Release \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}" build
+          test -d build/Build/Products/Release/Amana.app/Contents/PlugIns/AmanaFileProvider.appex
+      - name: Package
+        env:
+          TAG: ${{ inputs.version }}
+        run: |
+          name="amana-${TAG:-dev}-macos-app.zip"
+          ditto -c -k --keepParent apps/macos/build/Build/Products/Release/Amana.app "$name"
+          shasum -a 256 "$name" > "$name.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-app
+          path: |
+            amana-*-macos-app.zip
+            amana-*-macos-app.zip.sha256
+
+  android:
+    name: Android app
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Rust stable, with the Android targets
+        run: |
+          rustup update stable --no-self-update
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: apps-android-${{ hashFiles('Cargo.lock', 'apps/android/**/*.kts') }}
+          restore-keys: apps-android-
+      - name: Library and Kotlin bindings (the runner's NDK)
+        run: RUSTUP_TOOLCHAIN=stable apps/android/scripts/build-rust.sh
+      - name: The release keystore, if there is one
+        id: keystore
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          TAG: ${{ inputs.version }}
+        run: |
+          if [ -n "$KEYSTORE" ] && [ -n "$TAG" ]; then
+            printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "path=$RUNNER_TEMP/release.jks" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build
+        env:
+          TAG: ${{ inputs.version }}
+          ANDROID_KEYSTORE_FILE: ${{ steps.keystore.outputs.path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          version="${TAG#v}"; version="${version:-0.0.0}"
+          cd apps/android
+          if [ -n "$ANDROID_KEYSTORE_FILE" ]; then task=assembleRelease; apk=release/app-release.apk
+          else task=assembleDebug; apk=debug/app-debug.apk; fi
+          ./gradlew --no-daemon ":app:$task" -PversionName="$version" -PversionCode="${GITHUB_RUN_NUMBER}"
+          name="../../amana-${TAG:-dev}-android.apk"
+          cp "app/build/outputs/apk/$apk" "$name"
+          cd ../.. && shasum -a 256 "amana-${TAG:-dev}-android.apk" > "amana-${TAG:-dev}-android.apk.sha256"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-app
+          path: |
+            amana-*-android.apk
+            amana-*-android.apk.sha256

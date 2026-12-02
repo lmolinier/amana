@@ -7,6 +7,9 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MACOSX_DEPLOYMENT_TARGET: "13.0"
+    # CI overrides them: xcodebuild MARKETING_VERSION=0.5.2 CURRENT_PROJECT_VERSION=502
+    MARKETING_VERSION: "0.5.1"
+    CURRENT_PROJECT_VERSION: "1"
     # Team and group: replace with yours (see README.md). Without a team, the extension builds
     # but macOS will not load it.
     DEVELOPMENT_TEAM: ""
@@ -30,6 +33,8 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Amana
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSMinimumSystemVersion: "13.0"
     settings:
       base:
@@ -58,6 +63,8 @@ targets:
       path: Extension/Info.plist
       properties:
         CFBundleDisplayName: Amana
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.fileprovider-nonui
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).FileProviderExtension
