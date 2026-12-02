@@ -15,6 +15,7 @@ members = [
     "crates/netsim",
     "crates/remote",
     "crates/client",
+    "crates/ffi",
     "crates/node",
     "apps/amana",
     "apps/rendezvous",

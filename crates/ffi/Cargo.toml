@@ -1,0 +1,30 @@
+[package]
+name = "amana-ffi"
+version = "0.5.1"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Swift bindings (UniFFI) of the Amana client, for the macOS Finder integration"
+publish = false
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+
+[lib]
+crate-type = ["staticlib", "lib"]
+
+[dependencies]
+amana-client = { version = "0.5.1", path = "../client" }
+amana-remote = { version = "0.5.1", path = "../remote" }
+thiserror = "2.0.21"
+uniffi = { version = "0.33.0", features = ["cli"] }
+
+[dev-dependencies]
+amana-node = { path = "../node" }
+tempfile = "3.27.0"
+
+# UniFFI's generated scaffolding needs `unsafe`, which the rest of the workspace forbids. It is
+# confined to this crate, and none of it is written by hand.
+[lints.rust]
+unsafe_code = "allow"

@@ -1,0 +1,197 @@
+//! Swift-facing surface of the Amana client (UniFFI).
+//!
+//! Everything is blocking: Swift calls it from a background queue. Transfers go through file
+//! paths, because that is what a File Provider extension is handed and expects.
+
+use std::{fs::File, path::Path, sync::Arc};
+
+use amana_client::{Client, ClientError, ClientKey, ClientOptions};
+
+uniffi::setup_scaffolding!();
+
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum AmanaError {
+    /// The node does not know this device key: it must be authorized (`amana remote authorize`).
+    #[error("{0}")]
+    NotAuthorized(String),
+    #[error("{0}")]
+    NotFound(String),
+    #[error("{0}")]
+    Network(String),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<ClientError> for AmanaError {
+    fn from(e: ClientError) -> Self {
+        let text = e.to_string();
+        let lower = text.to_lowercase();
+        if lower.contains("authorized") || lower.contains("locked") {
+            Self::NotAuthorized(text)
+        } else if lower.contains("not found") || lower.contains("no such") {
+            Self::NotFound(text)
+        } else if matches!(e, ClientError::Net(_)) {
+            Self::Network(text)
+        } else {
+            Self::Other(text)
+        }
+    }
+}
+
+impl From<std::io::Error> for AmanaError {
+    fn from(e: std::io::Error) -> Self {
+        Self::Other(e.to_string())
+    }
+}
+
+#[derive(uniffi::Record)]
+pub struct SpaceInfo {
+    pub name: String,
+    pub id: String,
+    pub owned: bool,
+}
+
+#[derive(uniffi::Record)]
+pub struct EntryInfo {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: u64,
+    /// Unix seconds; 0 if unknown.
+    pub modified: u64,
+}
+
+#[derive(uniffi::Record)]
+pub struct VersionInfo {
+    pub seq: u64,
+    pub timestamp: u64,
+    pub author: String,
+}
+
+#[derive(uniffi::Record)]
+pub struct FileInfo {
+    pub size: u64,
+    pub modified: u64,
+    pub content_hash: String,
+}
+
+/// The key of this device, created on first use. Authorize it on the node with
+/// `amana remote authorize <public_key>`.
+#[uniffi::export]
+pub fn device_public_key(key_path: String) -> Result<String, AmanaError> {
+    let key = ClientKey::load_or_create(Path::new(&key_path))?;
+    Ok(key.device_id().to_string())
+}
+
+#[derive(uniffi::Object)]
+pub struct AmanaClient {
+    inner: Client,
+}
+
+#[uniffi::export]
+impl AmanaClient {
+    /// Connects to the node behind `ticket` (`amana-peer:…`) with the key stored at `key_path`.
+    #[uniffi::constructor]
+    pub fn connect(ticket: String, key_path: String) -> Result<Arc<Self>, AmanaError> {
+        let key = ClientKey::load_or_create(Path::new(&key_path))?;
+        let inner = Client::connect(&ticket, &key, ClientOptions::default())?;
+        Ok(Arc::new(Self { inner }))
+    }
+
+    pub fn spaces(&self) -> Result<Vec<SpaceInfo>, AmanaError> {
+        Ok(self
+            .inner
+            .spaces()?
+            .into_iter()
+            .map(|s| SpaceInfo {
+                name: s.name,
+                id: s.id,
+                owned: s.owned,
+            })
+            .collect())
+    }
+
+    pub fn create_space(&self, name: String) -> Result<SpaceInfo, AmanaError> {
+        let s = self.inner.space_create(&name)?;
+        Ok(SpaceInfo {
+            name: s.name,
+            id: s.id,
+            owned: s.owned,
+        })
+    }
+
+    /// The entries directly under `path` (`""` for the root of the space).
+    pub fn list(&self, space: String, path: String) -> Result<Vec<EntryInfo>, AmanaError> {
+        Ok(self
+            .inner
+            .ls(&space, &path)?
+            .into_iter()
+            .map(|e| EntryInfo {
+                is_dir: e.kind == "dir",
+                name: e.name,
+                size: e.size.unwrap_or(0),
+                modified: e.modified.unwrap_or(0),
+            })
+            .collect())
+    }
+
+    /// Number of the latest version of the space, `None` if it has none: the sync anchor the
+    /// Finder asks about to know whether something changed.
+    pub fn latest_seq(&self, space: String) -> Result<Option<u64>, AmanaError> {
+        Ok(self.inner.history(&space)?.iter().map(|v| v.seq).max())
+    }
+
+    pub fn history(&self, space: String) -> Result<Vec<VersionInfo>, AmanaError> {
+        Ok(self
+            .inner
+            .history(&space)?
+            .into_iter()
+            .map(|v| VersionInfo {
+                seq: v.seq,
+                timestamp: v.timestamp,
+                author: v.author,
+            })
+            .collect())
+    }
+
+    /// Uploads the local file `source` as `path` in the space.
+    pub fn upload(
+        &self,
+        space: String,
+        path: String,
+        source: String,
+    ) -> Result<FileInfo, AmanaError> {
+        let f = self.inner.put(&space, &path, File::open(source)?)?;
+        Ok(FileInfo {
+            size: f.size,
+            modified: f.modified,
+            content_hash: f.content_hash,
+        })
+    }
+
+    /// Downloads `path` from the swarm to the local file `destination` (verified as written; the
+    /// partial file is removed on error).
+    pub fn download(
+        &self,
+        space: String,
+        path: String,
+        destination: String,
+    ) -> Result<FileInfo, AmanaError> {
+        let mut out = File::create(&destination)?;
+        match self.inner.get(&space, &path, &mut out) {
+            Ok(r) => Ok(FileInfo {
+                size: r.size,
+                modified: r.modified,
+                content_hash: r.content_hash,
+            }),
+            Err(e) => {
+                drop(out);
+                let _ = std::fs::remove_file(&destination);
+                Err(e.into())
+            }
+        }
+    }
+
+    pub fn delete(&self, space: String, path: String) -> Result<(), AmanaError> {
+        Ok(self.inner.rm(&space, &path)?)
+    }
+}
