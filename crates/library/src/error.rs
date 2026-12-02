@@ -15,6 +15,10 @@ pub enum LibraryError {
     NotADirectory(String),
     #[error("a directory already exists at this location: {0}")]
     IsADirectory(String),
+    #[error("already exists: {0}")]
+    AlreadyExists(String),
+    #[error("a folder cannot be moved into itself: {0}")]
+    MoveIntoItself(String),
     #[error("only the space owner can write")]
     NotOwner,
     #[error("key for epoch {0:?} missing: this data is not accessible to you")]

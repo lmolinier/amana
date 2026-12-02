@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Empty folders, rename and move.** `amana files mkdir <space> <path>` creates an empty folder
+  (and the ones above it); `amana files mv <space> <from> <to>` renames or moves a file or a
+  folder, with its contents, in a **single new version**: no content is read, re-encrypted or
+  re-sent, only the folders that name it are rewritten, and the history still has the old place.
+  Nothing is replaced (`to` must not exist: error `exists`) and a folder cannot move into itself.
+  Available remotely too (`RemoteRequest::FilesMkdir` and `FilesMv`, appended to the protocol so
+  existing requests keep their encoding) and in the client library.
+- **`amana-ffi`**, Swift and Kotlin bindings of the client, and the apps built on it: a macOS
+  Finder integration (File Provider extension, `apps/macos`) and an Android one (documents
+  provider, `apps/android`).
+
+### Fixed
+
+- A node hosting a member's backup answered `conflict` when two synchronizations pushed the same
+  version at the same time (the automatic one and a manual `amana net sync`). The version was
+  stored; the second push now recognizes it instead of reporting a fork.
+
 ## 0.5.1 — 2026-11-30
 
 ### Changed

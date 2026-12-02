@@ -171,6 +171,14 @@ impl Node {
                 self.remove(&space, &path)?;
                 RemoteReply::Done
             }
+            RemoteRequest::FilesMkdir { space, path } => {
+                self.make_dir(&space, &path)?;
+                RemoteReply::Done
+            }
+            RemoteRequest::FilesMv { space, from, to } => {
+                self.rename(&space, &from, &to)?;
+                RemoteReply::Done
+            }
             RemoteRequest::FilesHistory { space } => RemoteReply::History(self.history(&space)?),
             RemoteRequest::FilesPlan { space, path } => {
                 RemoteReply::Plan(self.file_record(&space, &path)?)

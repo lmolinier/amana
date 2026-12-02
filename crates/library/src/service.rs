@@ -170,6 +170,69 @@ impl Library {
         self.commit(space, author, Some(&latest), new_root)
     }
 
+    /// Creates an empty folder (and the folders above it that do not exist yet). Publishes a
+    /// new version of the space.
+    pub fn make_dir(
+        &self,
+        space: &Space,
+        author: &MemberIdentity,
+        path: &str,
+    ) -> Result<(), LibraryError> {
+        let parsed = SpacePath::parse(path)?;
+        parsed.require_entry(path)?;
+        ensure_owner(space, author)?;
+
+        let latest = self.latest_verified(space)?;
+        let root = latest.as_ref().map(|h| h.body.root);
+        if let Some(root) = root {
+            match self.lookup(space, &root, parsed.components()) {
+                Ok(_) => return Err(LibraryError::AlreadyExists(path.to_string())),
+                Err(LibraryError::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let empty = self.store_dir(space, &Directory::default())?;
+        let new_root = self.set_node(space, root, parsed.components(), Some(Node::Dir(empty)))?;
+        self.commit(space, author, latest.as_ref(), new_root)
+    }
+
+    /// Renames or moves a file or a folder (with its contents) in a single new version: the
+    /// content is not touched, only the folders that name it are rewritten. Missing folders
+    /// above `to` are created. Nothing is replaced: `to` must not exist.
+    pub fn rename(
+        &self,
+        space: &Space,
+        author: &MemberIdentity,
+        from: &str,
+        to: &str,
+    ) -> Result<(), LibraryError> {
+        let source = SpacePath::parse(from)?;
+        source.require_entry(from)?;
+        let target = SpacePath::parse(to)?;
+        target.require_entry(to)?;
+        ensure_owner(space, author)?;
+
+        let latest = self
+            .latest_verified(space)?
+            .ok_or_else(|| LibraryError::NotFound(from.to_string()))?;
+        let root = latest.body.root;
+        let node = self.lookup(space, &root, source.components())?;
+        if source == target {
+            return Ok(());
+        }
+        if target.components().starts_with(source.components()) {
+            return Err(LibraryError::MoveIntoItself(to.to_string()));
+        }
+        match self.lookup(space, &root, target.components()) {
+            Ok(_) => return Err(LibraryError::AlreadyExists(to.to_string())),
+            Err(LibraryError::NotFound(_)) => {}
+            Err(e) => return Err(e),
+        }
+        let with_target = self.set_node(space, Some(root), target.components(), Some(node))?;
+        let new_root = self.set_node(space, Some(with_target), source.components(), None)?;
+        self.commit(space, author, Some(&latest), new_root)
+    }
+
     /// Re-encrypts all folders with the current key and publishes a new version.
     ///
     /// To be called after [`Space::revoke_reader`]. Folders contain the chunk keys: as long

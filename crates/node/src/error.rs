@@ -65,6 +65,10 @@ impl NodeError {
             NodeError::Library(LibraryError::NotFound(_)) => "not_found",
             NodeError::Library(LibraryError::InvalidPath(_)) => "invalid",
             NodeError::Library(LibraryError::NotOwner) => "forbidden",
+            NodeError::Library(LibraryError::AlreadyExists(_)) => "exists",
+            NodeError::Library(
+                LibraryError::MoveIntoItself(_) | LibraryError::NotADirectory(_),
+            ) => "invalid",
             NodeError::Library(LibraryError::Conflict) => "conflict",
             _ => "internal",
         }
@@ -95,6 +99,14 @@ mod tests {
             (NodeError::Network("x".into()), "network"),
             (NodeError::Corrupted("x".into()), "internal"),
             (NodeError::Library(LibraryError::NotOwner), "forbidden"),
+            (
+                NodeError::Library(LibraryError::AlreadyExists("x".into())),
+                "exists",
+            ),
+            (
+                NodeError::Library(LibraryError::MoveIntoItself("x".into())),
+                "invalid",
+            ),
             (NodeError::Library(LibraryError::Conflict), "conflict"),
             (
                 NodeError::Library(LibraryError::InvalidPath("x".into())),

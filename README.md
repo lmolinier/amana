@@ -433,7 +433,7 @@ amana files ls docs 2026
 amana files get docs 2026/report.pdf ./report.pdf        # downloaded from the swarm
 ```
 
-Available remotely: `status`, `usage`, `space list|create`, `files add|get|ls|rm|history`, and,
+Available remotely: `status`, `usage`, `space list|create`, `files add|get|ls|rm|mkdir|mv|history`, and,
 on a daemon with family accounts, `family share|unshare|readers|manage`. Everything else
 (communities, limits, peers…) stays on the node itself.
 

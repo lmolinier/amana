@@ -796,3 +796,127 @@ fn primitive_throughput() {
         mib / t.elapsed().as_secs_f64()
     );
 }
+
+fn names(w: &World, space: &Space, path: &str) -> Vec<String> {
+    w.library
+        .list(space, path)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect()
+}
+
+#[test]
+fn empty_folders_can_be_made_and_hold_files_later() {
+    let w = world();
+    let alice = person();
+    let space = Space::create(&alice);
+
+    w.library.make_dir(&space, &alice, "trips/2026").unwrap();
+    assert_eq!(names(&w, &space, ""), ["trips"]);
+    assert_eq!(names(&w, &space, "trips"), ["2026"]);
+    assert!(names(&w, &space, "trips/2026").is_empty());
+
+    assert!(matches!(
+        w.library.make_dir(&space, &alice, "trips"),
+        Err(LibraryError::AlreadyExists(_))
+    ));
+    w.library
+        .add_file(&space, &alice, "file", &b"x"[..])
+        .unwrap();
+    assert!(matches!(
+        w.library.make_dir(&space, &alice, "file"),
+        Err(LibraryError::AlreadyExists(_))
+    ));
+    assert!(matches!(
+        w.library.make_dir(&space, &alice, "file/sub"),
+        Err(LibraryError::NotADirectory(_))
+    ));
+    assert!(matches!(
+        w.library.make_dir(&space, &alice, ""),
+        Err(LibraryError::InvalidPath(_))
+    ));
+}
+
+#[test]
+fn rename_and_move_keep_the_content_in_one_version() {
+    let w = world();
+    let alice = person();
+    let space = Space::create(&alice);
+    let content = data(50_000, 7);
+    w.library
+        .add_file(&space, &alice, "a/photo.jpg", content.as_slice())
+        .unwrap();
+    w.library
+        .add_file(&space, &alice, "a/deep/note.txt", &b"note"[..])
+        .unwrap();
+    let before = w.library.history(&space).unwrap().len();
+
+    // A file, to a folder that does not exist yet.
+    w.library
+        .rename(&space, &alice, "a/photo.jpg", "b/c/pic.jpg")
+        .unwrap();
+    assert_eq!(read(&w, &space, "b/c/pic.jpg").unwrap(), content);
+    assert!(matches!(
+        read(&w, &space, "a/photo.jpg"),
+        Err(LibraryError::NotFound(_))
+    ));
+    assert_eq!(w.library.history(&space).unwrap().len(), before + 1);
+
+    // A whole folder.
+    w.library.rename(&space, &alice, "a", "z").unwrap();
+    assert_eq!(read(&w, &space, "z/deep/note.txt").unwrap(), b"note");
+    assert_eq!(names(&w, &space, ""), ["b", "z"]);
+
+    // The old version still reads as it was.
+    let history = w.library.history(&space).unwrap();
+    let first_with_photo = history[before - 1].version;
+    let mut out = Vec::new();
+    w.library
+        .read_file_at(&space, &first_with_photo, "a/photo.jpg", &mut out)
+        .unwrap();
+    assert_eq!(out, content);
+}
+
+#[test]
+fn rename_refuses_what_would_lose_or_loop() {
+    let w = world();
+    let alice = person();
+    let bob = person();
+    let space = Space::create(&alice);
+    w.library
+        .add_file(&space, &alice, "one", &b"1"[..])
+        .unwrap();
+    w.library
+        .add_file(&space, &alice, "two", &b"2"[..])
+        .unwrap();
+    w.library
+        .add_file(&space, &alice, "d/x", &b"x"[..])
+        .unwrap();
+
+    assert!(matches!(
+        w.library.rename(&space, &alice, "one", "two"),
+        Err(LibraryError::AlreadyExists(_))
+    ));
+    assert!(matches!(
+        w.library.rename(&space, &alice, "d", "d/inside"),
+        Err(LibraryError::MoveIntoItself(_))
+    ));
+    assert!(matches!(
+        w.library.rename(&space, &alice, "missing", "other"),
+        Err(LibraryError::NotFound(_))
+    ));
+    assert!(matches!(
+        w.library.rename(&space, &alice, "one", "two/under"),
+        Err(LibraryError::NotADirectory(_))
+    ));
+    assert!(matches!(
+        w.library.rename(&space, &bob, "one", "uno"),
+        Err(LibraryError::NotOwner)
+    ));
+    // Same place: nothing to do, no new version.
+    let n = w.library.history(&space).unwrap().len();
+    w.library.rename(&space, &alice, "one", "one").unwrap();
+    assert_eq!(w.library.history(&space).unwrap().len(), n);
+    assert_eq!(read(&w, &space, "one").unwrap(), b"1");
+}

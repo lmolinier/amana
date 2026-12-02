@@ -284,3 +284,46 @@ fn a_client_cannot_read_a_file_that_does_not_exist() {
     assert!(client.get("docs", "missing.txt", &mut out).is_err());
     assert!(out.is_empty());
 }
+
+#[test]
+fn folders_can_be_made_and_things_renamed_or_moved() {
+    let s = setup();
+    let alice = Member::new(&s.rt);
+    let client = authorized(&s, &alice, "laptop");
+    client.space_create("docs").unwrap();
+
+    client.mkdir("docs", "trips/2026").unwrap();
+    let trips = client.ls("docs", "trips").unwrap();
+    assert_eq!(
+        (trips[0].name.as_str(), trips[0].kind.as_str()),
+        ("2026", "dir")
+    );
+    assert!(client.mkdir("docs", "trips").is_err(), "already there");
+
+    let data = random(200_000, 3);
+    client
+        .put("docs", "inbox/a.bin", std::io::Cursor::new(data.clone()))
+        .unwrap();
+    client
+        .mv("docs", "inbox/a.bin", "trips/2026/b.bin")
+        .unwrap();
+    client.mv("docs", "trips", "journeys").unwrap();
+
+    // The move does not touch the content, and the node reads it at the new place.
+    let mut seen = Vec::new();
+    client
+        .get("docs", "journeys/2026/b.bin", &mut seen)
+        .unwrap();
+    assert_eq!(seen, data);
+    assert!(client.get("docs", "inbox/a.bin", &mut Vec::new()).is_err());
+
+    // Nothing is replaced and nothing loops.
+    client
+        .put("docs", "x", std::io::Cursor::new(b"1".to_vec()))
+        .unwrap();
+    client
+        .put("docs", "y", std::io::Cursor::new(b"2".to_vec()))
+        .unwrap();
+    assert!(client.mv("docs", "x", "y").is_err());
+    assert!(client.mv("docs", "journeys", "journeys/inside").is_err());
+}

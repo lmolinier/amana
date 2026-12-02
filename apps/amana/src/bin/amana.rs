@@ -545,6 +545,14 @@ enum FilesCommand {
     },
     /// Delete a file or folder (the history keeps it).
     Rm { space: String, path: String },
+    /// Create an empty folder (and the folders above it).
+    Mkdir { space: String, path: String },
+    /// Rename or move a file or folder inside a space (nothing is replaced).
+    Mv {
+        space: String,
+        from: String,
+        to: String,
+    },
     /// Version history of a space.
     History { space: String },
 }
@@ -1182,6 +1190,14 @@ fn remote_command(cli: &Cli, command: &Command) -> Result<(), Failure> {
             client.rm(space, path).map_err(fail)?;
             Reply::Done
         }
+        Command::Files(FilesCommand::Mkdir { space, path }) => {
+            client.mkdir(space, path).map_err(fail)?;
+            Reply::Done
+        }
+        Command::Files(FilesCommand::Mv { space, from, to }) => {
+            client.mv(space, from, to).map_err(fail)?;
+            Reply::Done
+        }
         Command::Files(FilesCommand::History { space }) => {
             let versions: Vec<VersionDto> = client.history(space).map_err(fail)?;
             Reply::History { versions }
@@ -1637,6 +1653,15 @@ fn to_request(command: &Command) -> Request {
         Command::Files(FilesCommand::Rm { space, path }) => Request::FilesRm {
             space: space.clone(),
             path: path.clone(),
+        },
+        Command::Files(FilesCommand::Mkdir { space, path }) => Request::FilesMkdir {
+            space: space.clone(),
+            path: path.clone(),
+        },
+        Command::Files(FilesCommand::Mv { space, from, to }) => Request::FilesMv {
+            space: space.clone(),
+            from: from.clone(),
+            to: to.clone(),
         },
         Command::Files(FilesCommand::History { space }) => Request::FilesHistory {
             space: space.clone(),

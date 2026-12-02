@@ -270,6 +270,17 @@ pub enum RemoteRequest {
         space: String,
         managed: bool,
     },
+    /// Creates an empty folder (and the folders above it).
+    FilesMkdir {
+        space: String,
+        path: String,
+    },
+    /// Renames or moves a file or a folder; nothing is replaced.
+    FilesMv {
+        space: String,
+        from: String,
+        to: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

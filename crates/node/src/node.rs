@@ -416,6 +416,27 @@ impl Node {
         Ok(())
     }
 
+    pub fn make_dir(&self, space: &str, path: &str) -> Result<(), NodeError> {
+        let space = self.space(space)?;
+        {
+            let _guard = self.write_guard();
+            self.library.make_dir(&space, &self.identity, path)?;
+        }
+        self.kick_sync();
+        Ok(())
+    }
+
+    /// Renames or moves a file or a folder inside a space.
+    pub fn rename(&self, space: &str, from: &str, to: &str) -> Result<(), NodeError> {
+        let space = self.space(space)?;
+        {
+            let _guard = self.write_guard();
+            self.library.rename(&space, &self.identity, from, to)?;
+        }
+        self.kick_sync();
+        Ok(())
+    }
+
     pub fn history(&self, space: &str) -> Result<Vec<VersionDto>, NodeError> {
         let space = self.space(space)?;
         if !space.is_owned_by(&self.identity.id()) {

@@ -478,7 +478,7 @@ laptop decrypts and checks everything itself. Away from home, the NAS must be re
 forwarding or your relay: add `--relay https://relay.example.org` and `--relay-token-file`).
 
 To cut the laptop off: `amana remote revoke <start of its key>` on the NAS. Only a few commands
-work remotely (`status`, `space list|create`, `files add|get|ls|rm|history`); sharing and
+work remotely (`status`, `space list|create`, `files add|get|ls|rm|mkdir|mv|history`); sharing and
 community management stay on the NAS.
 
 ## 11. A family on one daemon

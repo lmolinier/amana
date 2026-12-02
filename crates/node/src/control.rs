@@ -71,6 +71,15 @@ pub enum Request {
     FilesHistory {
         space: String,
     },
+    FilesMkdir {
+        space: String,
+        path: String,
+    },
+    FilesMv {
+        space: String,
+        from: String,
+        to: String,
+    },
     CommunityCreate {
         name: String,
     },
@@ -395,6 +404,14 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
         },
         Request::FilesRm { space, path } => {
             node.remove(&space, &path)?;
+            Reply::Done
+        }
+        Request::FilesMkdir { space, path } => {
+            node.make_dir(&space, &path)?;
+            Reply::Done
+        }
+        Request::FilesMv { space, from, to } => {
+            node.rename(&space, &from, &to)?;
             Reply::Done
         }
         Request::FilesHistory { space } => Reply::History {
@@ -821,6 +838,38 @@ mod tests {
                 overwrite: false,
             }),
             "not_found"
+        );
+        // Folders and renames through the same channel.
+        d.ok(Request::FilesMkdir {
+            space: "docs".into(),
+            path: "empty/dir".into(),
+        });
+        d.ok(Request::FilesMv {
+            space: "docs".into(),
+            from: "empty".into(),
+            to: "renamed".into(),
+        });
+        let Reply::Entries { entries } = d.ok(Request::FilesLs {
+            space: "docs".into(),
+            path: "renamed".into(),
+        }) else {
+            panic!()
+        };
+        assert_eq!(entries[0].name, "dir");
+        assert_eq!(
+            d.err(Request::FilesMkdir {
+                space: "docs".into(),
+                path: "renamed".into(),
+            }),
+            "exists"
+        );
+        assert_eq!(
+            d.err(Request::FilesMv {
+                space: "docs".into(),
+                from: "renamed".into(),
+                to: "renamed/in".into(),
+            }),
+            "invalid"
         );
         // No temporary file left behind by a failed read.
         let leftovers: Vec<_> = fs::read_dir(work.path())

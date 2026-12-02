@@ -281,6 +281,30 @@ impl Client {
         }
     }
 
+    pub fn mkdir(&self, space: &str, path: &str) -> Result<(), ClientError> {
+        let request = RemoteRequest::FilesMkdir {
+            space: space.into(),
+            path: path.into(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Done => Ok(()),
+            other => unexpected(other),
+        }
+    }
+
+    /// Renames or moves a file or a folder. Nothing is replaced: `to` must not exist.
+    pub fn mv(&self, space: &str, from: &str, to: &str) -> Result<(), ClientError> {
+        let request = RemoteRequest::FilesMv {
+            space: space.into(),
+            from: from.into(),
+            to: to.into(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Done => Ok(()),
+            other => unexpected(other),
+        }
+    }
+
     pub fn history(&self, space: &str) -> Result<Vec<VersionDto>, ClientError> {
         match self.call(
             &RemoteRequest::FilesHistory {

@@ -17,6 +17,8 @@ pub enum AmanaError {
     #[error("{0}")]
     NotFound(String),
     #[error("{0}")]
+    AlreadyExists(String),
+    #[error("{0}")]
     Network(String),
     #[error("{0}")]
     Other(String),
@@ -28,6 +30,8 @@ impl From<ClientError> for AmanaError {
         let lower = text.to_lowercase();
         if lower.contains("authorized") || lower.contains("locked") {
             Self::NotAuthorized(text)
+        } else if lower.contains("already exists") {
+            Self::AlreadyExists(text)
         } else if lower.contains("not found") || lower.contains("no such") {
             Self::NotFound(text)
         } else if matches!(e, ClientError::Net(_)) {
@@ -189,6 +193,16 @@ impl AmanaClient {
                 Err(e.into())
             }
         }
+    }
+
+    /// Creates an empty folder (and the folders above it).
+    pub fn make_dir(&self, space: String, path: String) -> Result<(), AmanaError> {
+        Ok(self.inner.mkdir(&space, &path)?)
+    }
+
+    /// Renames or moves a file or a folder inside a space. Nothing is replaced.
+    pub fn rename(&self, space: String, from: String, to: String) -> Result<(), AmanaError> {
+        Ok(self.inner.mv(&space, &from, &to)?)
     }
 
     pub fn delete(&self, space: String, path: String) -> Result<(), AmanaError> {
