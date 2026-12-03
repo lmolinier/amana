@@ -106,10 +106,17 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-            ~/.gradle/caches
-            ~/.gradle/wrapper
           key: apps-android-${{ hashFiles('Cargo.lock', 'apps/android/**/*.kts') }}
           restore-keys: apps-android-
+      # Gradle dependencies, apart from the Rust cache: the key only follows the Gradle files, so a
+      # release (which changes Cargo.lock) keeps them, and Maven Central is hit only when they change.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('apps/android/**/*.kts', 'apps/android/**/*.properties', 'apps/android/**/*.toml') }}
+          restore-keys: gradle-
       - name: Library and Kotlin bindings (the runner's NDK)
         run: RUSTUP_TOOLCHAIN=stable apps/android/scripts/build-rust.sh
       - name: The release keystore, if there is one
@@ -134,7 +141,13 @@ jobs:
           cd apps/android
           if [ -n "$ANDROID_KEYSTORE_FILE" ]; then task=assembleRelease; apk=release/app-release.apk
           else task=assembleDebug; apk=debug/app-debug.apk; fi
-          ./gradlew --no-daemon ":app:$task" -PversionName="$version" -PversionCode="${GITHUB_RUN_NUMBER}"
+          # The repositories answer 429 now and then: try again a few times before failing.
+          for attempt in 1 2 3; do
+            ./gradlew --no-daemon ":app:$task" -PversionName="$version" -PversionCode="${GITHUB_RUN_NUMBER}" && break
+            [ "$attempt" = 3 ] && exit 1
+            echo "Gradle failed (attempt $attempt), trying again in $((attempt * 60)) s"
+            sleep $((attempt * 60))
+          done
           name="../../amana-${TAG:-dev}-android.apk"
           cp "app/build/outputs/apk/$apk" "$name"
           cd ../.. && shasum -a 256 "amana-${TAG:-dev}-android.apk" > "amana-${TAG:-dev}-android.apk.sha256"
