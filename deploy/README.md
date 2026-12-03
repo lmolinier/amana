@@ -68,12 +68,17 @@ repository or a public message.
 ## One name for the relay and the web interface
 
 To serve the relay and the web interface of a node under the same name, with the proxy
-terminating TLS: [Caddyfile.one-name](Caddyfile.one-name) (the relay's `/relay`, `/ping` and
+terminating TLS: [Caddyfile.one-name](Caddyfile.one-name), or [nginx.one-name.conf](nginx.one-name.conf) for nginx (the relay's `/relay`, `/ping` and
 `/generate_204`, the rest to `amanad --web 127.0.0.1:7680`) and
 [relay-behind-proxy.toml](relay-behind-proxy.toml) (the relay in plain HTTP, no UDP port). Only
 443/tcp (and 80/tcp for the certificate) are open for them; the nodes' own UDP port (7653) stays
 forwarded for the directory. Clients use `https://amana.example.org` as the relay URL: no port, no
 `--relay-ca`, no `--relay-quic-port`.
+
+With nginx, keep `proxy_set_header Host $host` on the web interface (it refuses a request whose
+`Origin` differs from `Host`) and `X-Forwarded-Proto` (the session cookie is `Secure`). The relay
+and `--web` ports (8081, 7680) must not be reachable from the Internet. Check with
+`curl -i https://amana.example.org/ping` (200).
 
 ## Private server (recommended)
 
