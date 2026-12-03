@@ -411,6 +411,30 @@ served by the node are needed first), encrypted notification gateway, and automa
 of a stale ticket: an already-known peer whose address changed is not looked up again on its own,
 rerun `amana net add --member`.
 
+## Finding members without a central service
+
+The rendezvous service above is optional. Nodes can also serve the **route directory** for each
+other: a node started with `--serve-directory` answers, to any node, "where is this member?" (and
+"which other directory nodes do you know?"), with the same signed requests as the central service,
+in memory and rate-limited. A route is published to the three directory nodes closest to the
+member (by hashing, so publisher and searcher agree without coordinating) and looked up on those
+first, so the loss of a node costs nothing as long as another one holds the route. Directory nodes
+spread by gossip: a node needs to know **one** to learn the others.
+
+```sh
+amanad run --serve-directory                       # a node that serves the directory
+amanad run --directory-node amana-peer:...         # a node that starts from one (repeatable)
+amana net add --member <identity>                  # finds the member through the directory
+amana net info                                     # "Directory: N node(s) known — route held by ..."
+```
+
+Without any flag, `amanad` fetches the **signed bootstrap list** of the repository
+(`bootstrap/list.json`, signed by the CI, see `bootstrap/README.md`) and starts from the directory
+nodes it names; the last list it accepted is kept in the data directory. `--bootstrap-url` and
+`--bootstrap-key` point it to a community's own list and key, `--no-bootstrap` turns this off. The
+directory only gives addresses: it never replaces the communities as the source of trust. What it
+reveals is the addresses a member chose to publish, to whoever asks for that member by identity.
+
 ## Remote client (thin client)
 
 `amana` can drive **another machine's node** instead of the local daemon, and read a file from

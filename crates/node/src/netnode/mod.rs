@@ -269,12 +269,11 @@ impl Node {
 
         let (kick, wake) = mpsc::channel::<()>();
         let (limits_tick, limits_wake) = mpsc::channel::<()>();
-        let publishes = options.rendezvous.is_some() || book.len() > 0 || options.serve_directory;
-        let (rendezvous_tick, rendezvous_wake) = if publishes {
+        // Always running: directory nodes may be learned later (bootstrap list), and the
+        // loop only retries quietly while there is nothing to publish to.
+        let (rendezvous_tick, rendezvous_wake) = {
             let (tx, rx) = mpsc::channel::<()>();
             (Some(tx), Some(rx))
-        } else {
-            (None, None)
         };
         let auto_sync = options.auto_sync;
         let state = Arc::new(NetState {
@@ -355,6 +354,13 @@ impl Node {
                 .map_err(NodeError::Io)?;
         }
         self.net_info()
+    }
+
+    /// Adds directory nodes (`amana-peer:` tickets), for example from the bootstrap list. Returns
+    /// how many were new.
+    pub fn directory_add_nodes(&self, tickets: &[String]) -> usize {
+        let Some(net) = self.net() else { return 0 };
+        tickets.iter().filter(|t| net.directory.add(t)).count()
     }
 
     /// Stops the network (connections close cleanly).

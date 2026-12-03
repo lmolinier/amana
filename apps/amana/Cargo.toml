@@ -19,6 +19,8 @@ name = "amanad"
 path = "src/bin/amanad.rs"
 
 [dependencies]
+amana-bootstrap = { version = "0.5.1", path = "../../crates/bootstrap" }
+amana-crypto = { version = "0.5.1", path = "../../crates/crypto" }
 amana-client = { version = "0.5.1", path = "../../crates/client" }
 amana-node = { version = "0.5.1", path = "../../crates/node" }
 amana-web = { version = "0.5.1", path = "../../crates/web" }

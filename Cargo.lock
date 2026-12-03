@@ -56,7 +56,9 @@ dependencies = [
 name = "amana"
 version = "0.5.1"
 dependencies = [
+ "amana-bootstrap",
  "amana-client",
+ "amana-crypto",
  "amana-node",
  "amana-rendezvous",
  "amana-shared-kernel",
@@ -69,6 +71,21 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "ureq",
+]
+
+[[package]]
+name = "amana-bootstrap"
+version = "0.5.1"
+dependencies = [
+ "amana-crypto",
+ "amana-shared-kernel",
+ "clap",
+ "hex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
  "ureq",
 ]
 

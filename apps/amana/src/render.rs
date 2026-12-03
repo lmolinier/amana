@@ -238,6 +238,18 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                     "Rendezvous: none (tickets to exchange by hand, or --rendezvous)"
                 ),
             }
+            if let Some(d) = &n.directory {
+                let published = match d.last_published {
+                    Some(t) => format!("route held by {} node(s) at {}", d.copies, format_utc(t)),
+                    None => "route not published yet".to_string(),
+                };
+                o!(
+                    out,
+                    "Directory: {} node(s) known{} — {published}",
+                    d.nodes,
+                    if d.serving { ", serving it" } else { "" }
+                );
+            }
             if n.peers.is_empty() {
                 o!(
                     out,

@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Distributed route directory** (`amanad --serve-directory`, `--directory-node`): nodes serve
+  the rendezvous protocol to each other on a new ALPN (`amana-dir/1`), open to any endpoint,
+  in memory and rate-limited. A route is published to the three nodes closest to the member
+  (rendezvous hashing) and looked up there first; directory nodes spread by gossip from one known
+  node. The central service keeps working alongside. `amana net info` shows the directory state.
+- **Signed bootstrap list** (`bootstrap/nodes.json` signed by the CI into `bootstrap/list.json`,
+  new crate and tool `amana-bootstrap`): well-known directory nodes and relays. `amanad` fetches
+  it daily, verifies it against the public key compiled in (signature, expiry, no rollback), and
+  caches it. `--bootstrap-url`, `--bootstrap-key`, `--no-bootstrap`. The relays it lists are not
+  used yet. The CI needs the `BOOTSTRAP_SIGNING_KEY` secret.
 - **Web interface** (`amanad --web <address>`, new crate `amana-web`): one page to sign in (the
   daemon's node or a family account, passphrase), **register the devices of an account** (CLI,
   Android app… each with its key and a name, revocable), **browse and edit spaces** (upload,

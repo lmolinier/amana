@@ -1,0 +1,61 @@
+name: Bootstrap list
+
+# Signs bootstrap/nodes.json (the well-known directory nodes and relays) with the project's key and
+# publishes the result as bootstrap/list.json, which nodes fetch from this repository. Runs when the
+# source changes, and every week so that the list does not expire (it is valid for 60 days).
+#
+# Needs the repository secret BOOTSTRAP_SIGNING_KEY (the SECRET printed by
+# `amana-bootstrap keygen`); the matching public key is PINNED_KEY in crates/bootstrap/src/lib.rs.
+
+on:
+  push:
+    branches: [main]
+    paths: [bootstrap/nodes.json]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bootstrap-list
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    name: Sign and publish the list
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+      - name: Rust stable
+        run: rustup update stable --no-self-update
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: bootstrap-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: bootstrap-${{ runner.os }}-
+      - name: Sign
+        env:
+          BOOTSTRAP_SIGNING_KEY: ${{ secrets.BOOTSTRAP_SIGNING_KEY }}
+        run: |
+          if [ -z "$BOOTSTRAP_SIGNING_KEY" ]; then
+            echo "::error::the BOOTSTRAP_SIGNING_KEY secret is not set"
+            exit 1
+          fi
+          cargo run --release --locked -p amana-bootstrap -- sign bootstrap/nodes.json --valid-days 60 > list.json.new
+          mv list.json.new bootstrap/list.json
+      - name: Check the list against the key compiled into the binary
+        run: cargo run --release --locked -p amana-bootstrap -- verify bootstrap/list.json
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bootstrap/list.json
+          git diff --cached --quiet || git commit -m "Bootstrap list: signed by the CI"
+          git push

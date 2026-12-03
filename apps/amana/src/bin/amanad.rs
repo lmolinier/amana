@@ -122,6 +122,17 @@ struct RunArgs {
         value_delimiter = ','
     )]
     directory_nodes: Vec<String>,
+    /// Signed bootstrap list (directory nodes and relays to start from). The default is the
+    /// official list of the repository, signed by its CI.
+    #[arg(long, env = "AMANAD_BOOTSTRAP_URL", default_value = amana_bootstrap::DEFAULT_URL)]
+    bootstrap_url: String,
+    /// Public key (hexadecimal) the bootstrap list must be signed with, for a community that
+    /// publishes its own list. Default: the official key.
+    #[arg(long, env = "AMANAD_BOOTSTRAP_KEY")]
+    bootstrap_key: Option<String>,
+    /// Do not fetch the bootstrap list.
+    #[arg(long, env = "AMANAD_NO_BOOTSTRAP")]
+    no_bootstrap: bool,
     /// Rendezvous service (`https://rendezvous.example.org`): this node publishes its routes
     /// there (device certificate, addresses, relay), and `amana net add --member <identity>`
     /// finds another member's routes there without a ticket. The service sees no data.
@@ -167,7 +178,83 @@ fn main() -> ExitCode {
     }
 }
 
+/// Where the bootstrap list comes from and how it is checked.
+struct BootstrapSettings {
+    url: String,
+    key: amana_crypto::VerifyingKey,
+    cache: PathBuf,
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn bootstrap_settings(
+    args: &RunArgs,
+    data_dir: &Path,
+) -> Result<Option<BootstrapSettings>, String> {
+    if args.no_bootstrap {
+        return Ok(None);
+    }
+    let key = match &args.bootstrap_key {
+        Some(hex_key) => amana_bootstrap::parse_key(hex_key)
+            .ok_or("--bootstrap-key: 64 hexadecimal characters expected")?,
+        None => amana_bootstrap::pinned_key(),
+    };
+    Ok(Some(BootstrapSettings {
+        url: args.bootstrap_url.clone(),
+        key,
+        cache: data_dir.join("bootstrap-list.json"),
+    }))
+}
+
+/// Fetches the signed list now and then a day apart; its directory nodes are handed to the node.
+/// A failure is not fatal: the cached list (or the flags) remain.
+fn spawn_bootstrap_refresh(
+    node: Arc<Node>,
+    settings: BootstrapSettings,
+    shutdown: Arc<AtomicBool>,
+) {
+    std::thread::spawn(move || {
+        let mut last_serial = 0;
+        while !shutdown.load(std::sync::atomic::Ordering::SeqCst) {
+            let mut wait = 24 * 3600;
+            let cache = amana_bootstrap::Cache {
+                path: &settings.cache,
+            };
+            match amana_bootstrap::refresh(&settings.url, &cache, &settings.key, unix_now()) {
+                Ok(list) => {
+                    let added = node.directory_add_nodes(&list.directory_nodes);
+                    if list.serial != last_serial {
+                        last_serial = list.serial;
+                        eprintln!(
+                            "amanad: bootstrap list {}: {} directory node(s) ({added} new), {} relay(s)",
+                            list.serial,
+                            list.directory_nodes.len(),
+                            list.relays.len()
+                        );
+                    }
+                }
+                Err(e) => {
+                    eprintln!("amanad: bootstrap list: {e}");
+                    wait = 600;
+                }
+            }
+            // A day, or a retry in ten minutes after a failure; woken early by the shutdown.
+            for _ in 0..wait {
+                if shutdown.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        }
+    });
+}
+
 fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
+    let bootstrap = bootstrap_settings(&args, data_dir)?;
     let source = PassphraseSource::from_flags(args.passphrase_file, args.passphrase_stdin);
     let passphrase = read_passphrase(&source, "Passphrase: ", false)?;
     let node = Arc::new(Node::open(data_dir, &passphrase).map_err(|e| e.to_string())?);
@@ -234,6 +321,15 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
         options.rendezvous = args.rendezvous.clone();
         options.serve_directory = args.serve_directory;
         options.directory_seeds = args.directory_nodes.clone();
+        // The last list we accepted gives a first set of directory nodes at once.
+        if let Some(settings) = &bootstrap {
+            let cache = amana_bootstrap::Cache {
+                path: &settings.cache,
+            };
+            if let Some(list) = cache.load(&settings.key, unix_now()) {
+                options.directory_seeds.extend(list.directory_nodes);
+            }
+        }
         options.audit_interval = Duration::from_secs(args.audit_interval_hours * 3600);
         if let Some(url) = &args.relay {
             let mut relay = amana_node::RelaySettings::new(url.clone());
@@ -274,6 +370,9 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
             info.addresses.join(", ")
         );
         eprintln!("amanad: to be reached, give out the ticket from `amana net info`");
+        if let Some(settings) = bootstrap {
+            spawn_bootstrap_refresh(node.clone(), settings, shutdown.clone());
+        }
     } else {
         eprintln!("amanad: network disabled (--no-network)");
     }

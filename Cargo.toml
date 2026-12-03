@@ -12,6 +12,7 @@ members = [
     "crates/rendezvous-proto",
     "crates/rendezvous",
     "crates/rendezvous-client",
+    "crates/bootstrap",
     "crates/netsim",
     "crates/remote",
     "crates/client",
