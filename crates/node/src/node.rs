@@ -34,7 +34,7 @@ use crate::{
     NodeError,
 };
 
-const VAULT_FILE: &str = "identity.vault";
+pub(crate) const VAULT_FILE: &str = "identity.vault";
 const CHUNKS_DIR: &str = "chunks";
 const HEADS_DIR: &str = "heads";
 const STATE_DIR: &str = "state";

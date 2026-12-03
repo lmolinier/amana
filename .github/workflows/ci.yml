@@ -36,6 +36,23 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked
 
+  web-ui:
+    name: Web interface (Vue) is built
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: crates/web/ui/package-lock.json
+      - name: Build the page and check that the committed build is the same
+        working-directory: crates/web/ui
+        run: |
+          npm ci
+          npm run build
+          git diff --exit-code -- ../dist
+
   test:
     name: Tests (${{ matrix.os }})
     needs: lint

@@ -1,0 +1,496 @@
+//! The web interface, end to end: a real node behind a real HTTP server.
+
+use std::{
+    net::TcpListener,
+    sync::{atomic::AtomicBool, Arc},
+};
+
+use amana_node::{KdfParams, NetOptions, Node};
+use serde_json::{json, Value};
+
+const PASS: &str = "correct horse battery";
+const DEVICE_A: &str = "aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11aa11";
+const DEVICE_B: &str = "bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22bb22";
+const DEVICE_C: &str = "cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33cc33";
+
+struct Daemon {
+    base: String,
+    admin: Arc<Node>,
+    shutdown: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    _dir: tempfile::TempDir,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+fn local_network() -> NetOptions {
+    NetOptions {
+        listen: vec!["127.0.0.1:0".parse().unwrap()],
+        auto_sync: false,
+        portmap: false,
+        ..NetOptions::default()
+    }
+}
+
+impl Daemon {
+    fn start() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let (node, _) =
+            Node::init(&dir.path().join("node"), PASS, KdfParams::INSECURE_FAST).unwrap();
+        let admin = Arc::new(node);
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        admin
+            .start_network(runtime.handle().clone(), local_network())
+            .unwrap();
+        let handle = runtime.handle().clone();
+        admin
+            .enable_accounts(
+                Arc::new(move |account| {
+                    account.start_network(handle.clone(), local_network())?;
+                    Ok(())
+                }),
+                KdfParams::INSECURE_FAST,
+            )
+            .unwrap();
+        admin.found_community("family").unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (admin, shutdown) = (admin.clone(), shutdown.clone());
+            std::thread::spawn(move || amana_web::serve(admin, listener, shutdown).unwrap())
+        };
+        Self {
+            base,
+            admin,
+            shutdown,
+            thread: Some(thread),
+            _dir: dir,
+            runtime: Some(runtime),
+        }
+    }
+
+    fn client(&self) -> Client {
+        Client {
+            base: self.base.clone(),
+            agent: ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .build()
+                .into(),
+            cookie: None,
+            csrf: String::new(),
+        }
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        self.shutdown
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        self.admin.accounts_stop();
+        self.admin.stop_network();
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+struct Client {
+    base: String,
+    agent: ureq::Agent,
+    cookie: Option<String>,
+    csrf: String,
+}
+
+impl Client {
+    fn send(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Vec<u8>>,
+        json: bool,
+        csrf: bool,
+    ) -> (u16, Vec<u8>) {
+        let url = format!("{}{path}", self.base);
+        let mut request = ureq::http::Request::builder().method(method).uri(url);
+        if let Some(cookie) = &self.cookie {
+            request = request.header("Cookie", cookie);
+        }
+        if csrf {
+            request = request.header("X-CSRF-Token", &self.csrf);
+        }
+        if json {
+            request = request.header("Content-Type", "application/json");
+        }
+        let request = request.body(body.unwrap_or_default()).unwrap();
+        let mut response = self.agent.run(request).unwrap();
+        let status = response.status().as_u16();
+        let body = response.body_mut().read_to_vec().unwrap();
+        (status, body)
+    }
+
+    fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        let (status, bytes) = self.send(
+            method,
+            path,
+            body.map(|b| b.to_string().into_bytes()),
+            true,
+            true,
+        );
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    fn login(&mut self, account: &str, passphrase: &str) -> u16 {
+        let url = format!("{}/api/login", self.base);
+        let request = ureq::http::Request::builder()
+            .method("POST")
+            .uri(url)
+            .header("Content-Type", "application/json")
+            .body(
+                json!({"account": account, "passphrase": passphrase})
+                    .to_string()
+                    .into_bytes(),
+            )
+            .unwrap();
+        let mut response = self.agent.run(request).unwrap();
+        let status = response.status().as_u16();
+        if let Some(set) = response.headers().get("set-cookie") {
+            let set = set.to_str().unwrap();
+            assert!(
+                set.contains("HttpOnly") && set.contains("SameSite=Strict"),
+                "{set}"
+            );
+            self.cookie = Some(set.split(';').next().unwrap().to_string());
+        }
+        let info: Value = serde_json::from_slice(&response.body_mut().read_to_vec().unwrap())
+            .unwrap_or(Value::Null);
+        if status == 200 {
+            self.csrf = info["csrf"].as_str().unwrap().to_string();
+        }
+        status
+    }
+}
+
+#[test]
+fn the_page_is_served_with_a_strict_policy_and_the_api_needs_a_session() {
+    let daemon = Daemon::start();
+    let client = daemon.client();
+    let url = format!("{}/", daemon.base);
+    let response = client.agent.get(&url).call().unwrap();
+    assert_eq!(response.status(), 200);
+    let csp = response
+        .headers()
+        .get("content-security-policy")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(csp.contains("default-src 'none'") && !csp.contains("unsafe-inline"));
+    for path in [
+        "/api/spaces",
+        "/api/devices",
+        "/api/overview",
+        "/api/shares",
+    ] {
+        assert_eq!(client.call("GET", path, None).0, 401, "{path}");
+    }
+}
+
+#[test]
+fn signing_in_needs_the_right_passphrase_and_is_throttled() {
+    let daemon = Daemon::start();
+    let mut client = daemon.client();
+    assert_eq!(client.login("admin", "not the passphrase"), 401);
+    assert_eq!(
+        client.login("nobody", PASS),
+        401,
+        "unknown accounts look like wrong passphrases"
+    );
+    assert_eq!(client.login("admin", PASS), 200);
+    assert_eq!(client.call("GET", "/api/session", None).0, 200);
+    assert_eq!(client.call("POST", "/api/logout", Some(json!({}))).0, 200);
+
+    // Eight failures (two were made above, from the same address) lock the account out.
+    let mut attacker = daemon.client();
+    let mut refused = false;
+    for _ in 0..8 {
+        refused |= attacker.login("admin", "guess") == 429;
+    }
+    assert!(refused);
+    assert_eq!(
+        attacker.login("admin", PASS),
+        429,
+        "even the right passphrase waits"
+    );
+}
+
+#[test]
+fn changes_need_the_csrf_token_and_the_right_origin() {
+    let daemon = Daemon::start();
+    let mut client = daemon.client();
+    assert_eq!(client.login("admin", PASS), 200);
+    let body = json!({"name": "docs"}).to_string().into_bytes();
+    let (status, _) = client.send("POST", "/api/spaces", Some(body.clone()), true, false);
+    assert_eq!(status, 403, "no CSRF token");
+
+    let mut request = ureq::http::Request::builder()
+        .method("POST")
+        .uri(format!("{}/api/spaces", daemon.base))
+        .header("Cookie", client.cookie.clone().unwrap())
+        .header("X-CSRF-Token", &client.csrf)
+        .header("Origin", "http://evil.example")
+        .header("Content-Type", "application/json");
+    request = request.header("X-Unused", "1");
+    let response = client.agent.run(request.body(body).unwrap()).unwrap();
+    assert_eq!(response.status().as_u16(), 403, "foreign origin");
+    assert_eq!(client.call("GET", "/api/spaces", None).1, json!([]));
+}
+
+#[test]
+fn files_can_be_created_uploaded_moved_downloaded_and_deleted() {
+    let daemon = Daemon::start();
+    let mut client = daemon.client();
+    assert_eq!(client.login("admin", PASS), 200);
+    let (status, space) = client.call("POST", "/api/spaces", Some(json!({"name": "docs"})));
+    assert_eq!(status, 200, "{space}");
+    assert_eq!(space["owned"], true);
+
+    let content = b"hello from the browser".repeat(1000);
+    let (status, _) = client.send(
+        "PUT",
+        "/api/files/upload?space=docs&path=notes/a.txt",
+        Some(content.clone()),
+        false,
+        true,
+    );
+    assert_eq!(status, 200);
+    assert_eq!(
+        client
+            .call(
+                "POST",
+                "/api/files/mkdir",
+                Some(json!({"space": "docs", "path": "empty"}))
+            )
+            .0,
+        200
+    );
+
+    let (_, root) = client.call("GET", "/api/files?space=docs&path=", None);
+    let names: Vec<&str> = root
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["empty", "notes"]);
+
+    let (status, bytes) = client.send(
+        "GET",
+        "/api/files/download?space=docs&path=notes/a.txt",
+        None,
+        false,
+        false,
+    );
+    assert_eq!((status, bytes), (200, content));
+    let (status, body) = client.send(
+        "GET",
+        "/api/files/download?space=docs&path=notes/missing.txt",
+        None,
+        false,
+        false,
+    );
+    assert_eq!(status, 404, "{}", String::from_utf8_lossy(&body));
+
+    let moved = json!({"space": "docs", "from": "notes/a.txt", "to": "empty/b.txt"});
+    assert_eq!(client.call("POST", "/api/files/mv", Some(moved)).0, 200);
+    let (_, inner) = client.call("GET", "/api/files?space=docs&path=empty", None);
+    assert_eq!(inner[0]["name"], "b.txt");
+    assert_eq!(
+        client
+            .call("DELETE", "/api/files?space=docs&path=empty/b.txt", None)
+            .0,
+        200
+    );
+    let (status, error) = client.call(
+        "POST",
+        "/api/files/mkdir",
+        Some(json!({"space": "docs", "path": "empty"})),
+    );
+    assert_eq!(status, 409, "{error}");
+}
+
+#[test]
+fn devices_are_registered_per_account_and_a_key_has_one_owner() {
+    let daemon = Daemon::start();
+    let mut admin = daemon.client();
+    assert_eq!(admin.login("admin", PASS), 200);
+    let (status, info) = admin.call(
+        "POST",
+        "/api/devices",
+        Some(json!({"key": DEVICE_A, "label": "laptop"})),
+    );
+    assert_eq!(status, 200, "{info}");
+    assert_eq!(
+        admin
+            .call(
+                "POST",
+                "/api/devices",
+                Some(json!({"key": "zz", "label": "x"}))
+            )
+            .0,
+        400
+    );
+    // Registering again updates the label instead of duplicating.
+    admin.call(
+        "POST",
+        "/api/devices",
+        Some(json!({"key": DEVICE_A, "label": "laptop (CLI)"})),
+    );
+    admin.call(
+        "POST",
+        "/api/devices",
+        Some(json!({"key": DEVICE_B, "label": "phone"})),
+    );
+    let (_, list) = admin.call("GET", "/api/devices", None);
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert!(daemon
+        .admin
+        .remote_clients()
+        .iter()
+        .any(|c| c.label == "laptop (CLI)"));
+
+    // An account enrolls through the page, with its first device, then adds another.
+    let (status, invite) = admin.call(
+        "POST",
+        "/api/admin/accounts",
+        Some(json!({"name": "alice"})),
+    );
+    assert_eq!(status, 200, "{invite}");
+    let code = invite["token"]
+        .as_str()
+        .unwrap()
+        .split(':')
+        .nth(1)
+        .unwrap()
+        .to_string();
+    let anonymous = daemon.client();
+    let register = json!({"code": code, "passphrase": "alice passphrase", "device_key": DEVICE_C, "label": "alice laptop"});
+    let (status, enrolled) = anonymous.call("POST", "/api/register", Some(register));
+    assert_eq!(status, 200, "{enrolled}");
+    assert_eq!(enrolled["account"], "alice");
+    assert_eq!(
+        enrolled["recovery_phrase"]
+            .as_str()
+            .unwrap()
+            .split(' ')
+            .count(),
+        24
+    );
+
+    let mut alice = daemon.client();
+    assert_eq!(alice.login("alice", "alice passphrase"), 200);
+    let (_, mine) = alice.call("GET", "/api/devices", None);
+    assert_eq!(mine[0]["label"], "alice laptop");
+    let (status, error) = alice.call(
+        "POST",
+        "/api/devices",
+        Some(json!({"key": DEVICE_A, "label": "stolen"})),
+    );
+    assert_eq!(status, 400, "{error}");
+    assert!(error["message"]
+        .as_str()
+        .unwrap()
+        .contains("another account"));
+    let (_, accounts) = alice.call("GET", "/api/admin/accounts", None);
+    assert_eq!(
+        accounts["error"], "forbidden",
+        "only the administrator manages accounts"
+    );
+
+    // Revoking removes the device.
+    assert_eq!(
+        admin
+            .call("DELETE", &format!("/api/devices/{}", &DEVICE_B[..8]), None)
+            .0,
+        200
+    );
+    let (_, list) = admin.call("GET", "/api/devices", None);
+    assert_eq!(list.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn spaces_are_shared_between_accounts_and_the_state_is_shown() {
+    let daemon = Daemon::start();
+    let mut admin = daemon.client();
+    assert_eq!(admin.login("admin", PASS), 200);
+    let (_, invite) = admin.call(
+        "POST",
+        "/api/admin/accounts",
+        Some(json!({"name": "alice"})),
+    );
+    let code = invite["token"]
+        .as_str()
+        .unwrap()
+        .split(':')
+        .nth(1)
+        .unwrap()
+        .to_string();
+    let register = json!({"code": code, "passphrase": "alice passphrase", "device_key": DEVICE_C, "label": "l"});
+    assert_eq!(
+        daemon
+            .client()
+            .call("POST", "/api/register", Some(register))
+            .0,
+        200
+    );
+
+    admin.call("POST", "/api/spaces", Some(json!({"name": "photos"})));
+    let (_, view) = admin.call("GET", "/api/shares", None);
+    assert_eq!(view["accounts"][0]["name"], "alice");
+    assert_eq!(view["spaces"][0]["readers"].as_array().unwrap().len(), 0);
+
+    let share = json!({"space": "photos", "accounts": ["alice"], "history": false});
+    let (status, report) = admin.call("POST", "/api/shares/accounts", Some(share));
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["shared"], json!(["alice"]));
+    let (_, view) = admin.call("GET", "/api/shares", None);
+    assert_eq!(view["spaces"][0]["readers"][0]["account"], "alice");
+
+    // Alice sees it, read-only, and cannot change it.
+    let mut alice = daemon.client();
+    assert_eq!(alice.login("alice", "alice passphrase"), 200);
+    let (_, spaces) = alice.call("GET", "/api/spaces", None);
+    let shared = &spaces.as_array().unwrap()[0];
+    assert_eq!(shared["owned"], false);
+    let name = shared["name"].as_str().unwrap().to_string();
+    let (status, _) = alice.call(
+        "POST",
+        "/api/files/mkdir",
+        Some(json!({"space": name, "path": "x"})),
+    );
+    assert_eq!(status, 403);
+
+    let unshare = json!({"space": "photos", "accounts": ["alice"], "history": false});
+    assert_eq!(
+        admin
+            .call("POST", "/api/shares/accounts/remove", Some(unshare))
+            .0,
+        200
+    );
+    let (_, view) = admin.call("GET", "/api/shares", None);
+    assert_eq!(view["spaces"][0]["readers"].as_array().unwrap().len(), 0);
+
+    // No other host is up: the audit runs, finds nothing to check, and is remembered.
+    let (status, report) = admin.call("POST", "/api/audit", None);
+    assert_eq!(status, 200, "{report}");
+    let (_, view) = admin.call("GET", "/api/shares", None);
+    assert!(view["audited_at"].is_u64());
+    let (status, overview) = admin.call("GET", "/api/overview", None);
+    assert_eq!(status, 200);
+    assert_eq!(overview["communities"][0]["name"], "family");
+    assert!(overview["net"]["device"].is_string());
+}

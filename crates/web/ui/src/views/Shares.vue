@@ -1,0 +1,85 @@
+<script setup>
+import { computed, onMounted, ref } from 'vue';
+import { act, api } from '../api.js';
+import { toast } from '../store.js';
+import { short, when } from '../format.js';
+import ShareCard from '../components/ShareCard.vue';
+
+const view = ref(null);
+const checking = ref(false);
+
+const load = async () => { view.value = await act(() => api('GET', '/api/shares')); };
+const owned = computed(() => view.value.spaces.filter((s) => s.owned));
+const received = computed(() => view.value.spaces.filter((s) => !s.owned));
+
+async function sync() {
+  if (await act(() => api('POST', '/api/sync'), 'Synchronized')) await load();
+}
+
+async function audit() {
+  checking.value = true;
+  toast('Checking the hosts…');
+  try {
+    if (await act(() => api('POST', '/api/audit'), 'Check done')) await load();
+  } finally {
+    checking.value = false;
+  }
+}
+
+function hostState(a) {
+  if (a.error) return { cls: 'bad', text: a.error };
+  const failing = a.missing + a.corrupt;
+  if (a.repaired) return { cls: failing === a.repaired ? 'ok' : 'bad', text: 'repaired' };
+  return failing === 0 ? { cls: 'ok', text: 'healthy' } : { cls: 'bad', text: 'failing' };
+}
+
+onMounted(load);
+</script>
+
+<template>
+  <template v-if="view">
+    <div class="card">
+      <div class="row spread">
+        <div>
+          <h2>Replication</h2>
+          <div class="muted">
+            {{ view.audited_at ? 'Last check: ' + when(view.audited_at) : 'No check yet.' }}
+            Each space should be held by {{ view.replication_wanted }} reliable host(s).
+          </div>
+        </div>
+        <div class="row">
+          <button class="btn" @click="sync">Synchronize</button>
+          <button class="btn primary" :disabled="checking" @click="audit">Check replication now</button>
+        </div>
+      </div>
+      <table v-if="view.audit?.hosts.length">
+        <thead><tr><th>Host</th><th>Space</th><th class="num">Checked</th><th class="num">Missing</th><th>State</th></tr></thead>
+        <tbody>
+          <tr v-for="a in view.audit.hosts" :key="a.host + a.space">
+            <td class="mono">{{ short(a.host) }}</td>
+            <td>{{ a.space }}</td>
+            <td class="num">{{ a.challenged }}</td>
+            <td class="num">{{ a.missing + a.corrupt }}</td>
+            <td><span class="badge" :class="hostState(a).cls">{{ hostState(a).text }}</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div v-if="!owned.length" class="card muted">You have no space of your own to share.</div>
+    <ShareCard v-for="s in owned" :key="s.name" :space="s" :accounts="view.accounts" @changed="load" />
+
+    <div v-if="received.length" class="card">
+      <h2>Shared with you</h2>
+      <table>
+        <tbody>
+          <tr v-for="s in received" :key="s.name">
+            <td>{{ s.name }}</td>
+            <td class="mono muted">{{ short(s.id) }}</td>
+            <td class="num"><span class="badge">read-only · epoch {{ s.epoch }}</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </template>
+</template>

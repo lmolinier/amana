@@ -1,0 +1,37 @@
+import { state, toast } from './store.js';
+
+export class ApiError extends Error {}
+
+// Calls the daemon. `body` is sent as JSON; `raw` is sent as is (an uploaded file).
+export async function api(method, url, body, raw) {
+  const headers = {};
+  if (state.session) headers['X-CSRF-Token'] = state.session.csrf;
+  let payload = raw;
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+  const res = await fetch(url, { method, headers, body: payload, credentials: 'same-origin' });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
+  if (res.status === 401 && state.session && url !== '/api/login') {
+    state.session = null;
+    throw new ApiError('Your session has ended: sign in again.');
+  }
+  if (!res.ok) throw new ApiError((data && data.message) || res.statusText);
+  return data;
+}
+
+// Runs an action; a failure is shown to the person and gives `undefined`.
+export async function act(work, done) {
+  try {
+    const result = await work();
+    if (done) toast(done);
+    return result;
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+export const query = (o) => new URLSearchParams(o).toString();

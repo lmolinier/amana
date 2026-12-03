@@ -17,6 +17,7 @@ members = [
     "crates/client",
     "crates/ffi",
     "crates/node",
+    "crates/web",
     "apps/amana",
     "apps/rendezvous",
 ]

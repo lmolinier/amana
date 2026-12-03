@@ -21,6 +21,7 @@ path = "src/bin/amanad.rs"
 [dependencies]
 amana-client = { version = "0.5.1", path = "../../crates/client" }
 amana-node = { version = "0.5.1", path = "../../crates/node" }
+amana-web = { version = "0.5.1", path = "../../crates/web" }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 clap_complete = "4.6.12"
 inquire = { version = "0.9.5", default-features = false, features = ["crossterm"] }

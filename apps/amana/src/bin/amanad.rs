@@ -103,6 +103,11 @@ struct RunArgs {
     /// `amana limits set --disk`.
     #[arg(long, env = "AMANAD_SCRUB_INTERVAL_DAYS", default_value_t = 7)]
     scrub_interval_days: u64,
+    /// Serve the web interface on this TCP address (`127.0.0.1:7680`): sign in, register the
+    /// devices of an account, browse and edit spaces, manage shares. Plain HTTP: keep it on a
+    /// loopback address, or put a reverse proxy that terminates TLS in front of it.
+    #[arg(long, env = "AMANAD_WEB")]
+    web: Option<SocketAddr>,
     /// Rendezvous service (`https://rendezvous.example.org`): this node publishes its routes
     /// there (device certificate, addresses, relay), and `amana net add --member <identity>`
     /// finds another member's routes there without a ticket. The service sees no data.
@@ -284,8 +289,34 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
             .map_err(|e| format!("accounts: {e}"))?;
     }
 
-    let result =
-        control::serve(node.clone(), listener, shutdown).map_err(|e| format!("server: {e}"));
+    let web = match args.web {
+        Some(address) => {
+            let listener = std::net::TcpListener::bind(address)
+                .map_err(|e| format!("web interface on {address}: {e}"))?;
+            eprintln!("amanad: web interface on http://{address}/");
+            if !address.ip().is_loopback() {
+                eprintln!(
+                    "amanad: warning: {address} is not a loopback address and the web interface \
+                     speaks plain HTTP: put a reverse proxy with TLS in front of it"
+                );
+            }
+            let (node, shutdown) = (node.clone(), shutdown.clone());
+            Some(std::thread::spawn(move || {
+                if let Err(e) = amana_web::serve(node, listener, shutdown) {
+                    eprintln!("amanad: web interface stopped: {e}");
+                }
+            }))
+        }
+        None => None,
+    };
+
+    let result = control::serve(node.clone(), listener, shutdown.clone())
+        .map_err(|e| format!("server: {e}"));
+    // `control::serve` returns on `amana stop` too, which does not set the signal flag.
+    shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some(web) = web {
+        let _ = web.join();
+    }
     node.accounts_stop();
     node.stop_network();
     let _ = fs::remove_file(&socket);

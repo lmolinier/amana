@@ -524,6 +524,16 @@ amana account list                                  # accounts, usage, refusals,
 amana usage                                         # the disk and this node
 ```
 
+## 12. The web interface
+
+If you would rather click than type, start the daemon with `--web 127.0.0.1:7680` (in the service
+file, add the option to `amanad run`; in a container, set `AMANAD_WEB`) and open
+`http://127.0.0.1:7680/`. Sign in as `admin` with the node's passphrase, or with an account name
+and its passphrase. From there you register the CLI, the phone and the other devices of the same
+account (paste the key each one shows), browse and edit your spaces, manage who reads them and
+see whether they are replicated. The README's *Web interface* section lists everything the page
+does and how it is protected.
+
 ## When it does not work
 
 | Symptom | Likely cause |

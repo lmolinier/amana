@@ -57,6 +57,8 @@ const ACCOUNTS_DIR: &str = "accounts";
 pub const ENROLLMENT_TTL_SECS: u64 = 24 * 3600;
 const MAX_ENROLLMENT_TTL_SECS: u64 = 30 * 24 * 3600;
 const MAX_NAME_CHARS: usize = 32;
+/// Name under which the daemon's own node is reached (web login, remote channel).
+pub const ADMIN_ACCOUNT: &str = "admin";
 const MAX_EVENTS: usize = 200;
 /// Failed attempts tolerated per account (or for enrollments) within the window.
 const MAX_ATTEMPTS: usize = 8;
@@ -879,6 +881,95 @@ impl Node {
         space: &str,
     ) -> Result<Vec<amana_remote::ReaderInfo>, NodeError> {
         self.accounts_required()?.readers(owner, space, true)
+    }
+
+    // ----- What the web interface needs ----------------------------------------------------
+
+    /// Checks a person's passphrase and returns their node, unlocking the account if needed.
+    /// `account` is `"admin"` for the daemon's own node. A wrong passphrase and an unknown
+    /// account give the same answer.
+    pub fn login(
+        self: &Arc<Self>,
+        account: &str,
+        passphrase: &str,
+    ) -> Result<Arc<Node>, NodeError> {
+        let wrong = || NodeError::WrongPassphrase;
+        if account == ADMIN_ACCOUNT {
+            self.check_passphrase(passphrase)?;
+            return Ok(self.clone());
+        }
+        let accounts = self.accounts().ok_or_else(wrong)?;
+        let Some(node) = accounts.node(account) else {
+            return match accounts.unlock(account, passphrase) {
+                Err(NodeError::NoSuchAccount(_)) => Err(wrong()),
+                other => other,
+            };
+        };
+        node.check_passphrase(passphrase)?;
+        Ok(node)
+    }
+
+    /// Verifies this node's passphrase against its vault, without opening it a second time.
+    pub fn check_passphrase(&self, passphrase: &str) -> Result<(), NodeError> {
+        let bytes = std::fs::read(self.dir().join(crate::node::VAULT_FILE))?;
+        vault::open_seed(&bytes, passphrase).map(|_| ())
+    }
+
+    /// The node of an account that is unlocked (`"admin"`: this node).
+    pub fn account_node(self: &Arc<Self>, account: &str) -> Option<Arc<Node>> {
+        if account == ADMIN_ACCOUNT {
+            return Some(self.clone());
+        }
+        self.accounts()?.node(account)
+    }
+
+    /// Who a client key belongs to on this daemon: `"admin"` or an account name.
+    pub fn device_owner(&self, device: &str) -> Option<String> {
+        let device = crate::netnode::parse_device(device).ok()?;
+        if self.remote_is_authorized(&device) {
+            return Some(ADMIN_ACCOUNT.to_string());
+        }
+        self.accounts()?.account_of(&device)
+    }
+
+    /// A new person enrolls with a code, a passphrase and the key of their first device.
+    pub fn account_enroll(
+        &self,
+        device: &str,
+        code: &str,
+        passphrase: &str,
+    ) -> Result<EnrollInfo, NodeError> {
+        let device = crate::netnode::parse_device(device)?;
+        self.accounts_required()?.enroll(&device, code, passphrase)
+    }
+
+    /// Shares one of `owner`'s own spaces with accounts of this daemon, on their behalf.
+    pub fn family_share(
+        &self,
+        owner: &str,
+        space: &str,
+        with: &[String],
+        history: bool,
+    ) -> Result<amana_remote::ShareReport, NodeError> {
+        self.accounts_required()?
+            .share(owner, space, with, history, false)
+    }
+
+    pub fn family_unshare(
+        &self,
+        owner: &str,
+        space: &str,
+        from: &[String],
+    ) -> Result<amana_remote::ShareReport, NodeError> {
+        self.accounts_required()?.unshare(owner, space, from, false)
+    }
+
+    pub fn family_readers(
+        &self,
+        owner: &str,
+        space: &str,
+    ) -> Result<Vec<amana_remote::ReaderInfo>, NodeError> {
+        self.accounts_required()?.readers(owner, space, false)
     }
 
     /// Unlocks the accounts that have a passphrase file `<dir>/<account>` (daemon start-up).

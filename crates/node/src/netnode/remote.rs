@@ -360,7 +360,7 @@ impl Node {
     }
 }
 
-fn parse_device(hex_key: &str) -> Result<DeviceId, NodeError> {
+pub(crate) fn parse_device(hex_key: &str) -> Result<DeviceId, NodeError> {
     let bytes = hex::decode(hex_key.trim())
         .ok()
         .and_then(|b| <[u8; 32]>::try_from(b).ok())

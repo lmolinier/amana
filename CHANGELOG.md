@@ -4,6 +4,18 @@
 
 ### Added
 
+- **Web interface** (`amanad --web <address>`, new crate `amana-web`): one page to sign in (the
+  daemon's node or a family account, passphrase), **register the devices of an account** (CLI,
+  Android app… each with its key and a name, revocable), **browse and edit spaces** (upload,
+  download, folders, rename, move, delete), **manage shares** (accounts of the daemon or people
+  outside it, with the state of replication: copies held by reliable hosts, audit and
+  synchronization on demand), see peers and the community, and, for the administrator, **invite
+  people** who then create their account from the page. Session cookie `HttpOnly` +
+  `SameSite=Strict`, per-session CSRF token, origin check, throttled sign-in, strict CSP, downloads
+  as attachments. The page is a **Vue 3** application (`crates/web/ui`, built with Vite into
+  `crates/web/dist`, which is committed: building the daemon needs no Node.js, and CI checks that
+  the committed build matches the sources). New in the node library: `Node::login`, `check_passphrase`, `account_node`,
+  `device_owner`, `account_enroll`, `family_share`/`family_unshare`/`family_readers`.
 - **Empty folders, rename and move.** `amana files mkdir <space> <path>` creates an empty folder
   (and the ones above it); `amana files mv <space> <from> <to>` renames or moves a file or a
   folder, with its contents, in a **single new version**: no content is read, re-encrypted or

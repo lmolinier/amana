@@ -30,9 +30,10 @@ pub mod schedule;
 mod tokens;
 pub mod vault;
 
-pub use accounts::{AccountLauncher, ENROLLMENT_TTL_SECS};
+pub use accounts::{AccountLauncher, ADMIN_ACCOUNT, ENROLLMENT_TTL_SECS};
 pub use amana_net::RelaySettings;
 pub use amana_net::{Congestion, Timeouts};
+pub use amana_remote::EnrollInfo;
 pub use audit::{AuditReport, HostAudit, SpaceCopies, DEFAULT_AUDIT_SAMPLE};
 pub use dto::RendezvousStatus;
 pub use dto::{
