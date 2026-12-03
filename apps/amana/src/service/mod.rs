@@ -101,7 +101,7 @@ pub enum RelayToken {
     Write(Secret),
 }
 
-/// Daemon options a service usually needs (everything else stays configurable in `amanad.env`).
+/// Daemon options a service usually needs (everything else stays configurable in `amanad.toml`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DaemonOptions {
     pub rendezvous: Option<String>,
@@ -148,7 +148,7 @@ pub struct ServiceSpec {
 pub struct Layout {
     pub unit: PathBuf,
     pub config_dir: PathBuf,
-    pub env_file: PathBuf,
+    pub config_file: PathBuf,
     pub passphrase_file: PathBuf,
     pub relay_token_file: PathBuf,
     /// macOS: where launchd writes the daemon's output.
@@ -164,7 +164,7 @@ impl Layout {
                 let config = PathBuf::from(SYSTEM_CONFIG_DIR);
                 Self {
                     unit: "/etc/systemd/system/amanad.service".into(),
-                    env_file: config.join("amanad.env"),
+                    config_file: config.join("amanad.toml"),
                     passphrase_file: config.join("passphrase"),
                     relay_token_file: config.join("relay-token"),
                     config_dir: config,
@@ -181,7 +181,7 @@ impl Layout {
                         .join("systemd")
                         .join("user")
                         .join("amanad.service"),
-                    env_file: config.join("amanad.env"),
+                    config_file: config.join("amanad.toml"),
                     passphrase_file: config.join("passphrase"),
                     relay_token_file: config.join("relay-token"),
                     config_dir: config,
@@ -199,7 +199,7 @@ impl Layout {
                         .join("Library")
                         .join("LaunchAgents")
                         .join("org.amana.amanad.plist"),
-                    env_file: config.join("amanad.env"),
+                    config_file: config.join("amanad.toml"),
                     passphrase_file: config.join("passphrase"),
                     relay_token_file: config.join("relay-token"),
                     config_dir: config,

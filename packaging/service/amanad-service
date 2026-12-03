@@ -2,29 +2,36 @@
 # Starts amanad for a service manager (systemd, launchd, Homebrew services), so that all of them
 # are configured the same way.
 #
-# Configuration, in this order (the first that applies):
-#   $AMANAD_ENV_FILE, else ~/.config/amana/amanad.env   shell syntax, one KEY=value per line
-#       AMANAD_RENDEZVOUS=https://rendezvous.example.org
-#       AMANAD_RELAY=https://relay.example.org:8443
-#       AMANAD_RELAY_TOKEN_FILE=/home/me/.config/amana/relay-token
-#       AMANA_DATA_DIR=/srv/amana           (default: ~/.amana)
-#     Every `amanad run` option has its AMANAD_* variable: see `amanad run --help`.
-#   AMANAD_PASSPHRASE_FILE, default ~/.config/amana/passphrase: the node's passphrase (first
-#       line). Keep it readable by you only (chmod 600): whoever reads it can unlock the node.
+# Configuration: the TOML file $AMANAD_CONFIG, else ~/.config/amana/amanad.toml (any `amanad run`
+# option, under the flag's name with underscores; see packaging/amanad.example.toml):
+#       rendezvous = "https://rendezvous.example.org"
+#       relay_token_file = "/home/me/.config/amana/relay-token"
+#   Every option also has an AMANAD_* variable, which wins over the file. The data directory is
+#   $AMANA_DATA_DIR (default: ~/.amana).
+#   The passphrase file is `passphrase_file` in the configuration (or AMANAD_PASSPHRASE_FILE),
+#       default ~/.config/amana/passphrase: the node's passphrase (first line). Keep it readable
+#       by you only (chmod 600): whoever reads it can unlock the node.
+# A legacy environment file ($AMANAD_ENV_FILE, else ~/.config/amana/amanad.env, shell syntax,
+# KEY=value lines) is still read when it exists.
 #
 # Arguments given to this script are passed to `amanad run`.
 set -eu
 
 config_home="${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}"
-env_file="${AMANAD_ENV_FILE:-$config_home/amana/amanad.env}"
-if [ -r "$env_file" ]; then
+legacy_env="${AMANAD_ENV_FILE:-$config_home/amana/amanad.env}"
+if [ -r "$legacy_env" ]; then
   set -a
   # shellcheck disable=SC1090
-  . "$env_file"
+  . "$legacy_env"
   set +a
 fi
 
-passphrase="${AMANAD_PASSPHRASE_FILE:-$config_home/amana/passphrase}"
+config="${AMANAD_CONFIG:-$config_home/amana/amanad.toml}"
+passphrase="${AMANAD_PASSPHRASE_FILE:-}"
+if [ -z "$passphrase" ] && [ -r "$config" ]; then
+  passphrase=$(sed -n 's/^[[:space:]]*passphrase_file[[:space:]]*=[[:space:]]*"\(.*\)"[[:space:]]*$/\1/p' "$config" | head -n 1)
+fi
+passphrase="${passphrase:-$config_home/amana/passphrase}"
 if [ ! -r "$passphrase" ]; then
   echo "amanad-service: no passphrase file at $passphrase" >&2
   echo "Create it (the node's passphrase on one line), readable by you only:" >&2

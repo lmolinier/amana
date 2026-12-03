@@ -156,10 +156,10 @@ pub fn install_plan(spec: &ServiceSpec) -> Result<Plan, String> {
         owner: None,
     });
     steps.push(Step::WriteFile {
-        path: layout.env_file.clone(),
+        path: layout.config_file.clone(),
         mode: if system { 0o644 } else { 0o600 },
         owner: None,
-        content: Content::Text(render::env_file(spec, &layout)),
+        content: Content::Text(render::config_file(spec, &layout)),
     });
     if let PassphraseSetup::Write(secret) = &spec.passphrase {
         steps.push(Step::WriteFile {
@@ -352,7 +352,7 @@ fn notes(spec: &ServiceSpec, layout: &Layout, started: bool) -> Vec<String> {
     });
     notes.push(format!(
         "Settings (relay, rendezvous, quotas...) are in {}.",
-        layout.env_file.display()
+        layout.config_file.display()
     ));
     notes
 }

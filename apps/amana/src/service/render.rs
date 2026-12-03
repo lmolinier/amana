@@ -2,22 +2,24 @@
 
 use super::{DaemonOptions, Layout, PassphraseSetup, RelayToken, Scope, ServiceSpec, SYSTEM_USER};
 
-/// The environment file read by `amanad-service`: shell syntax, one `KEY='value'` per line.
-pub fn env_file(spec: &ServiceSpec, layout: &Layout) -> String {
+/// The daemon's configuration file (TOML), read by `amanad run`: the keys are the flags' names
+/// with underscores. It holds paths only, never a secret.
+pub fn config_file(spec: &ServiceSpec, layout: &Layout) -> String {
     let mut out = String::from(
-        "# Settings of the Amana daemon, read by amanad-service (shell syntax, one KEY=value per\n\
-         # line). Every `amanad run` option has an AMANAD_* variable: see `amanad run --help`.\n\
-         # Written by `amana service install`; change it, then restart the service.\n",
+        "# Settings of the Amana daemon. Every key is an `amanad run` option (the flag's name with
+         # underscores): see `amanad run --help`, and packaging/amanad.example.toml for the list.
+         # Written by `amana service install`; change it, then restart the service.
+",
     );
-    let mut line = |key: &str, value: &str| {
-        out.push_str(&format!("{key}={}\n", shell_quote(value)));
+    let mut line = |key: &str, value: String| {
+        out.push_str(&format!("{key} = {value}\n"));
     };
-    line("AMANA_DATA_DIR", &spec.data_dir.to_string_lossy());
+    let text = |p: &std::path::Path| toml_string(&p.to_string_lossy());
     let passphrase = match &spec.passphrase {
         PassphraseSetup::ExistingFile(path) => path.clone(),
         PassphraseSetup::Write(_) | PassphraseSetup::Later => layout.passphrase_file.clone(),
     };
-    line("AMANAD_PASSPHRASE_FILE", &passphrase.to_string_lossy());
+    line("passphrase_file", text(&passphrase));
     let DaemonOptions {
         rendezvous,
         relay,
@@ -26,41 +28,49 @@ pub fn env_file(spec: &ServiceSpec, layout: &Layout) -> String {
         hosting_quota_gib,
     } = &spec.options;
     if let Some(url) = rendezvous {
-        line("AMANAD_RENDEZVOUS", url);
+        line("rendezvous", toml_string(url));
     }
     if let Some(url) = relay {
-        line("AMANAD_RELAY", url);
+        line("relay", toml_string(url));
     }
     if let Some(port) = relay_quic_port {
-        line("AMANAD_RELAY_QUIC_PORT", &port.to_string());
+        line("relay_quic_port", port.to_string());
     }
     match relay_token {
-        Some(RelayToken::File(path)) => line("AMANAD_RELAY_TOKEN_FILE", &path.to_string_lossy()),
-        Some(RelayToken::Write(_)) => {
-            line(
-                "AMANAD_RELAY_TOKEN_FILE",
-                &layout.relay_token_file.to_string_lossy(),
-            );
-        }
+        Some(RelayToken::File(path)) => line("relay_token_file", text(path)),
+        Some(RelayToken::Write(_)) => line("relay_token_file", text(&layout.relay_token_file)),
         None => {}
     }
     if let Some(gib) = hosting_quota_gib {
-        line("AMANAD_HOSTING_QUOTA_GIB", &gib.to_string());
+        line("hosting_quota_gib", gib.to_string());
     }
     out
 }
 
-/// A single-quoted shell word.
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', r"'\''"))
+/// A TOML basic string.
+fn toml_string(value: &str) -> String {
+    let mut out = String::from("\"");
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// The systemd unit, for a user or a system service.
 pub fn systemd_unit(spec: &ServiceSpec, layout: &Layout) -> String {
     let bindir = spec.service_bindir.display();
-    let env_file = layout.env_file.display();
+    let config_file = layout.config_file.display();
+    let data_dir = spec.data_dir.display();
     let mut out = String::from(
-        "# Written by `amana service install`. Settings: the environment file below; logs: \
+        "# Written by `amana service install`. Settings: the configuration file below; logs: \
          journalctl.\n\
          [Unit]\n\
          Description=Amana node daemon\n\
@@ -74,7 +84,8 @@ pub fn systemd_unit(spec: &ServiceSpec, layout: &Layout) -> String {
         out.push_str(&format!("User={SYSTEM_USER}\nGroup={SYSTEM_USER}\n"));
     }
     out.push_str(&format!(
-        "Environment=AMANAD_ENV_FILE={env_file}\n\
+        "Environment=AMANAD_CONFIG={config_file}\n\
+         Environment=AMANA_DATA_DIR={data_dir}\n\
          ExecStart={bindir}/amanad-service\n\
          # SIGTERM is a clean stop (accounts and network stopped, socket removed).\n\
          KillSignal=SIGTERM\n\
@@ -121,7 +132,7 @@ pub fn launchd_plist(spec: &ServiceSpec, layout: &Layout) -> String {
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Written by the amana service installer. Settings: the environment file below. -->
+<!-- Written by the amana service installer. Settings: the configuration file below. -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
@@ -132,8 +143,10 @@ pub fn launchd_plist(spec: &ServiceSpec, layout: &Layout) -> String {
   </array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>AMANAD_ENV_FILE</key>
-    <string>{env_file}</string>
+    <key>AMANAD_CONFIG</key>
+    <string>{config_file}</string>
+    <key>AMANA_DATA_DIR</key>
+    <string>{data_dir}</string>
   </dict>
   <key>RunAtLoad</key>
   <true/>
@@ -154,6 +167,7 @@ pub fn launchd_plist(spec: &ServiceSpec, layout: &Layout) -> String {
 </plist>
 "#,
         bindir = spec.service_bindir.display(),
-        env_file = layout.env_file.display(),
+        config_file = layout.config_file.display(),
+        data_dir = spec.data_dir.display(),
     )
 }

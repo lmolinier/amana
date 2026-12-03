@@ -2062,7 +2062,7 @@ fn the_service_installer_shows_its_plan_and_changes_nothing_on_a_dry_run() {
     assert!(out.status.success(), "{}", stderr(&out));
     let shown = stdout(&out);
     assert!(
-        shown.contains("This will:") && shown.contains("amanad.env"),
+        shown.contains("This will:") && shown.contains("amanad.toml"),
         "{shown}"
     );
     assert!(shown.contains("nothing was changed"), "{shown}");
@@ -2133,18 +2133,19 @@ fn the_service_installer_writes_private_files_and_never_prints_the_passphrase() 
         "s3cret passphrase value"
     );
     assert_eq!(mode(&config.join("passphrase")), 0o600);
-    assert_eq!(mode(&config.join("amanad.env")), 0o600);
-    let env = fs::read_to_string(config.join("amanad.env")).unwrap();
+    assert_eq!(mode(&config.join("amanad.toml")), 0o600);
+    let env = fs::read_to_string(config.join("amanad.toml")).unwrap();
     assert!(
-        env.contains(&format!("AMANA_DATA_DIR='{}'", data.display())),
+        env.contains("rendezvous = \"https://rdv.example.org\""),
         "{env}"
     );
-    assert!(
-        env.contains("AMANAD_RENDEZVOUS='https://rdv.example.org'"),
-        "{env}"
-    );
-    assert!(env.contains("AMANAD_PASSPHRASE_FILE="), "{env}");
+    assert!(env.contains("passphrase_file = "), "{env}");
     let unit = fs::read_to_string(sandbox.unit()).unwrap();
+    assert!(
+        unit.contains(&format!("AMANA_DATA_DIR={}", data.display()))
+            || unit.contains(&format!("<string>{}</string>", data.display())),
+        "{unit}"
+    );
     assert!(
         unit.contains(&format!("{}/amanad-service", sandbox.bin().display())),
         "{unit}"
@@ -2156,7 +2157,7 @@ fn the_service_installer_writes_private_files_and_never_prints_the_passphrase() 
     let out = sandbox.amana(&["service", "uninstall", "--yes", "--files-only"], None);
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(!sandbox.unit().exists());
-    assert!(config.join("passphrase").exists() && config.join("amanad.env").exists());
+    assert!(config.join("passphrase").exists() && config.join("amanad.toml").exists());
     let out = sandbox.amana(&["service", "uninstall", "--yes", "--files-only"], None);
     assert!(
         stderr(&out).contains("no amanad service is installed"),

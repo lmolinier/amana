@@ -44,6 +44,10 @@
 
 ### Changed
 
+- `amana service install` writes the daemon's configuration as `amanad.toml` (TOML, one key per
+  `amanad run` option) instead of the `amanad.env` shell file; the unit or agent points to it with
+  `AMANAD_CONFIG`. `amanad-service` still reads an existing `amanad.env`.
+
 - **CI builds the apps.** `apps.yml` builds the macOS app and the Android APK (on the changes that
   concern them, and at each release, where `release.yml` attaches them with their checksums). The
   macOS app is not signed (the Finder extension loads only for an app signed with a developer

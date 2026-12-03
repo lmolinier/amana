@@ -405,10 +405,11 @@ nothing): `amana service install --system --yes --passphrase-file /root/amana.pa
 --rendezvous-url https://rendezvous.example.org`. See `amana service install --help`.
 
 Whatever you choose, the service starts `amanad-service`, which reads the passphrase from the file
-and the options from the environment file the installer wrote (`~/.config/amana/amanad.env`, or
-`/etc/amana/amanad.env` for a system service). It is a plain `KEY=value` file: every `amanad run`
-option has an `AMANAD_*` variable (`AMANAD_RELAY=...`), and `AMANA_DATA_DIR` sets the data
-directory. Edit it, then restart the service. With a system service, run the CLI as its user:
+and the options from the configuration file the installer wrote (`~/.config/amana/amanad.toml`, or
+`/etc/amana/amanad.toml` for a system service). It is a TOML file whose keys are the `amanad run`
+options with underscores (`relay = "..."`, `hosting_quota_gib = 120`); `packaging/amanad.example.toml`
+lists them. An `AMANAD_*` variable overrides the file, and the service unit sets `AMANA_DATA_DIR`.
+Services installed before this release keep working with their `amanad.env`. Edit it, then restart the service. With a system service, run the CLI as its user:
 `sudo -u amana env AMANA_DATA_DIR=/var/lib/amana amana status`.
 
 - **Homebrew** can also manage it without the installer: `brew services start amana` (put the

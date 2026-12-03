@@ -89,7 +89,7 @@ fn a_user_service_is_planned_in_the_persons_own_directories() {
     let plan = install_plan(&user_spec()).unwrap();
     let files = written(&plan);
     let config = Path::new("/home/ann/.config/amana");
-    assert!(files.contains(&(config.join("amanad.env").as_path(), 0o600, None)));
+    assert!(files.contains(&(config.join("amanad.toml").as_path(), 0o600, None)));
     assert!(files.contains(&(config.join("passphrase").as_path(), 0o600, None)));
     assert!(files.contains(&(
         Path::new("/home/ann/.config/systemd/user/amanad.service"),
@@ -122,7 +122,7 @@ fn a_system_service_gets_a_dedicated_user_and_private_files() {
     assert!(matches!(plan.steps[0], Step::CreateUser { ref name, .. } if name == "amana"));
     let files = written(&plan);
     assert!(files.contains(&(Path::new("/etc/amana/passphrase"), 0o600, Some("amana"))));
-    assert!(files.contains(&(Path::new("/etc/amana/amanad.env"), 0o644, None)));
+    assert!(files.contains(&(Path::new("/etc/amana/amanad.toml"), 0o644, None)));
     assert!(files.contains(&(Path::new("/etc/systemd/system/amanad.service"), 0o644, None)));
     let commands = runs(&plan);
     assert_eq!(commands[1], "systemctl daemon-reload");
@@ -185,28 +185,28 @@ fn the_environment_file_carries_the_choices_quoted() {
         hosting_quota_gib: Some(120),
     };
     let layout = spec.layout();
-    let text = render::env_file(&spec, &layout);
+    let text = render::config_file(&spec, &layout);
     for expected in [
-        "AMANA_DATA_DIR='/home/ann/.amana'",
-        "AMANAD_PASSPHRASE_FILE='/home/ann/.config/amana/passphrase'",
-        "AMANAD_RENDEZVOUS='https://rdv.example.org'",
-        "AMANAD_RELAY='https://relay.example.org:8443'",
-        "AMANAD_RELAY_QUIC_PORT='7842'",
-        "AMANAD_RELAY_TOKEN_FILE='/home/ann/relay.tok'",
-        "AMANAD_HOSTING_QUOTA_GIB='120'",
+        "passphrase_file = \"/home/ann/.config/amana/passphrase\"",
+        "rendezvous = \"https://rdv.example.org\"",
+        "relay = \"https://relay.example.org:8443\"",
+        "relay_quic_port = 7842",
+        "relay_token_file = \"/home/ann/relay.tok\"",
+        "hosting_quota_gib = 120",
     ] {
         assert!(text.contains(expected), "missing {expected} in:\n{text}");
     }
-    // A quote inside a value cannot break out of it.
-    spec.options.rendezvous = Some("https://x.example/it's".into());
-    let text = render::env_file(&spec, &layout);
-    assert!(
-        text.contains(r"AMANAD_RENDEZVOUS='https://x.example/it'\''s'"),
-        "{text}"
+    // The file is valid TOML, and a quote inside a value cannot break out of it.
+    spec.options.rendezvous = Some("https://x.example/\"it\\s".into());
+    let text = render::config_file(&spec, &layout);
+    let parsed: toml::Table = text.parse().unwrap_or_else(|e| panic!("{e}:\n{text}"));
+    assert_eq!(
+        parsed["rendezvous"].as_str(),
+        Some("https://x.example/\"it\\s")
     );
     // A passphrase file elsewhere is what the service is told to read.
     spec.passphrase = PassphraseSetup::ExistingFile("/srv/amana.pass".into());
-    assert!(render::env_file(&spec, &layout).contains("AMANAD_PASSPHRASE_FILE='/srv/amana.pass'"));
+    assert!(render::config_file(&spec, &layout).contains("passphrase_file = \"/srv/amana.pass\""));
 }
 
 #[test]
@@ -214,7 +214,7 @@ fn the_units_say_who_runs_what_and_where() {
     let user = user_spec();
     let text = render::systemd_unit(&user, &user.layout());
     assert!(text.contains("ExecStart=/home/ann/.local/bin/amanad-service"));
-    assert!(text.contains("Environment=AMANAD_ENV_FILE=/home/ann/.config/amana/amanad.env"));
+    assert!(text.contains("Environment=AMANAD_CONFIG=/home/ann/.config/amana/amanad.toml"));
     assert!(text.contains("WantedBy=default.target"));
     assert!(!text.contains("User="), "a user service runs as the person");
     assert!(text.contains("RestartPreventExitStatus=78"));
@@ -231,7 +231,7 @@ fn the_units_say_who_runs_what_and_where() {
     let mac = mac_spec();
     let text = render::launchd_plist(&mac, &mac.layout());
     assert!(text.contains("<string>/opt/homebrew/bin/amanad-service</string>"));
-    assert!(text.contains("<key>AMANAD_ENV_FILE</key>"));
+    assert!(text.contains("<key>AMANAD_CONFIG</key>"));
     assert!(text.contains("/home/ann/Library/Logs/amanad.log"));
     let comment = text
         .split("<!--")
