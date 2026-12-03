@@ -1,7 +1,8 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { act, api } from '../api.js';
-import { toast } from '../store.js';
+import { ask, toast } from '../store.js';
+import Icon from './Icon.vue';
 import Secret from './Secret.vue';
 
 const props = defineProps({ space: Object, accounts: Array });
@@ -22,7 +23,7 @@ const copiesClass = computed(() => {
 
 async function removeReader(r) {
   const who = r.account || r.fingerprint;
-  if (!confirm(`Stop sharing ${props.space.name} with ${who}? The space key will rotate.`)) return;
+  if (!await ask(`Stop sharing ${props.space.name} with ${who}?`, 'The space key will rotate.', 'Remove', true)) return;
   const done = r.account
     ? await act(() => api('POST', '/api/shares/accounts/remove', { space: props.space.name, accounts: [r.account] }), 'Share removed')
     : await act(() => api('POST', '/api/shares/revoke', { space: props.space.name, member: r.member_id }), 'Reader removed');
@@ -51,7 +52,7 @@ async function createGrant() {
 <template>
   <div class="card">
     <div class="row spread">
-      <h2>{{ space.name }}</h2>
+      <h2><Icon name="folder" :size="20" /> {{ space.name }}</h2>
       <span v-if="!copies" class="badge">not checked</span>
       <span v-else class="badge" :class="copiesClass">{{ copies.copies }} / {{ copies.wanted }} copies</span>
     </div>
@@ -62,7 +63,7 @@ async function createGrant() {
         <tr v-for="r in space.readers" :key="r.member_id">
           <td><strong v-if="r.account">{{ r.account }}</strong><span v-else class="muted">outside the daemon</span></td>
           <td class="mono">{{ r.fingerprint }}</td>
-          <td class="num"><button class="link danger" @click="removeReader(r)">remove</button></td>
+          <td class="num"><button class="iconbtn danger" title="Remove" @click="removeReader(r)"><Icon name="x" :size="18" /></button></td>
         </tr>
       </tbody>
     </table>
@@ -78,7 +79,7 @@ async function createGrant() {
       </div>
       <div class="row">
         <label><input v-model="history" type="checkbox"> include the history</label>
-        <button class="btn primary" @click="share">Share</button>
+        <button class="btn primary" @click="share"><Icon name="share" :size="16" /> Share</button>
       </div>
     </div>
 

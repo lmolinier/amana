@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import { act, api } from '../api.js';
 import { size, when } from '../format.js';
+import Icon from '../components/Icon.vue';
 import Secret from '../components/Secret.vue';
 
 const accounts = ref([]);
@@ -22,23 +23,29 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="card">
-    <h2>Accounts of this daemon</h2>
-    <table>
-      <thead>
-        <tr><th>Name</th><th>State</th><th class="num">Spaces</th><th class="num">Stored</th><th class="num">Hosted</th><th class="num">Devices</th></tr>
-      </thead>
-      <tbody>
-        <tr v-for="a in accounts" :key="a.name">
-          <td>{{ a.name }}</td>
-          <td><span class="badge" :class="a.state === 'open' ? 'ok' : 'warn'">{{ a.state }}</span></td>
-          <td class="num">{{ a.spaces ?? '' }}</td>
-          <td class="num">{{ size(a.stored) }}</td>
-          <td class="num">{{ size(a.hosted) }}</td>
-          <td class="num">{{ a.clients }}</td>
-        </tr>
-      </tbody>
-    </table>
+  <div class="page-head">
+    <div>
+      <h1>Accounts</h1>
+      <div class="sub">The people who use this daemon.</div>
+    </div>
+  </div>
+
+  <div class="tiles">
+    <div v-for="a in accounts" :key="a.name" class="tile">
+      <div class="row">
+        <span class="avatar">{{ a.name.slice(0, 1) }}</span>
+        <div class="grow">
+          <div class="title">{{ a.name }}</div>
+          <div class="muted"><span class="dot" :class="a.state === 'open' ? 'ok' : 'warn'"></span> {{ a.state }}</div>
+        </div>
+      </div>
+      <div class="facts">
+        <div><b>{{ a.spaces ?? 0 }}</b> spaces</div>
+        <div><b>{{ size(a.stored) }}</b> stored</div>
+        <div><b>{{ size(a.hosted) }}</b> hosted</div>
+        <div><b>{{ a.clients }}</b> devices</div>
+      </div>
+    </div>
   </div>
 
   <form class="card" @submit.prevent="invite">
@@ -47,8 +54,10 @@ onMounted(load);
       Reserves an account and gives a single-use enrollment token. The person opens this page,
       chooses “Create my account” and pastes the code.
     </p>
-    <input v-model="name" type="text" placeholder="account name (lowercase letters, digits, dashes)">
-    <p><button class="btn primary" type="submit">Create the invitation</button></p>
+    <div class="row">
+      <input v-model="name" class="grow" type="text" placeholder="account name (lowercase letters, digits, dashes)">
+      <button class="btn primary" type="submit"><Icon name="plus" :size="18" /> Create the invitation</button>
+    </div>
     <div v-if="invitation">
       <p>Account <strong>{{ invitation.name }}</strong> reserved until {{ when(invitation.expires) }}.</p>
       <Secret title="Enrollment code (this page)" :value="invitation.code" />

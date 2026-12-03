@@ -26,14 +26,14 @@ async function register() {
 </script>
 
 <template>
-  <div class="card login">
+  <div class="login-page"><div class="card login">
     <h2><picture class="logo">
           <source srcset="/logo-horizontal-dark.svg" media="(prefers-color-scheme: dark)">
-          <img src="/logo-horizontal-light.svg" alt="Amana" height="40">
+          <img src="/logo-horizontal-light.svg" alt="Amana" height="44">
         </picture></h2>
     <div class="tabs">
-      <button class="btn" :class="{ primary: mode === 'login' }" @click="mode = 'login'">Sign in</button>
-      <button class="btn" :class="{ primary: mode === 'register' }" @click="mode = 'register'">Create my account</button>
+      <button :class="{ on: mode === 'login' }" @click="mode = 'login'">Sign in</button>
+      <button :class="{ on: mode === 'register' }" @click="mode = 'register'">Create my account</button>
     </div>
 
     <form v-if="mode === 'login'" @submit.prevent="signIn">
@@ -65,5 +65,5 @@ async function register() {
         <Secret title="Recovery phrase — write it down, it is shown only once" :value="enrolled.recovery_phrase" />
       </div>
     </form>
-  </div>
+  </div></div>
 </template>

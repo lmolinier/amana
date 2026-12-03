@@ -209,6 +209,7 @@ fn the_brand_files_are_served_without_a_session() {
         ("/favicon.ico", "image/x-icon"),
         ("/site.webmanifest", "application/manifest+json"),
         ("/logo-horizontal-light.svg", "image/svg+xml"),
+        ("/outfit-600.woff2", "font/woff2"),
     ] {
         let response = client
             .agent

@@ -58,7 +58,7 @@ const APP_JS: &str = include_str!("../dist/app.js");
 const APP_CSS: &str = include_str!("../dist/app.css");
 
 /// The brand files, from the kit (`assets/brand/web`, copied by the build into `dist`).
-const BRAND_FILES: [(&str, &str, &[u8]); 9] = [
+const BRAND_FILES: [(&str, &str, &[u8]); 10] = [
     (
         "/favicon.svg",
         "image/svg+xml",
@@ -103,6 +103,11 @@ const BRAND_FILES: [(&str, &str, &[u8]); 9] = [
         "/logo-horizontal-dark.svg",
         "image/svg+xml",
         include_bytes!("../dist/logo-horizontal-dark.svg"),
+    ),
+    (
+        "/outfit-600.woff2",
+        "font/woff2",
+        include_bytes!("../dist/outfit-600.woff2"),
     ),
 ];
 
@@ -457,7 +462,7 @@ async fn index() -> Response {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
             "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
-             img-src 'self' data:; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+             img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
         ),
     );
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));

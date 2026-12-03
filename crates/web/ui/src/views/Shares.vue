@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { act, api } from '../api.js';
 import { toast } from '../store.js';
 import { short, when } from '../format.js';
+import Icon from '../components/Icon.vue';
 import ShareCard from '../components/ShareCard.vue';
 
 const view = ref(null);
@@ -38,6 +39,13 @@ onMounted(load);
 
 <template>
   <template v-if="view">
+    <div class="page-head">
+      <div>
+        <h1>Shares</h1>
+        <div class="sub">Who can read your spaces, and where copies are kept.</div>
+      </div>
+    </div>
+
     <div class="card">
       <div class="row spread">
         <div>
@@ -48,7 +56,7 @@ onMounted(load);
           </div>
         </div>
         <div class="row">
-          <button class="btn" @click="sync">Synchronize</button>
+          <button class="btn" @click="sync"><Icon name="share" :size="16" /> Synchronize</button>
           <button class="btn primary" :disabled="checking" @click="audit">Check replication now</button>
         </div>
       </div>
@@ -66,7 +74,7 @@ onMounted(load);
       </table>
     </div>
 
-    <div v-if="!owned.length" class="card muted">You have no space of your own to share.</div>
+    <div v-if="!owned.length" class="card empty"><h3>Nothing to share yet</h3><div>Create a space in Files first.</div></div>
     <ShareCard v-for="s in owned" :key="s.name" :space="s" :accounts="view.accounts" @changed="load" />
 
     <div v-if="received.length" class="card">
@@ -74,7 +82,7 @@ onMounted(load);
       <table>
         <tbody>
           <tr v-for="s in received" :key="s.name">
-            <td>{{ s.name }}</td>
+            <td><span class="fname"><span class="glyph"><Icon name="lock" :size="18" /></span><span class="name">{{ s.name }}</span></span></td>
             <td class="mono muted">{{ short(s.id) }}</td>
             <td class="num"><span class="badge">read-only · epoch {{ s.epoch }}</span></td>
           </tr>

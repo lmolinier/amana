@@ -35,3 +35,22 @@ export async function act(work, done) {
 }
 
 export const query = (o) => new URLSearchParams(o).toString();
+
+// Uploads a file with progress (fetch cannot report it): `onProgress` gets a fraction in [0, 1].
+export function upload(url, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', url);
+    xhr.withCredentials = true;
+    if (state.session) xhr.setRequestHeader('X-CSRF-Token', state.session.csrf);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onerror = () => reject(new ApiError('Network error'));
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) return resolve();
+      let message = xhr.statusText;
+      try { message = JSON.parse(xhr.responseText).message || message; } catch { /* not JSON */ }
+      reject(new ApiError(message));
+    };
+    xhr.send(file);
+  });
+}
