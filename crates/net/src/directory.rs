@@ -1,4 +1,4 @@
-//! Route directory channel (ALPN `amana-dir/1`): lets **any** endpoint ask a node that serves the
+//! Route directory channel (ALPN `route-directory/1`): lets **any** endpoint ask a node that serves the
 //! directory where to reach a member, and publish its own routes.
 //!
 //! Unlike the data channel it needs no trust relationship: the directory only handles route
@@ -22,7 +22,7 @@ use crate::{
 };
 
 /// Protocol identifier of the directory channel.
-pub const DIRECTORY_ALPN: &[u8] = b"amana-dir/1";
+pub const DIRECTORY_ALPN: &[u8] = b"route-directory/1";
 /// Largest request or response.
 pub const MAX_DIRECTORY_MESSAGE: usize = 64 * 1024;
 /// Requests served on one connection before it is closed (a client reconnects for more).

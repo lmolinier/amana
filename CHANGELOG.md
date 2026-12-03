@@ -4,8 +4,13 @@
 
 ### Added
 
+- **Configuration file for `amanad`** (TOML, `<data dir>/amanad.toml` or `--config`): every
+  setting, under the flag's name with underscores. Precedence: command line, `AMANAD_*`
+  environment variable, file, default. Unknown keys are errors; a test keeps the documented example
+  (`packaging/amanad.example.toml`) in step with the flags, and another checks that every setting
+  has its environment variable.
 - **Distributed route directory** (`amanad --serve-directory`, `--directory-node`): nodes serve
-  the rendezvous protocol to each other on a new ALPN (`amana-dir/1`), open to any endpoint,
+  the rendezvous protocol to each other on a new ALPN (`route-directory/1`), open to any endpoint,
   in memory and rate-limited. A route is published to the three nodes closest to the member
   (rendezvous hashing) and looked up there first; directory nodes spread by gossip from one known
   node. The central service keeps working alongside. `amana net info` shows the directory state.

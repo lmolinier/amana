@@ -44,7 +44,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot};
 
-const COOKIE: &str = "amana_session";
+const COOKIE: &str = "web_session";
 const CSRF_HEADER: &str = "x-csrf-token";
 /// A session ends after this much inactivity.
 const SESSION_IDLE: Duration = Duration::from_secs(8 * 3600);

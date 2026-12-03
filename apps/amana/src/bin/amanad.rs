@@ -44,6 +44,11 @@ enum Command {
 /// given on the command line wins.
 #[derive(clap::Args)]
 struct RunArgs {
+    /// Configuration file (TOML) with any of these settings, under the flags' names with
+    /// underscores (`relay_token_file = "…"`). Default: `amanad.toml` in the data directory, if
+    /// it exists. Precedence: command line, environment, file, default.
+    #[arg(long, env = "AMANAD_CONFIG")]
+    config: Option<PathBuf>,
     /// Read the passphrase from this file (first line).
     #[arg(long, env = "AMANAD_PASSPHRASE_FILE")]
     passphrase_file: Option<PathBuf>,
@@ -160,7 +165,49 @@ enum CongestionArg {
     Bbr,
 }
 
+/// The settings a configuration file may hold: those of `amanad run` that have an environment
+/// variable (all but the one-shot flags), except the file's own path.
+fn setting_keys() -> std::collections::BTreeSet<String> {
+    use clap::Args;
+    let definition = RunArgs::augment_args(clap::Command::new("amanad"));
+    let mut keys = amana_app::daemon_config::keys_of(
+        definition
+            .get_arguments()
+            .filter_map(|a| a.get_env())
+            .map(|name| name.to_string_lossy().into_owned()),
+    );
+    keys.remove("config");
+    keys
+}
+
+/// Applies the configuration file, if any, before the command line is read for good: its values
+/// become the environment variables that the options already understand (see `daemon_config`).
+fn apply_config_file() -> Result<(), String> {
+    // A first, tolerant reading, only to know which file and which data directory.
+    let Ok(probe) = Cli::try_parse() else {
+        return Ok(());
+    };
+    let Command::Run(args) = probe.command else {
+        return Ok(());
+    };
+    let data_dir = probe.data_dir.unwrap_or_else(default_data_dir);
+    let Some(path) = amana_app::daemon_config::locate(args.config.as_deref(), &data_dir)? else {
+        return Ok(());
+    };
+    let keys = setting_keys();
+    let applied = amana_app::daemon_config::apply(&path, &keys)?;
+    eprintln!(
+        "amanad: configuration read from {} ({applied} setting(s))",
+        path.display()
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
+    if let Err(message) = apply_config_file() {
+        eprintln!("amanad: {message}");
+        return ExitCode::FAILURE;
+    }
     let cli = Cli::parse();
     let data_dir = cli.data_dir.unwrap_or_else(default_data_dir);
     match cli.command {
@@ -437,4 +484,57 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
     let _ = fs::remove_file(&socket);
     eprintln!("amanad: stopped");
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The documented example lists real settings only: a flag renamed in the code but not in
+    /// the example would mislead, and a new one is a new key without anything else to do.
+    #[test]
+    fn the_example_configuration_only_uses_settings_that_exist() {
+        let example = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packaging/amanad.example.toml"),
+        )
+        .unwrap();
+        // Uncomment each setting line, then read the whole file as the daemon would.
+        let uncommented: String = example
+            .lines()
+            .map(|l| match l.strip_prefix("# ") {
+                Some(rest)
+                    if rest.split_once(" = ").is_some_and(|(key, _)| {
+                        !key.is_empty() && key.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+                    }) =>
+                {
+                    rest
+                }
+                _ => l,
+            })
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let settings = amana_app::daemon_config::to_env(&uncommented, &setting_keys()).unwrap();
+        assert!(settings.len() >= 20, "{} settings", settings.len());
+    }
+
+    /// Every setting of the daemon can be given as an environment variable: containers rely on it.
+    #[test]
+    fn every_setting_but_the_one_shot_flags_has_an_environment_variable() {
+        use clap::CommandFactory;
+        let run = Cli::command()
+            .find_subcommand("run")
+            .expect("run subcommand")
+            .clone();
+        let without_env: Vec<&str> = run
+            .get_arguments()
+            .filter(|a| a.get_env().is_none())
+            .map(|a| a.get_id().as_str())
+            .collect();
+        for flag in &without_env {
+            assert!(
+                ["passphrase_stdin", "insecure_fast_kdf", "help", "version"].contains(flag),
+                "`{flag}` has no AMANAD_* environment variable"
+            );
+        }
+    }
 }

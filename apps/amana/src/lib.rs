@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod daemon_config;
 pub mod render;
 pub mod service;
 pub mod update;

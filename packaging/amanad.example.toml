@@ -1,0 +1,42 @@
+# Configuration of the Amana daemon (`amanad run`).
+#
+# Save it as `amanad.toml` in the data directory (or give another path with `--config` /
+# AMANAD_CONFIG). Every key is the name of a command-line flag with underscores, and is also the
+# environment variable AMANAD_<KEY IN CAPITALS>: `relay_token_file` = `--relay-token-file` =
+# `AMANAD_RELAY_TOKEN_FILE`. Precedence: command line, then environment, then this file, then the
+# default. An unknown key is an error. No secret goes here: passphrases and tokens are files.
+
+# --- Node -------------------------------------------------------------------------------------
+# passphrase_file = "/etc/amana/passphrase"      # first line is the node's passphrase
+# socket = "/run/amana/amanad.sock"              # control socket (default: <data>/run/amanad.sock)
+# account_passphrase_dir = "/etc/amana/accounts" # one file per family account, to unlock at start-up
+# web = "127.0.0.1:7680"                         # web interface (plain HTTP: keep it on loopback)
+
+# --- Network ----------------------------------------------------------------------------------
+# no_network = false
+# listen = ["0.0.0.0:7653"]                      # UDP addresses
+# advertise = ["203.0.113.7:7653"]               # public address, if you forwarded the port by hand
+# no_portmap = false                             # true: do not ask the router to open a port
+# congestion = "bbr"                             # "bbr" or "cubic"
+# stall_timeout = 60                             # seconds of silence before giving up on an exchange
+
+# --- Finding other nodes ----------------------------------------------------------------------
+# rendezvous = "https://rendezvous.example.org"  # central rendezvous service (optional)
+# serve_directory = false                        # answer other nodes' "where is this member?"
+# directory_node = ["amana-peer:..."]            # directory nodes to start from
+# bootstrap_url = "https://raw.githubusercontent.com/lmolinier/amana/main/bootstrap/list.json"
+# bootstrap_key = "<public key, hexadecimal>"    # for a community that signs its own list
+# no_bootstrap = false
+
+# --- Relay (crossing routers) -------------------------------------------------------------------
+# relay = "https://relay.example.org"
+# relay_ca = "/etc/amana/relay-ca.pem"
+# relay_quic_port = 7842
+# relay_token_file = "/etc/amana/relay-token"
+
+# --- Storage and upkeep -----------------------------------------------------------------------
+# hosting_quota_gib = 50                         # offered to each member
+# replication = 2                                # hosts per space
+# sync_interval = 60                             # seconds between two synchronizations (0: off)
+# audit_interval_hours = 6                       # 0: no automatic audit
+# scrub_interval_days = 7                        # 0: no automatic integrity pass

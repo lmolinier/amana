@@ -28,7 +28,7 @@ pub const PINNED_KEY: &str = "f09994c80350aa60a81fc729be20661402cb000e253f236b40
 pub const DEFAULT_URL: &str =
     "https://raw.githubusercontent.com/lmolinier/amana/main/bootstrap/list.json";
 
-const CONTEXT: &str = "amana/bootstrap-list/v1";
+const CONTEXT: &str = "bootstrap-list/v1";
 /// Most entries accepted in each list (a bound on what a signed file can make a node do).
 pub const MAX_ENTRIES: usize = 64;
 /// Largest list file.

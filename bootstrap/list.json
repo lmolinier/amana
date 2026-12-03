@@ -1,11 +1,11 @@
 {
   "payload": {
     "version": 1,
-    "serial": 1796289025,
-    "issued_at": 1796289025,
-    "expires_at": 1801473025,
+    "serial": 1796290365,
+    "issued_at": 1796290365,
+    "expires_at": 1801474365,
     "directory_nodes": [],
     "relays": []
   },
-  "signature": "866711fcaaa11666a0b21e20ed989967ba16a5b8a8a8c4fa1e4b68084c3b62d53a60ac6cc4e1407799b029a939c097a95e4430133a786f632e686fc29a33b40e"
+  "signature": "435ad11f666f331982456e49ce6c193e57de67b61c71c83b42debb48cf3dea38d0052780777e61c9ccc60b5c3a3b9bb0460bf2a5d428870a44e72f35cfe0df01"
 }
