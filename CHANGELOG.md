@@ -13,6 +13,9 @@
   when a picture is added, removed when it is deleted, encrypted and replicated with the space.
   `--no-thumbnails` turns it off.
 - File listings carry the hash of the content of each file.
+- **Albums** in the Photos gallery: a collection of pictures kept as a small file in the space
+  (`.albums/`), so it follows the space (encrypted, synchronized, visible to its readers); the
+  pictures are referred to by content, a renamed picture stays in its albums.
 - Web interface: new design (sidebar, warm theme, dialogs, file details), an application system and
   a **Photos** gallery (by date taken, viewer with details).
 

@@ -222,6 +222,62 @@ fn the_brand_files_are_served_without_a_session() {
 }
 
 #[test]
+fn pictures_are_listed_with_their_thumbnail_state_and_albums_are_plain_files() {
+    let daemon = Daemon::start();
+    let mut client = daemon.client();
+    assert_eq!(client.login("admin", PASS), 200);
+    client.call("POST", "/api/spaces", Some(json!({"name": "pics"})));
+    for path in ["trip/a.png", "b.JPG", "notes.txt"] {
+        let url = format!("/api/files/upload?space=pics&path={path}");
+        assert_eq!(
+            client
+                .send("PUT", &url, Some(path.as_bytes().to_vec()), false, true)
+                .0,
+            200
+        );
+    }
+    // Albums are files in the hidden folder of the space.
+    let album = br#"{"name":"Trip","created":1,"cover":null,"items":[]}"#.to_vec();
+    let url = "/api/files/upload?space=pics&path=.albums/ab12cd34.json";
+    assert_eq!(
+        client.send("PUT", url, Some(album.clone()), false, true).0,
+        200
+    );
+    let (status, bytes) = client.send(
+        "GET",
+        "/api/files/download?space=pics&path=.albums/ab12cd34.json",
+        None,
+        false,
+        false,
+    );
+    assert_eq!((status, bytes), (200, album));
+
+    let (status, list) = client.call("GET", "/api/photos?space=pics", None);
+    assert_eq!(status, 200, "{list}");
+    let mut names: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["path"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    // The pictures only: not the text file, not the album.
+    assert_eq!(names, ["b.JPG", "trip/a.png"]);
+    assert!(list[0]["content_hash"].as_str().unwrap().len() >= 32);
+    assert_eq!(list[0]["thumbnail"], false);
+
+    let (status, _) = client.send(
+        "GET",
+        "/api/photos/thumbnail?space=pics&hash=abc",
+        None,
+        false,
+        false,
+    );
+    assert_eq!(status, 404);
+    assert_eq!(client.call("GET", "/api/photos?space=nope", None).0, 404);
+}
+
+#[test]
 fn signing_in_needs_the_right_passphrase_and_is_throttled() {
     let daemon = Daemon::start();
     let mut client = daemon.client();

@@ -1,53 +1,49 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { act, api, query } from '../api.js';
+import { act, api, query, upload as putFile } from '../api.js';
 import { size } from '../format.js';
+import { ask, askText } from '../store.js';
 import Icon from '../components/Icon.vue';
 import Thumb from '../components/Thumb.vue';
+
+const ALBUMS = '.albums';
 
 const spaces = ref([]);
 const space = ref(null);
 const photos = ref([]);
+const albums = ref([]);
 const loaded = ref(false);
+const view = ref('library'); // 'library', 'albums' or the id of an album
 const shown = ref(-1);
 const full = ref('');
 const info = ref(false);
+const selected = ref(new Set());
+const picking = ref(false);
 let fullToken = 0;
 let token = 0;
+let attempts = 0;
 let timer;
 
+const writable = computed(() => spaces.value.find((s) => s.name === space.value)?.owned);
 const urlOf = (p) => '/api/files/download?' + query({ space: space.value, path: p.path });
-const thumbOf = (p) => '/api/photos/thumbnail?' + query({ space: space.value, hash: p.content_hash });
+const thumbOf = (hash) => '/api/photos/thumbnail?' + query({ space: space.value, hash });
 // When it was taken: the camera's date, else the file's.
 const dateOf = (p) => (p.meta?.taken ? new Date(p.meta.taken) : new Date((p.modified || 0) * 1000));
+const byHash = computed(() => new Map(photos.value.map((p) => [p.content_hash, p])));
+const album = computed(() => albums.value.find((a) => a.id === view.value));
 
-// The thumbnails are made by the daemon as pictures arrive: ask again while some are missing.
-async function load(quiet = false) {
-  const mine = ++token;
-  clearTimeout(timer);
-  if (!quiet) { photos.value = []; loaded.value = false; }
-  if (!space.value) { loaded.value = true; return; }
-  const list = await act(() => api('GET', '/api/photos?' + query({ space: space.value })));
-  if (mine !== token) return;
-  photos.value = (list ?? []).sort((a, b) => dateOf(b) - dateOf(a));
-  loaded.value = true;
-  if (photos.value.some((p) => !p.thumbnail) && ++attempts < 20) timer = setTimeout(() => load(true), 4000);
-}
-let attempts = 0;
-
-async function loadSpaces() {
-  const list = await act(() => api('GET', '/api/spaces'));
-  if (!list) return;
-  spaces.value = list;
-  space.value = list[0]?.name ?? null;
-  await load();
-}
-
-function openSpace(name) { space.value = name; attempts = 0; close(); load(); }
+// What the grid and the viewer show: the whole library, or one album (its pictures that still exist).
+const list = computed(() => (album.value
+  ? album.value.items.map((h) => byHash.value.get(h)).filter(Boolean)
+  : photos.value));
+const current = computed(() => list.value[shown.value]);
+const coverOf = (a) => byHash.value.get(a.cover) || byHash.value.get(a.items.find((h) => byHash.value.has(h)));
+const count = (a) => a.items.filter((h) => byHash.value.has(h)).length;
 
 const groups = computed(() => {
+  if (album.value) return [{ key: 0, label: '', items: list.value.map((p, index) => ({ ...p, index })) }];
   const by = new Map();
-  photos.value.forEach((p, index) => {
+  list.value.forEach((p, index) => {
     const d = dateOf(p);
     const key = d.getFullYear() * 100 + d.getMonth();
     if (!by.has(key)) by.set(key, { key, label: d.toLocaleDateString(undefined, { month: 'long', year: 'numeric' }), items: [] });
@@ -56,7 +52,6 @@ const groups = computed(() => {
   return [...by.values()];
 });
 
-const current = computed(() => photos.value[shown.value]);
 const facts = computed(() => {
   const p = current.value;
   if (!p) return [];
@@ -72,17 +67,132 @@ const facts = computed(() => {
   return rows.filter(([, v]) => v);
 });
 
+// ----- Loading -----
+
+// The thumbnails are made by the daemon as pictures arrive: ask again while some are missing.
+async function load(quiet = false) {
+  const mine = ++token;
+  clearTimeout(timer);
+  if (!quiet) { photos.value = []; albums.value = []; loaded.value = false; }
+  if (!space.value) { loaded.value = true; return; }
+  const [pictures, found] = await Promise.all([
+    act(() => api('GET', '/api/photos?' + query({ space: space.value }))),
+    loadAlbums(),
+  ]);
+  if (mine !== token) return;
+  photos.value = (pictures ?? []).sort((a, b) => dateOf(b) - dateOf(a));
+  albums.value = found;
+  loaded.value = true;
+  if (photos.value.some((p) => !p.thumbnail) && ++attempts < 20) timer = setTimeout(() => load(true), 4000);
+}
+
+// An album is a small file of the space (`.albums/<id>.json`): it is encrypted, kept in step and
+// shared like the rest.
+async function loadAlbums() {
+  let files = [];
+  try { files = await api('GET', '/api/files?' + query({ space: space.value, path: ALBUMS })); } catch { return []; }
+  const read = await Promise.all(files.filter((f) => f.name.endsWith('.json')).map(async (f) => {
+    try {
+      const res = await fetch('/api/files/download?' + query({ space: space.value, path: `${ALBUMS}/${f.name}` }), { credentials: 'same-origin' });
+      const a = await res.json();
+      return { id: f.name.slice(0, -5), name: String(a.name || 'Untitled'), created: a.created || 0, cover: a.cover || null, items: Array.isArray(a.items) ? a.items : [] };
+    } catch { return null; }
+  }));
+  return read.filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function saveAlbum(a) {
+  const body = new Blob([JSON.stringify({ name: a.name, created: a.created, cover: a.cover, items: a.items })], { type: 'application/json' });
+  return act(() => putFile('/api/files/upload?' + query({ space: space.value, path: `${ALBUMS}/${a.id}.json` }), body, () => {}).then(() => true));
+}
+
+async function loadSpaces() {
+  const list = await act(() => api('GET', '/api/spaces'));
+  if (!list) return;
+  spaces.value = list;
+  space.value = list[0]?.name ?? null;
+  await load();
+}
+
+function openSpace(name) { space.value = name; attempts = 0; view.value = 'library'; selected.value = new Set(); close(); load(); }
+
+// ----- Albums -----
+
+async function createAlbum(items = []) {
+  const name = await askText('New album', '', 'Create', 'Album name');
+  if (!name?.trim()) return null;
+  const a = { id: crypto.randomUUID().slice(0, 8), name: name.trim(), created: Math.floor(Date.now() / 1000), cover: items[0] ?? null, items };
+  if (!await saveAlbum(a)) return null;
+  albums.value = [...albums.value, a].sort((x, y) => x.name.localeCompare(y.name));
+  return a;
+}
+
+async function renameAlbum() {
+  const a = album.value;
+  const name = await askText('Rename the album', a.name, 'Save');
+  if (name?.trim() && name.trim() !== a.name) { a.name = name.trim(); await saveAlbum(a); }
+}
+
+async function deleteAlbum() {
+  const a = album.value;
+  if (!await ask(`Delete the album “${a.name}”?`, 'The pictures stay in the space; only the album goes.', 'Delete', true)) return;
+  if (await act(() => api('DELETE', '/api/files?' + query({ space: space.value, path: `${ALBUMS}/${a.id}.json` })))) {
+    albums.value = albums.value.filter((x) => x.id !== a.id);
+    view.value = 'albums';
+  }
+}
+
+async function addToAlbum(target) {
+  const hashes = [...selected.value];
+  const a = target ?? await createAlbum(hashes);
+  if (!a) return;
+  const before = a.items.length;
+  a.items = [...a.items, ...hashes.filter((h) => !a.items.includes(h))];
+  if (!a.cover) a.cover = a.items[0] ?? null;
+  if (a.items.length !== before) await saveAlbum(a);
+  picking.value = false;
+  selected.value = new Set();
+}
+
+async function removeFromAlbum() {
+  const a = album.value;
+  const gone = selected.value;
+  a.items = a.items.filter((h) => !gone.has(h));
+  if (gone.has(a.cover)) a.cover = a.items[0] ?? null;
+  selected.value = new Set();
+  await saveAlbum(a);
+}
+
+async function makeCover(p) {
+  const a = album.value;
+  a.cover = p.content_hash;
+  await saveAlbum(a);
+}
+
+// ----- Selection and viewer -----
+
+function toggle(p) {
+  const next = new Set(selected.value);
+  next.has(p.content_hash) ? next.delete(p.content_hash) : next.add(p.content_hash);
+  selected.value = next;
+}
+
+function tileClick(p, e) {
+  if (selected.value.size || e.shiftKey || e.metaKey || e.ctrlKey) toggle(p);
+  else show(p.index);
+}
+
 async function show(i) {
-  if (i < 0 || i >= photos.value.length) return;
+  if (i < 0 || i >= list.value.length) return;
   shown.value = i;
-  const token = ++fullToken;
+  const mine = ++fullToken;
   if (full.value) URL.revokeObjectURL(full.value);
   full.value = '';
   try {
-    const res = await fetch(urlOf(photos.value[i]), { credentials: 'same-origin' });
+    const res = await fetch(urlOf(list.value[i]), { credentials: 'same-origin' });
     if (!res.ok) throw new Error(res.statusText);
     const url = URL.createObjectURL(await res.blob());
-    if (token === fullToken && shown.value === i) full.value = url;
+    if (mine === fullToken && shown.value === i) full.value = url;
     else URL.revokeObjectURL(url);
   } catch { /* the stage stays empty: the download link still works */ }
 }
@@ -101,6 +211,8 @@ function key(e) {
   else if (e.key === 'ArrowLeft') show(shown.value - 1);
 }
 
+function go(v) { view.value = v; selected.value = new Set(); close(); }
+
 onMounted(() => { loadSpaces(); window.addEventListener('keydown', key); });
 onBeforeUnmount(() => { token++; clearTimeout(timer); window.removeEventListener('keydown', key); close(); });
 </script>
@@ -108,9 +220,17 @@ onBeforeUnmount(() => { token++; clearTimeout(timer); window.removeEventListener
 <template>
   <div class="page-head">
     <div>
-      <h1>Photos</h1>
-      <div class="sub">{{ photos.length }} picture{{ photos.length === 1 ? '' : 's' }}{{ space ? ' in ' + space : '' }}</div>
+      <h1>{{ album ? album.name : 'Photos' }}</h1>
+      <div class="sub">
+        <template v-if="album">{{ count(album) }} picture{{ count(album) === 1 ? '' : 's' }} · album of {{ space }}</template>
+        <template v-else>{{ photos.length }} picture{{ photos.length === 1 ? '' : 's' }}{{ space ? ' in ' + space : '' }}</template>
+      </div>
     </div>
+    <div v-if="album && writable" class="row">
+      <button class="btn" @click="renameAlbum"><Icon name="edit" :size="16" /> Rename</button>
+      <button class="btn danger" @click="deleteAlbum"><Icon name="trash" :size="16" /> Delete album</button>
+    </div>
+    <button v-else-if="view === 'albums' && writable" class="btn primary" @click="createAlbum()"><Icon name="plus" :size="18" /> New album</button>
   </div>
 
   <div class="chips">
@@ -119,40 +239,95 @@ onBeforeUnmount(() => { token++; clearTimeout(timer); window.removeEventListener
     </button>
   </div>
 
-  <template v-for="g in groups" :key="g.key">
-    <div class="month">{{ g.label }} <small>{{ g.items.length }}</small></div>
-    <div class="photos">
-      <button v-for="p in g.items" :key="p.path" class="photo" :title="p.name" @click="show(p.index)">
-        <img v-if="p.thumbnail" :src="thumbOf(p)" :alt="p.name" loading="lazy">
-        <Thumb v-else :url="urlOf(p)" :alt="p.name" />
+  <div class="segment">
+    <button :class="{ on: view === 'library' }" @click="go('library')">Library</button>
+    <button :class="{ on: view === 'albums' || album }" @click="go('albums')">Albums <small>{{ albums.length }}</small></button>
+    <button v-if="album" class="crumb on"><Icon name="chevron" :size="14" /> {{ album.name }}</button>
+  </div>
+
+  <div v-if="selected.size" class="bulk sticky">
+    <span>{{ selected.size }} selected</span>
+    <span class="grow"></span>
+    <template v-if="writable">
+      <button v-if="!album" class="btn primary" @click="picking = true"><Icon name="plus" :size="16" /> Add to album</button>
+      <button v-else class="btn" @click="removeFromAlbum"><Icon name="x" :size="16" /> Remove from album</button>
+    </template>
+    <button class="btn" @click="selected = new Set()">Clear</button>
+  </div>
+
+  <!-- Albums -->
+  <template v-if="view === 'albums'">
+    <div v-if="albums.length" class="albums">
+      <button v-for="a in albums" :key="a.id" class="album" @click="go(a.id)">
+        <span class="cover">
+          <img v-if="coverOf(a)?.thumbnail" :src="thumbOf(coverOf(a).content_hash)" :alt="a.name">
+          <Icon v-else name="image" :size="34" />
+        </span>
+        <span class="aname">{{ a.name }}</span>
+        <span class="muted">{{ count(a) }} picture{{ count(a) === 1 ? '' : 's' }}</span>
       </button>
+    </div>
+    <div v-else-if="loaded" class="card empty">
+      <h3>No album yet</h3>
+      <div>{{ writable ? 'Select pictures in the library and add them to a new album, or start an empty one.' : 'The owner of this space has not made any album.' }}</div>
+      <div v-if="writable" class="row"><button class="btn primary" @click="createAlbum()"><Icon name="plus" :size="18" /> New album</button></div>
     </div>
   </template>
 
-  <div v-if="loaded && !photos.length" class="card empty">
-    <h3>No pictures here</h3>
-    <div>{{ space ? 'Put JPEG, PNG, WebP or GIF files in this space (any folder) and they appear here.' : 'Create a space in Files first.' }}</div>
+  <!-- Pictures: the library or one album -->
+  <template v-else>
+    <template v-for="g in groups" :key="g.key">
+      <div v-if="g.label" class="month">{{ g.label }} <small>{{ g.items.length }}</small></div>
+      <div class="photos">
+        <button v-for="p in g.items" :key="p.content_hash + p.path" class="photo" :class="{ sel: selected.has(p.content_hash) }" :title="p.name" @click="tileClick(p, $event)">
+          <img v-if="p.thumbnail" :src="thumbOf(p.content_hash)" :alt="p.name" loading="lazy">
+          <Thumb v-else :url="urlOf(p)" :alt="p.name" />
+          <span class="tick" :class="{ on: selected.has(p.content_hash) }" title="Select" @click.stop="toggle(p)"><Icon name="check" :size="14" /></span>
+        </button>
+      </div>
+    </template>
+
+    <div v-if="loaded && !list.length" class="card empty">
+      <h3>{{ album ? 'This album is empty' : 'No pictures here' }}</h3>
+      <div>{{ album ? 'Select pictures in the library and add them here.' : space ? 'Put JPEG, PNG, WebP or GIF files in this space (any folder) and they appear here.' : 'Create a space in Files first.' }}</div>
+    </div>
+  </template>
+
+  <!-- Choose an album -->
+  <div v-if="picking" class="scrim" @mousedown.self="picking = false">
+    <div class="dialog" role="dialog" aria-modal="true">
+      <h2>Add {{ selected.size }} picture{{ selected.size === 1 ? '' : 's' }} to…</h2>
+      <div class="choices">
+        <button v-for="a in albums" :key="a.id" class="choice" @click="addToAlbum(a)">
+          <span class="mini"><img v-if="coverOf(a)?.thumbnail" :src="thumbOf(coverOf(a).content_hash)" alt=""></span>
+          <span class="grow">{{ a.name }}</span><span class="muted">{{ count(a) }}</span>
+        </button>
+        <button class="choice" @click="addToAlbum(null)"><span class="mini plus"><Icon name="plus" :size="18" /></span><span class="grow">New album…</span></button>
+      </div>
+      <div class="row end"><button class="btn" @click="picking = false">Cancel</button></div>
+    </div>
   </div>
 
   <div v-if="current" class="lightbox" @mousedown.self="close">
     <div class="top">
       <span class="title">{{ current.name }}</span>
-      <span class="muted">{{ shown + 1 }} / {{ photos.length }}</span>
+      <span class="muted">{{ shown + 1 }} / {{ list.length }}</span>
+      <button v-if="album && writable" class="iconbtn" title="Use as the cover" @click="makeCover(current)"><Icon name="image" :size="20" /></button>
       <button class="iconbtn" :class="{ on: info }" title="Details" @click="info = !info"><Icon name="info" :size="20" /></button>
       <a class="iconbtn" :href="urlOf(current)" title="Download" download><Icon name="download" :size="20" /></a>
       <button class="iconbtn" title="Close (Esc)" @click="close"><Icon name="x" :size="22" /></button>
     </div>
     <div class="lbody">
-    <div class="stage" @mousedown.self="close">
-      <button v-if="shown > 0" class="iconbtn nav prev" title="Previous" @click="show(shown - 1)"><Icon name="arrow-left" :size="26" /></button>
-      <img v-if="full" :src="full" :alt="current.name">
-      <span v-else class="spin">Loading…</span>
-      <button v-if="shown < photos.length - 1" class="iconbtn nav next" title="Next" @click="show(shown + 1)"><Icon name="arrow-right" :size="26" /></button>
-    </div>
-    <aside v-if="info" class="facts">
-      <h3>{{ current.name }}</h3>
-      <dl><template v-for="[k, v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></template></dl>
-    </aside>
+      <div class="stage" @mousedown.self="close">
+        <button v-if="shown > 0" class="iconbtn nav prev" title="Previous" @click="show(shown - 1)"><Icon name="arrow-left" :size="26" /></button>
+        <img v-if="full" :src="full" :alt="current.name">
+        <span v-else class="spin">Loading…</span>
+        <button v-if="shown < list.length - 1" class="iconbtn nav next" title="Next" @click="show(shown + 1)"><Icon name="arrow-right" :size="26" /></button>
+      </div>
+      <aside v-if="info" class="facts">
+        <h3>{{ current.name }}</h3>
+        <dl><template v-for="[k, v] in facts" :key="k"><dt>{{ k }}</dt><dd>{{ v }}</dd></template></dl>
+      </aside>
     </div>
   </div>
 </template>
