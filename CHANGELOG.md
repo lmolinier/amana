@@ -22,6 +22,15 @@
 - Web interface: new design (sidebar, warm theme, dialogs, file details), an application system and
   a **Photos** gallery (by date taken, viewer with details).
 
+### Changed
+
+- **Reads are spread across peers by speed.** The node's own reads of shared spaces (the web
+  interface, family accounts, `pull`) took every chunk from the first peer that answered, so one
+  slow line set the pace. Peers now pull chunks from a shared queue, so fast ones serve more, and
+  the thin client (CLI, Android, macOS) uses the same scheduler instead of a blind rotation. With
+  three peers at 1, 3 and 3 MiB/s, a 24 MiB read went from 24 s (node) and 6.5 s (client) to
+  about 4.6 s for both.
+
 ## 0.6.1 — 2026-12-03
 
 ### Added

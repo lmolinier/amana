@@ -10,6 +10,10 @@
 //! - **Rights are rechecked on every request**, so a revocation also cuts open connections.
 //! - **Hosts read nothing**: they receive encrypted chunks and signed versions.
 //!
+//! - **Reads use every peer, each at its own pace** ([`Swarm`]): peers pull chunks from a shared
+//!   queue, so the split follows their speeds, and a peer that lies, lacks a chunk or goes away
+//!   costs one retry. Its guarantees are tested against real peers in `tests/swarm.rs`.
+//!
 //! The crate knows nothing about the disk: the node supplies its data through the [`Backend`]
 //! trait.
 
@@ -22,6 +26,7 @@ mod limiter;
 mod link;
 mod proof;
 mod server;
+mod swarm;
 pub mod wire;
 
 pub use access::{AuthError, Hello, PeerAccess};
@@ -38,4 +43,5 @@ pub use link::{
 };
 pub use proof::{challenge_proof, challenge_window};
 pub use server::handle_request;
+pub use swarm::{Fetched, Outcome, Swarm, Verify};
 pub use wire::{ErrorKind, PutProgress, Request, Response};

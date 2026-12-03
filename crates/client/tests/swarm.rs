@@ -242,6 +242,59 @@ fn a_read_comes_from_every_member_that_has_the_chunks() {
 }
 
 #[test]
+fn a_slow_member_serves_less_than_the_others() {
+    use amana_node::schedule::{BandwidthPolicy, LimitSpec, RateSpec};
+    let s = setup();
+    let alice = Member::new(&s.rt);
+    let bob = Member::new(&s.rt);
+    let carol = Member::new(&s.rt);
+    admit(&alice, &bob);
+    admit(&alice, &carol);
+    alice.node.peer_add(&bob.ticket()).unwrap();
+    alice.node.peer_add(&carol.ticket()).unwrap();
+    alice.node.create_space("docs").unwrap();
+    let data = random(16 * 1024 * 1024, 13);
+    alice
+        .node
+        .add_file("docs", "movie.bin", std::io::Cursor::new(data.clone()))
+        .unwrap();
+    alice.node.sync_now().unwrap();
+    let client = authorized(&s, &alice, "laptop");
+    // Alice is on a poor line; bob and carol are not limited.
+    alice
+        .node
+        .limits_set(BandwidthPolicy {
+            default: Some(LimitSpec {
+                up: RateSpec::Limited {
+                    bytes_per_sec: 512 * 1024,
+                },
+                down: RateSpec::Unlimited,
+            }),
+            ..BandwidthPolicy::default()
+        })
+        .unwrap();
+
+    let mut out = Vec::new();
+    let report = client.get("docs", "movie.bin", &mut out).unwrap();
+    assert_eq!(out, data);
+    let bytes = |device: String| {
+        report
+            .shares
+            .iter()
+            .find(|share| share.device == device)
+            .map_or(0, |share| share.bytes)
+    };
+    let (slow, fast) = (
+        bytes(alice.device()),
+        bytes(bob.device()) + bytes(carol.device()),
+    );
+    assert!(
+        slow * 3 < fast,
+        "the slow member served {slow} bytes against {fast} for the others: {report:?}"
+    );
+}
+
+#[test]
 fn a_read_survives_a_member_going_offline() {
     let s = setup();
     let alice = Member::new(&s.rt);
@@ -326,4 +379,73 @@ fn folders_can_be_made_and_things_renamed_or_moved() {
         .unwrap();
     assert!(client.mv("docs", "x", "y").is_err());
     assert!(client.mv("docs", "journeys", "journeys/inside").is_err());
+}
+
+/// A thin client reading a file held by three members at 1, 3 and 3 MiB/s gets about 7 MiB/s, not
+/// the 1 MiB/s of the slowest. Prints the figures (`--nocapture`) so that the history can be
+/// followed.
+#[test]
+fn a_client_reads_from_three_members_at_the_sum_of_their_speeds() {
+    use amana_node::schedule::{BandwidthPolicy, LimitSpec, RateSpec};
+    const MIB: u64 = 1024 * 1024;
+    let cap = |node: &Node, rate: u64| {
+        node.limits_set(BandwidthPolicy {
+            default: Some(LimitSpec {
+                up: RateSpec::Limited {
+                    bytes_per_sec: rate,
+                },
+                down: RateSpec::Unlimited,
+            }),
+            ..BandwidthPolicy::default()
+        })
+        .unwrap();
+    };
+    let s = setup();
+    let alice = Member::new(&s.rt);
+    let bob = Member::new(&s.rt);
+    let carol = Member::new(&s.rt);
+    admit(&alice, &bob);
+    admit(&alice, &carol);
+    alice.node.peer_add(&bob.ticket()).unwrap();
+    alice.node.peer_add(&carol.ticket()).unwrap();
+    alice.node.create_space("docs").unwrap();
+    let data = random(12 * MIB as usize, 11);
+    alice
+        .node
+        .add_file("docs", "big.bin", std::io::Cursor::new(data.clone()))
+        .unwrap();
+    alice.node.sync_now().unwrap();
+    let client = authorized(&s, &alice, "laptop");
+    cap(&alice.node, MIB);
+    cap(&bob.node, 3 * MIB);
+    cap(&carol.node, 3 * MIB);
+
+    let started = std::time::Instant::now();
+    let mut out = Vec::new();
+    let report = client.get("docs", "big.bin", &mut out).unwrap();
+    let took = started.elapsed();
+    assert_eq!(out, data);
+    let by = |device: String| {
+        report
+            .shares
+            .iter()
+            .find(|share| share.device == device)
+            .map_or(0.0, |share| share.bytes as f64 / MIB as f64)
+    };
+    println!(
+        "12 MiB in {:.2} s ({:.1} MiB/s); sent by alice (1 MiB/s) {:.1}, bob (3) {:.1}, carol (3) {:.1} MiB",
+        took.as_secs_f64(),
+        12.0 / took.as_secs_f64(),
+        by(alice.device()),
+        by(bob.device()),
+        by(carol.device())
+    );
+    let alice_share = by(alice.device());
+    // Alone, alice would need 12 s.
+    assert!(took < Duration::from_secs(8), "{took:?}");
+    assert!(alice_share < 6.0, "alice sent {alice_share:.1} of 12 MiB");
+    assert!(
+        by(bob.device()) > 2.0 && by(carol.device()) > 2.0,
+        "{report:?}"
+    );
 }

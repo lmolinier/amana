@@ -25,8 +25,9 @@ use amana_identity::{DeviceId, MemberId};
 use amana_library::{HeadStore, Space, SpaceId};
 use amana_net::{
     wire::{MAX_HEADS_PER_MESSAGE, PROTOCOL_VERSION},
-    AuthError, Backend, BackendError, Congestion, EndpointAddr, Hello, NetError, Network,
-    NetworkConfig, PartialChunk, PathKind, Peer, PeerAccess, PutProgress, RelaySettings, Timeouts,
+    AuthError, Backend, BackendError, Congestion, EndpointAddr, Fetched, Hello, NetError, Network,
+    NetworkConfig, Outcome, PartialChunk, PathKind, Peer, PeerAccess, PutProgress, RelaySettings,
+    Swarm, Timeouts,
 };
 use amana_storage::{ChunkId, ChunkStore};
 use tokio::{runtime::Handle, task::JoinSet, time::timeout};
@@ -183,15 +184,6 @@ impl NetState {
 
 fn device_of(addr: &EndpointAddr) -> DeviceId {
     DeviceId::from_bytes(*addr.id.as_bytes())
-}
-
-/// Outcome of a chunk download by a prefetch task.
-enum Fetch {
-    Done,
-    /// Interrupted by the network: to resume in the next round.
-    Retry,
-    /// No peer has it.
-    Missing,
 }
 
 /// An error that can go away on retry (outage, timeout), as opposed to a definitive

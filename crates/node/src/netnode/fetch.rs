@@ -95,45 +95,28 @@ impl Node {
                     }
                     break;
                 }
-                let permits = Arc::new(tokio::sync::Semaphore::new(PREFETCH_PARALLELISM));
-                let mut tasks = JoinSet::new();
-                for (id, mut partial) in pending.drain() {
-                    let (readers, permits) = (readers.clone(), permits.clone());
-                    tasks.spawn(async move {
-                        let _permit = permits.acquire_owned().await.ok();
-                        let mut transport_error = false;
-                        for peer in &readers {
-                            match peer.resume_chunk(&mut partial).await {
-                                Ok(true) => return (id, partial, Fetch::Done),
-                                Ok(false) => {}
-                                Err(e) if is_transient(&e) => transport_error = true,
-                                Err(_) => {}
-                            }
-                        }
-                        let outcome = if transport_error {
-                            Fetch::Retry
-                        } else {
-                            Fetch::Missing
-                        };
-                        (id, partial, outcome)
-                    });
-                }
-                while let Some(done) = tasks.join_next().await {
-                    let Ok((id, partial, outcome)) = done else {
-                        continue;
-                    };
+                // Every peer pulls chunks from a shared queue at its own pace.
+                let (ids, partials): (Vec<ChunkId>, Vec<PartialChunk>) = pending.drain().unzip();
+                let per_peer = PREFETCH_PARALLELISM.div_ceil(readers.len()).max(4);
+                let mut swarm = Swarm::start(
+                    readers,
+                    partials,
+                    per_peer,
+                    Box::new(|_, bytes| Some(bytes.to_vec())),
+                );
+                swarm.allow(ids.len());
+                while let Some(Fetched { index, outcome }) = swarm.next().await {
+                    let id = ids[index];
                     match outcome {
-                        Fetch::Done => {
-                            if let Some(bytes) = partial.into_bytes() {
-                                if self.local_chunks.put(id, &bytes).is_ok() {
-                                    fetched += 1;
-                                }
+                        Outcome::Done { value, .. } => {
+                            if self.local_chunks.put(id, &value).is_ok() {
+                                fetched += 1;
                             }
                         }
-                        Fetch::Retry => {
+                        Outcome::Interrupted(partial) => {
                             pending.insert(id, partial);
                         }
-                        Fetch::Missing => {}
+                        Outcome::Missing => {}
                     }
                 }
                 if pending.is_empty() {

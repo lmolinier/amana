@@ -678,3 +678,77 @@ fn another_device_of_the_same_member_is_trusted() {
     );
     phone.stop_network();
 }
+
+// ----- Reading from several peers ------------------------------------------------------
+
+/// The node's own read of a shared space (what the web interface and the family accounts do) uses
+/// every member that holds the chunks, each at its own pace: three members at 1, 3 and 3 MiB/s
+/// give about 7 MiB/s, not the 1 MiB/s of the slowest, which used to serve everything.
+/// Prints the figures (`--nocapture`) so that the history can be followed.
+#[test]
+fn a_shared_space_is_read_from_every_member_at_its_own_pace() {
+    use amana_node::schedule::{BandwidthPolicy, RateSpec};
+    const MIB: u64 = 1024 * 1024;
+    let cap = |node: &Node, rate: u64| {
+        node.limits_set(BandwidthPolicy {
+            default: Some(amana_node::schedule::LimitSpec {
+                up: RateSpec::Limited {
+                    bytes_per_sec: rate,
+                },
+                down: RateSpec::Unlimited,
+            }),
+            ..BandwidthPolicy::default()
+        })
+        .unwrap();
+    };
+    let rt = Runtime::new().unwrap();
+    let (alice, bob, carol, dave) = (
+        Member::new(&rt),
+        Member::new(&rt),
+        Member::new(&rt),
+        Member::new(&rt),
+    );
+    for other in [&bob, &carol, &dave] {
+        join_family(&alice, other);
+    }
+    alice.meets(&bob);
+    alice.meets(&carol);
+    alice.node.create_space("docs").unwrap();
+    let big = data(12 * MIB as usize, 11);
+    add(&alice.node, "docs", "big.bin", &big);
+    alice.node.sync_now().unwrap(); // bob and carol now hold the chunks
+    share(&alice, "docs", &dave, "docs");
+    for peer in [&alice, &bob, &carol] {
+        dave.meets(peer);
+    }
+    // Alice sits behind a slow line, the two hosts have a better one.
+    cap(&alice.node, MIB);
+    cap(&bob.node, 3 * MIB);
+    cap(&carol.node, 3 * MIB);
+    let before: Vec<u64> = [&alice, &bob, &carol]
+        .iter()
+        .map(|m| m.node.limits_info().sent_bytes)
+        .collect();
+
+    let t = Instant::now();
+    let got = dave.read("docs", "big.bin").unwrap();
+    let took = t.elapsed();
+    assert_eq!(got, big);
+    let sent: Vec<f64> = [&alice, &bob, &carol]
+        .iter()
+        .zip(&before)
+        .map(|(m, b)| (m.node.limits_info().sent_bytes - b) as f64 / MIB as f64)
+        .collect();
+    println!(
+        "12 MiB in {:.2} s ({:.1} MiB/s); sent by alice (1 MiB/s) {:.1}, bob (3) {:.1}, carol (3) {:.1} MiB",
+        took.as_secs_f64(),
+        12.0 / took.as_secs_f64(),
+        sent[0],
+        sent[1],
+        sent[2]
+    );
+    // Alone, alice would need 12 s; and she only sends what she took before the others did.
+    assert!(took < Duration::from_secs(8), "{took:?}");
+    assert!(sent[0] < 6.0, "alice sent {:.1} of 12 MiB", sent[0]);
+    assert!(sent[1] > 2.0 && sent[2] > 2.0, "{sent:?}");
+}
