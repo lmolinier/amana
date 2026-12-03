@@ -215,6 +215,9 @@ impl Node {
                 }
             }
         }
+        if added > 0 {
+            self.emit(crate::hooks::FileEvent::Changed);
+        }
         added
     }
 

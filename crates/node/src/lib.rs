@@ -18,6 +18,7 @@ pub mod control;
 mod dto;
 mod error;
 mod fs_heads;
+mod hooks;
 mod hosting;
 mod limits;
 mod maintenance;
@@ -35,6 +36,7 @@ pub use amana_net::RelaySettings;
 pub use amana_net::{Congestion, Timeouts};
 pub use amana_remote::EnrollInfo;
 pub use audit::{AuditReport, HostAudit, SpaceCopies, DEFAULT_AUDIT_SAMPLE};
+pub use dto::EntryDetail;
 pub use dto::{
     AccountInfo, AccountSample, AccountsInfo, CommunitySummary, DiskInfo, EnrollmentInfo, EntryDto,
     EventDto, FileSummary, HostReport, HostedOwner, HostedUsage, HostingInfo, HostingUsage,
@@ -45,6 +47,7 @@ pub use dto::{
 pub use dto::{DirectoryStatus, RendezvousStatus};
 pub use error::NodeError;
 pub use fs_heads::FsHeadStore;
+pub use hooks::{FileEvent, Hook};
 pub use hosting::DEFAULT_HOSTING_QUOTA;
 pub use limits::{LimitsInfo, TimeSource};
 pub use maintenance::{

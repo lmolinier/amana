@@ -429,6 +429,8 @@ fn router(app: Shared) -> Router {
         .route("/api/files/mv", post(mv))
         .route("/api/files/upload", put(upload))
         .route("/api/files/download", get(download))
+        .route("/api/photos", get(photos))
+        .route("/api/photos/thumbnail", get(photo_thumbnail))
         .route("/api/files/history", get(history))
         .route("/api/shares", get(shares))
         .route("/api/shares/accounts", post(share_with_accounts))
@@ -720,6 +722,38 @@ struct Target {
 async fn list_files(ctx: Ctx, Query(t): Query<Target>) -> ApiResult<Vec<amana_node::EntryDto>> {
     let node = ctx.node.clone();
     node_call(move || node.list(&t.space, &t.path)).await
+}
+
+async fn photos(ctx: Ctx, Query(t): Query<Target>) -> ApiResult<Vec<amana_photos::Photo>> {
+    let node = ctx.node.clone();
+    node_call(move || amana_photos::list_photos(&node, &t.space)).await
+}
+
+#[derive(Deserialize)]
+struct ThumbnailQuery {
+    space: String,
+    hash: String,
+}
+
+/// The thumbnail of a picture, by the hash of its content. Not kept by the browser: the picture
+/// is as private as the rest of the space.
+async fn photo_thumbnail(ctx: Ctx, Query(q): Query<ThumbnailQuery>) -> Result<Response, ApiError> {
+    let node = ctx.node.clone();
+    let bytes =
+        tokio::task::spawn_blocking(move || amana_photos::read_thumbnail(&node, &q.space, &q.hash))
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "no thumbnail"))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "private, no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 async fn history(ctx: Ctx, Query(t): Query<Target>) -> ApiResult<Vec<amana_node::VersionDto>> {

@@ -82,6 +82,8 @@ pub struct EntryInfo {
     /// Size, for a file.
     pub size: Option<u64>,
     pub modified: Option<Timestamp>,
+    /// Hash of the content, for a file.
+    pub content_hash: Option<Hash>,
 }
 
 /// A version of the space, as the history presents it.
@@ -316,12 +318,14 @@ impl Library {
                     kind: EntryKind::File,
                     size: Some(r.size),
                     modified: Some(r.modified),
+                    content_hash: Some(r.content_hash),
                 },
                 Node::Dir(_) => EntryInfo {
                     name: name.clone(),
                     kind: EntryKind::Directory,
                     size: None,
                     modified: None,
+                    content_hash: None,
                 },
             })
             .collect())

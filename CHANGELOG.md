@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Hooks**: a node reports every change in its files (added, removed, moved, versions arriving
+  from another device) to registered hooks, on a thread of its own and never on the path of the
+  write. Delivery is at least once; after a restart a hook is told to look at everything.
+- **Thumbnails and metadata of pictures**: a built-in hook keeps, in each space the node owns, a
+  hidden folder `.thumbnails/` with a small JPEG and a description (date taken, camera, lens,
+  exposure, size, GPS from the EXIF data) per picture, named after the content: they are generated
+  when a picture is added, removed when it is deleted, encrypted and replicated with the space.
+  `--no-thumbnails` turns it off.
+- File listings carry the hash of the content of each file.
+- Web interface: new design (sidebar, warm theme, dialogs, file details), an application system and
+  a **Photos** gallery (by date taken, viewer with details).
+
 ## 0.6.1 — 2026-12-03
 
 ### Added

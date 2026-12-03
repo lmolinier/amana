@@ -68,6 +68,9 @@ struct RunArgs {
     /// Do not start the network: the node talks to nobody.
     #[arg(long, env = "AMANAD_NO_NETWORK")]
     no_network: bool,
+    /// Do not make thumbnails of the pictures (kept in each space, in `.thumbnails/`).
+    #[arg(long, env = "AMANAD_NO_THUMBNAILS")]
+    no_thumbnails: bool,
     /// Seconds between two automatic synchronizations (0: disabled).
     #[arg(long, env = "AMANAD_SYNC_INTERVAL", default_value_t = 60)]
     sync_interval: u64,
@@ -316,6 +319,7 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
         scrub_interval: Duration::from_secs(args.scrub_interval_days * 24 * 3600),
     })
     .map_err(|e| format!("starting maintenance: {e}"))?;
+    start_hooks(&node, args.no_thumbnails)?;
 
     let socket = args.socket.unwrap_or_else(|| socket_path(data_dir));
     let listener =
@@ -429,8 +433,10 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
     let launcher: AccountLauncher = {
         let handle = runtime.handle().clone();
         let scrub_interval = Duration::from_secs(args.scrub_interval_days * 24 * 3600);
+        let no_thumbnails = args.no_thumbnails;
         Arc::new(move |account: &Arc<Node>| {
             account.apply_limits_now();
+            start_hooks(account, no_thumbnails).map_err(amana_node::NodeError::Corrupted)?;
             account
                 .start_maintenance(amana_node::MaintenanceOptions { scrub_interval })
                 .map_err(amana_node::NodeError::Io)?;
@@ -485,6 +491,19 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
     let _ = fs::remove_file(&socket);
     eprintln!("amanad: stopped");
     result
+}
+
+/// The hooks of a node: what reacts to the changes in its files.
+fn start_hooks(node: &Arc<Node>, no_thumbnails: bool) -> Result<(), String> {
+    let mut hooks: Vec<Arc<dyn amana_node::Hook>> = Vec::new();
+    if !no_thumbnails {
+        hooks.push(amana_photos::Thumbnailer::hook());
+    }
+    if hooks.is_empty() {
+        return Ok(());
+    }
+    node.start_hooks(hooks)
+        .map_err(|e| format!("starting the hooks: {e}"))
 }
 
 #[cfg(test)]

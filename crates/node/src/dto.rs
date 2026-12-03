@@ -54,6 +54,28 @@ pub(crate) fn entry_dto(e: EntryInfo) -> EntryDto {
     }
 }
 
+/// A folder entry with the hash of its content: for the node's own users (hooks, the web
+/// interface), not part of the remote protocol.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryDetail {
+    pub name: String,
+    pub is_dir: bool,
+    pub size: Option<u64>,
+    pub modified: Option<u64>,
+    /// Hash of the content, for a file.
+    pub content_hash: Option<String>,
+}
+
+pub(crate) fn entry_detail(e: EntryInfo) -> EntryDetail {
+    EntryDetail {
+        is_dir: e.kind == EntryKind::Directory,
+        name: e.name,
+        size: e.size,
+        modified: e.modified.map(Timestamp::as_secs),
+        content_hash: e.content_hash.map(|h| h.to_string()),
+    }
+}
+
 pub(crate) fn version_dto(h: HeadInfo) -> VersionDto {
     VersionDto {
         version: h.version.to_string(),

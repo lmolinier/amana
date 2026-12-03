@@ -23,9 +23,10 @@ use crate::{
     dto::{
         CommunitySummary, EntryDto, FileSummary, IdentityInfo, ImportReport, JoinInfo, JoinStarted,
         MemberDto, ReaderDto, RegrantDto, ShareInfo, SpaceSummary, StatusInfo, TokenInfo,
-        VersionDto, {entry_dto, file_summary, space_summary, version_dto},
+        VersionDto, {entry_detail, entry_dto, file_summary, space_summary, version_dto},
     },
     fs_heads::FsHeadStore,
+    hooks::FileEvent,
     hosting::{HostingRegistry, DEFAULT_HOSTING_QUOTA},
     netnode::NetState,
     netstore::NetChunkStore,
@@ -131,6 +132,8 @@ pub struct Node {
     pub(crate) budget: Arc<crate::budget::DiskBudget>,
     pub(crate) maint: Mutex<crate::maintenance::MaintenanceFile>,
     pub(crate) maint_tx: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    /// Queue of the hooks (see `hooks`): set once they are started.
+    pub(crate) hooks_tx: Mutex<Option<std::sync::mpsc::Sender<crate::hooks::FileEvent>>>,
     pub(crate) maint_stop: Arc<std::sync::atomic::AtomicBool>,
     /// Consecutive audits in which a host was caught failing (per member).
     pub(crate) host_strikes: Mutex<HashMap<MemberId, u32>>,
@@ -296,6 +299,7 @@ impl Node {
             ))),
             maint: Mutex::new(Node::load_maintenance(dir)),
             maint_tx: Mutex::new(None),
+            hooks_tx: Mutex::new(None),
             maint_stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             host_strikes: Mutex::new(HashMap::new()),
             accounts: std::sync::OnceLock::new(),
@@ -364,6 +368,7 @@ impl Node {
         path: &str,
         source: impl Read,
     ) -> Result<FileSummary, NodeError> {
+        let space_name = space;
         let space = self.space(space)?;
         let (reader, meter) = self.storage_meter(source);
         let summary = {
@@ -375,6 +380,10 @@ impl Node {
         };
         self.note_stored(meter.bytes());
         self.kick_sync();
+        self.emit(FileEvent::Added {
+            space: space_name.to_string(),
+            path: path.to_string(),
+        });
         Ok(summary)
     }
 
@@ -406,13 +415,36 @@ impl Node {
             .collect())
     }
 
+    /// Like [`Node::list`], with the hash of the content of each file.
+    pub fn list_detailed(
+        &self,
+        space: &str,
+        path: &str,
+    ) -> Result<Vec<crate::dto::EntryDetail>, NodeError> {
+        let space = self.space(space)?;
+        if !space.is_owned_by(&self.identity.id()) {
+            self.refresh_space(&space);
+        }
+        Ok(self
+            .library
+            .list(&space, path)?
+            .into_iter()
+            .map(entry_detail)
+            .collect())
+    }
+
     pub fn remove(&self, space: &str, path: &str) -> Result<(), NodeError> {
+        let space_name = space;
         let space = self.space(space)?;
         {
             let _guard = self.write_guard();
             self.library.remove(&space, &self.identity, path)?;
         }
         self.kick_sync();
+        self.emit(FileEvent::Removed {
+            space: space_name.to_string(),
+            path: path.to_string(),
+        });
         Ok(())
     }
 
@@ -428,12 +460,18 @@ impl Node {
 
     /// Renames or moves a file or a folder inside a space.
     pub fn rename(&self, space: &str, from: &str, to: &str) -> Result<(), NodeError> {
+        let space_name = space;
         let space = self.space(space)?;
         {
             let _guard = self.write_guard();
             self.library.rename(&space, &self.identity, from, to)?;
         }
         self.kick_sync();
+        self.emit(FileEvent::Moved {
+            space: space_name.to_string(),
+            from: from.to_string(),
+            to: to.to_string(),
+        });
         Ok(())
     }
 

@@ -23,6 +23,7 @@ amana-bootstrap = { version = "0.6.1", path = "../../crates/bootstrap" }
 amana-crypto = { version = "0.6.1", path = "../../crates/crypto" }
 amana-client = { version = "0.6.1", path = "../../crates/client" }
 amana-node = { version = "0.6.1", path = "../../crates/node" }
+amana-photos = { version = "0.6.1", path = "../../crates/photos" }
 amana-web = { version = "0.6.1", path = "../../crates/web" }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 clap_complete = "4.6.12"

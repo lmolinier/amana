@@ -5,6 +5,8 @@ import { ago, joinPath, kindOf, size, when } from '../format.js';
 import { ask, askText, toast } from '../store.js';
 import Icon from '../components/Icon.vue';
 
+// Folders the applications keep in each space (thumbnails, albums): not shown as files.
+const HIDDEN = ['.thumbnails', '.albums'];
 const spaces = ref([]);
 const space = ref(null);
 const path = ref('');
@@ -70,7 +72,7 @@ async function load() {
   detail.value = null;
   if (!space.value) { entries.value = []; loaded.value = true; return; }
   const list = await act(() => api('GET', '/api/files?' + query({ space: space.value, path: path.value })));
-  if (list) entries.value = list;
+  if (list) entries.value = path.value ? list : list.filter((e) => !HIDDEN.includes(e.name));
   loaded.value = true;
 }
 

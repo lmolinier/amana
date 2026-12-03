@@ -1,0 +1,116 @@
+//! The thumbnail hook, on a real node.
+
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+use amana_node::{KdfParams, Node};
+use amana_photos::{meta_path, thumbnail_path, Meta, Thumbnailer, THUMBNAIL_DIR};
+
+fn png(width: u32, height: u32, seed: u8) -> Vec<u8> {
+    let image = image::RgbImage::from_fn(width, height, |x, y| {
+        image::Rgb([(x as u8).wrapping_add(seed), y as u8, seed])
+    });
+    let mut out = Vec::new();
+    image::DynamicImage::ImageRgb8(image)
+        .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .unwrap();
+    out
+}
+
+fn node() -> (Arc<Node>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let (node, _) = Node::init(
+        dir.path(),
+        "correct horse battery",
+        KdfParams::INSECURE_FAST,
+    )
+    .unwrap();
+    let node = Arc::new(node);
+    node.start_hooks(vec![Thumbnailer::hook()]).unwrap();
+    (node, dir)
+}
+
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        if done() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("timeout: {what}");
+}
+
+fn names(node: &Node, space: &str) -> Vec<String> {
+    node.list_detailed(space, THUMBNAIL_DIR)
+        .map(|l| l.into_iter().map(|e| e.name).collect())
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_picture_gets_a_thumbnail_and_a_description_and_loses_them_when_it_goes() {
+    let (node, _dir) = node();
+    node.create_space("photos").unwrap();
+    let big = png(1600, 800, 3);
+    let summary = node
+        .add_file("photos", "trip/beach.png", big.as_slice())
+        .unwrap();
+    node.add_file("photos", "notes.txt", &b"not a picture"[..])
+        .unwrap();
+
+    let jpg = thumbnail_path(&summary.content_hash);
+    let json = meta_path(&summary.content_hash);
+    let present = |path: &str| {
+        let (dir, name) = path.rsplit_once('/').unwrap();
+        names(&node, "photos").contains(&name.to_string()) && dir == THUMBNAIL_DIR
+    };
+    wait_for("thumbnail written", || present(&jpg) && present(&json));
+
+    // Small, and with the proportions of the picture.
+    let mut thumb = Vec::new();
+    node.read_file("photos", &jpg, &mut thumb).unwrap();
+    assert!(thumb.len() < 100_000);
+    let decoded = image::load_from_memory(&thumb).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (512, 256));
+
+    let mut description = Vec::new();
+    node.read_file("photos", &json, &mut description).unwrap();
+    let meta: Meta = serde_json::from_slice(&description).unwrap();
+    assert_eq!((meta.width, meta.height), (1600, 800));
+
+    // Nothing for what is not a picture, and the thumbnails' own writes caused no loop.
+    assert_eq!(names(&node, "photos").len(), 2);
+
+    // Renaming keeps the thumbnail (same content).
+    node.rename("photos", "trip/beach.png", "beach-2.png")
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(present(&jpg));
+
+    // Deleting the picture deletes its thumbnail.
+    node.remove("photos", "beach-2.png").unwrap();
+    wait_for("thumbnail removed", || names(&node, "photos").is_empty());
+}
+
+#[test]
+fn pictures_added_before_the_hook_started_are_found_at_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let (node, _) = Node::init(
+        dir.path(),
+        "correct horse battery",
+        KdfParams::INSECURE_FAST,
+    )
+    .unwrap();
+    let node = Arc::new(node);
+    node.create_space("old").unwrap();
+    let summary = node
+        .add_file("old", "a.png", png(64, 64, 9).as_slice())
+        .unwrap();
+
+    node.start_hooks(vec![Thumbnailer::hook()]).unwrap();
+    let jpg = thumbnail_path(&summary.content_hash);
+    let name = jpg.rsplit_once('/').unwrap().1.to_string();
+    wait_for("catch-up", || names(&node, "old").contains(&name));
+}

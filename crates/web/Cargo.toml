@@ -9,6 +9,7 @@ description = "Web interface of the Amana daemon: login, devices, files and shar
 [dependencies]
 amana-crypto = { version = "0.6.1", path = "../crypto" }
 amana-node = { version = "0.6.1", path = "../node" }
+amana-photos = { version = "0.6.1", path = "../photos" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query"] }
 bytes = "1.12.2"
 futures-util = { version = "0.3.34", default-features = false }
