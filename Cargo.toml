@@ -19,6 +19,7 @@ members = [
     "crates/ffi",
     "crates/node",
     "crates/photos",
+    "crates/plugins",
     "crates/web",
     "apps/amana",
     "apps/rendezvous",

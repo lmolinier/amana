@@ -14,6 +14,7 @@
 
 # --- Network ----------------------------------------------------------------------------------
 # no_network = false
+# plugins_file = "/etc/amana/plugins.toml"      # default: plugins.toml in the data directory
 # no_thumbnails = false                           # thumbnails of pictures, kept in each space
 # listen = ["0.0.0.0:7653"]                      # UDP addresses
 # advertise = ["203.0.113.7:7653"]               # public address, if you forwarded the port by hand

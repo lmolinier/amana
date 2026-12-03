@@ -192,7 +192,7 @@ impl Hook for Thumbnailer {
         "thumbnails"
     }
 
-    fn handle(&self, node: &Node, events: &[FileEvent]) {
+    fn handle(&self, node: &Arc<Node>, events: &[FileEvent]) {
         let mut spaces = BTreeSet::new();
         let mut all = false;
         for event in events {

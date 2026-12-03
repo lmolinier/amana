@@ -68,6 +68,10 @@ struct RunArgs {
     /// Do not start the network: the node talks to nobody.
     #[arg(long, env = "AMANAD_NO_NETWORK")]
     no_network: bool,
+    /// File declaring plugins (programs that react to the changes in the files of a space), see
+    /// docs/plugins.md. Default: `plugins.toml` in the data directory, if it exists.
+    #[arg(long, env = "AMANAD_PLUGINS_FILE")]
+    plugins_file: Option<PathBuf>,
     /// Do not make thumbnails of the pictures (kept in each space, in `.thumbnails/`).
     #[arg(long, env = "AMANAD_NO_THUMBNAILS")]
     no_thumbnails: bool,
@@ -319,7 +323,8 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
         scrub_interval: Duration::from_secs(args.scrub_interval_days * 24 * 3600),
     })
     .map_err(|e| format!("starting maintenance: {e}"))?;
-    start_hooks(&node, args.no_thumbnails)?;
+    let plugins = Arc::new(load_plugins(args.plugins_file.as_deref(), data_dir)?);
+    start_hooks(&node, args.no_thumbnails, &plugins, data_dir)?;
 
     let socket = args.socket.unwrap_or_else(|| socket_path(data_dir));
     let listener =
@@ -434,9 +439,12 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
         let handle = runtime.handle().clone();
         let scrub_interval = Duration::from_secs(args.scrub_interval_days * 24 * 3600);
         let no_thumbnails = args.no_thumbnails;
+        let plugins = plugins.clone();
+        let data_dir = data_dir.to_path_buf();
         Arc::new(move |account: &Arc<Node>| {
             account.apply_limits_now();
-            start_hooks(account, no_thumbnails).map_err(amana_node::NodeError::Corrupted)?;
+            start_hooks(account, no_thumbnails, &plugins, &data_dir)
+                .map_err(amana_node::NodeError::Corrupted)?;
             account
                 .start_maintenance(amana_node::MaintenanceOptions { scrub_interval })
                 .map_err(amana_node::NodeError::Io)?;
@@ -493,11 +501,39 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
     result
 }
 
+/// The plugins declared in the plugins file (the one asked for, else `plugins.toml` in the data
+/// directory if there is one).
+fn load_plugins(
+    asked: Option<&Path>,
+    data_dir: &Path,
+) -> Result<Vec<amana_plugins::PluginSpec>, String> {
+    match asked {
+        Some(path) => amana_plugins::load(path),
+        None => {
+            let default = data_dir.join("plugins.toml");
+            if default.is_file() {
+                amana_plugins::load(&default)
+            } else {
+                Ok(Vec::new())
+            }
+        }
+    }
+}
+
 /// The hooks of a node: what reacts to the changes in its files.
-fn start_hooks(node: &Arc<Node>, no_thumbnails: bool) -> Result<(), String> {
+fn start_hooks(
+    node: &Arc<Node>,
+    no_thumbnails: bool,
+    plugins: &[amana_plugins::PluginSpec],
+    data_dir: &Path,
+) -> Result<(), String> {
     let mut hooks: Vec<Arc<dyn amana_node::Hook>> = Vec::new();
     if !no_thumbnails {
         hooks.push(amana_photos::Thumbnailer::hook());
+    }
+    let scratch = data_dir.join("plugin-scratch");
+    for spec in plugins {
+        hooks.push(amana_plugins::ExternalPlugin::hook(spec.clone(), &scratch));
     }
     if hooks.is_empty() {
         return Ok(());

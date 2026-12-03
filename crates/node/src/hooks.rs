@@ -50,9 +50,11 @@ pub trait Hook: Send + Sync {
     fn name(&self) -> &'static str;
 
     /// Handles a burst of events (duplicates removed, in order of arrival). Runs on the hooks'
-    /// thread, with the node unlocked: it may read and write files through `node`. Writes made
+    /// thread, with the node unlocked: it may read and write files through `node`, and keep a
+    /// handle on it (weakly: the node must be able to end) to work on a thread of its own, if
+    /// what it does is slow. Writes made
     /// here produce events too, which the hook must recognise and ignore.
-    fn handle(&self, node: &Node, events: &[FileEvent]);
+    fn handle(&self, node: &Arc<Node>, events: &[FileEvent]);
 }
 
 impl Node {

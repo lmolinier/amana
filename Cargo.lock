@@ -61,6 +61,7 @@ dependencies = [
  "amana-crypto",
  "amana-node",
  "amana-photos",
+ "amana-plugins",
  "amana-rendezvous",
  "amana-shared-kernel",
  "amana-web",
@@ -253,6 +254,18 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tracing",
+]
+
+[[package]]
+name = "amana-plugins"
+version = "0.6.1"
+dependencies = [
+ "amana-node",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
  "tracing",
 ]
 

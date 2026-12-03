@@ -12,6 +12,9 @@
   exposure, size, GPS from the EXIF data) per picture, named after the content: they are generated
   when a picture is added, removed when it is deleted, encrypted and replicated with the space.
   `--no-thumbnails` turns it off.
+- **External plugins**: programs declared in `plugins.toml`, with the spaces they may work on, that
+  the daemon tells what changed and that list, read, write and remove files of those spaces, in
+  lines of JSON over their standard input and output (`file-events/1`, see `docs/plugins.md`).
 - File listings carry the hash of the content of each file.
 - **Albums** in the Photos gallery: a collection of pictures kept as a small file in the space
   (`.albums/`), so it follows the space (encrypted, synchronized, visible to its readers); the
