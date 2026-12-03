@@ -15,6 +15,13 @@ on:
         description: "Release tag (vX.Y.Z); empty for a development build"
         type: string
         default: ""
+  # By hand, to rebuild the apps of a release (for instance once the signing secrets exist).
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag (vX.Y.Z); empty for a development build"
+        type: string
+        default: ""
   push:
     branches: [main]
     paths: &paths
