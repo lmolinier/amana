@@ -4,6 +4,9 @@
 
 ### Added
 
+- Brand kit in `assets/brand/` (logo, icons, colours, usage rules), used by the README, the Android
+  launcher icon, the macOS app icon and the web interface (favicon, manifest, logo, palette).
+
 - **Configuration file for `amanad`** (TOML, `<data dir>/amanad.toml` or `--config`): every
   setting, under the flag's name with underscores. Precedence: command line, `AMANAD_*`
   environment variable, file, default. Unknown keys are errors; a test keeps the documented example

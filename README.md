@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo/logo-horizontal-dark.svg">
+    <img src="assets/brand/logo/logo-horizontal-light.svg" alt="Amana" width="320">
+  </picture>
+</p>
+
 # Amana
 
 [![CI](https://github.com/lmolinier/amana/actions/workflows/ci.yml/badge.svg)](https://github.com/lmolinier/amana/actions/workflows/ci.yml) | license [AGPL-3.0-or-later](LICENSE) | [changelog](CHANGELOG.md) | [security](SECURITY.md) | **[getting started](docs/getting-started.md)**
@@ -853,3 +860,9 @@ you must offer its source code to its users.
    (`ghcr.io/lmolinier/amana-rendezvous` and `amana-relay`, linux/amd64 and arm64, tagged
    `X.Y.Z`, `X.Y` and `latest`). To publish the images of an existing tag, run it by hand
    (`gh workflow run images.yml -f tag=vX.Y.Z`).
+
+## Brand
+
+Logo, icons, colours and usage rules: [assets/brand/](assets/brand/README.md). The applications use
+copies of the files they need (Android `res/`, the macOS asset catalog, the web interface's
+`ui/public`); the kit is the source, so update it first and copy from it.

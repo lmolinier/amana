@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="amana_terracotta">#A8492F</color>
+    <color name="amana_terracotta_light">#B5523B</color>
+    <color name="amana_saffron">#F2C46B</color>
+    <color name="amana_ivory">#F6F1E7</color>
+    <color name="amana_ink">#2B1D17</color>
+    <color name="amana_sandstone">#5A4A40</color>
+</resources>

@@ -201,6 +201,26 @@ fn the_page_is_served_with_a_strict_policy_and_the_api_needs_a_session() {
 }
 
 #[test]
+fn the_brand_files_are_served_without_a_session() {
+    let daemon = Daemon::start();
+    let client = daemon.client();
+    for (path, kind) in [
+        ("/favicon.svg", "image/svg+xml"),
+        ("/favicon.ico", "image/x-icon"),
+        ("/site.webmanifest", "application/manifest+json"),
+        ("/logo-horizontal-light.svg", "image/svg+xml"),
+    ] {
+        let response = client
+            .agent
+            .get(&format!("{}{path}", daemon.base))
+            .call()
+            .unwrap();
+        assert_eq!(response.status(), 200, "{path}");
+        assert_eq!(response.headers().get("content-type").unwrap(), kind);
+    }
+}
+
+#[test]
 fn signing_in_needs_the_right_passphrase_and_is_throttled() {
     let daemon = Daemon::start();
     let mut client = daemon.client();

@@ -27,7 +27,10 @@ async function register() {
 
 <template>
   <div class="card login">
-    <h2>Amana</h2>
+    <h2><picture class="logo">
+          <source srcset="/logo-horizontal-dark.svg" media="(prefers-color-scheme: dark)">
+          <img src="/logo-horizontal-light.svg" alt="Amana" height="40">
+        </picture></h2>
     <div class="tabs">
       <button class="btn" :class="{ primary: mode === 'login' }" @click="mode = 'login'">Sign in</button>
       <button class="btn" :class="{ primary: mode === 'register' }" @click="mode = 'register'">Create my account</button>

@@ -1,0 +1,20 @@
+:root {
+  --amana-terracotta: #A8492F;
+  --amana-terracotta-light: #B5523B;
+  --amana-saffron: #F2C46B;
+  --amana-ivory: #F6F1E7;
+  --amana-ink: #2B1D17;
+  --amana-sandstone: #5A4A40;
+  --amana-bg: var(--amana-ivory);
+  --amana-fg: var(--amana-ink);
+  --amana-fg-muted: var(--amana-sandstone);
+  --amana-accent: var(--amana-terracotta);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --amana-bg: var(--amana-ink);
+    --amana-fg: var(--amana-ivory);
+    --amana-fg-muted: #CBBFB2;
+    --amana-accent: var(--amana-terracotta-light);
+  }
+}

@@ -57,6 +57,55 @@ const INDEX_HTML: &str = include_str!("../dist/index.html");
 const APP_JS: &str = include_str!("../dist/app.js");
 const APP_CSS: &str = include_str!("../dist/app.css");
 
+/// The brand files, from the kit (`assets/brand/web`, copied by the build into `dist`).
+const BRAND_FILES: [(&str, &str, &[u8]); 9] = [
+    (
+        "/favicon.svg",
+        "image/svg+xml",
+        include_bytes!("../dist/favicon.svg"),
+    ),
+    (
+        "/favicon.ico",
+        "image/x-icon",
+        include_bytes!("../dist/favicon.ico"),
+    ),
+    (
+        "/apple-touch-icon.png",
+        "image/png",
+        include_bytes!("../dist/apple-touch-icon.png"),
+    ),
+    (
+        "/icon-192.png",
+        "image/png",
+        include_bytes!("../dist/icon-192.png"),
+    ),
+    (
+        "/icon-512.png",
+        "image/png",
+        include_bytes!("../dist/icon-512.png"),
+    ),
+    (
+        "/icon-maskable-512.png",
+        "image/png",
+        include_bytes!("../dist/icon-maskable-512.png"),
+    ),
+    (
+        "/site.webmanifest",
+        "application/manifest+json",
+        include_bytes!("../dist/site.webmanifest"),
+    ),
+    (
+        "/logo-horizontal-light.svg",
+        "image/svg+xml",
+        include_bytes!("../dist/logo-horizontal-light.svg"),
+    ),
+    (
+        "/logo-horizontal-dark.svg",
+        "image/svg+xml",
+        include_bytes!("../dist/logo-horizontal-dark.svg"),
+    ),
+];
+
 /// Serves the web interface on `listener` until `shutdown` becomes true.
 ///
 /// Blocks: run it on a thread of its own. It builds its own async runtime, and runs every node
@@ -340,7 +389,22 @@ impl Ctx {
 // ----- Router ----------------------------------------------------------------------------------
 
 fn router(app: Shared) -> Router {
-    Router::new()
+    let mut router = Router::new();
+    for (path, content_type, bytes) in BRAND_FILES {
+        router = router.route(
+            path,
+            get(move || async move {
+                (
+                    [
+                        (header::CONTENT_TYPE, content_type),
+                        (header::CACHE_CONTROL, "public, max-age=3600"),
+                    ],
+                    bytes,
+                )
+            }),
+        );
+    }
+    router
         .route("/", get(index))
         .route(
             "/app.js",
@@ -393,7 +457,7 @@ async fn index() -> Response {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
             "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
-             img-src 'self' data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+             img-src 'self' data:; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
         ),
     );
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));

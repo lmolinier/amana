@@ -1,10 +1,13 @@
+/* Colours come from the brand kit (assets/brand/tokens/colors.css, imported in main.js). */
 :root {
-  --bg: #f6f7f9; --panel: #fff; --ink: #1c2330; --muted: #667085; --line: #e3e6ec;
-  --accent: #2f5fd0; --accent-ink: #fff; --ok: #1a7f4b; --warn: #b26a00; --bad: #c0392b;
+  --bg: var(--amana-bg); --ink: var(--amana-fg); --muted: var(--amana-fg-muted);
+  --accent: var(--amana-accent); --accent-ink: var(--amana-ivory);
+  --panel: #fffdf8; --line: #e4dccd;
+  --ok: #1a7f4b; --warn: #b26a00; --bad: #c0392b;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #14171c; --panel: #1c2027; --ink: #e8ebf0; --muted: #98a1b0; --line: #2c323c;
-          --accent: #6d95f5; --accent-ink: #0d1117; --ok: #4cc38a; --warn: #e0a040; --bad: #ef6b5b; }
+  :root { --accent-ink: var(--amana-ink); --panel: #36261e; --line: #4a382d;
+          --ok: #4cc38a; --warn: #e0a040; --bad: #ef6b5b; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
@@ -57,3 +60,4 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .drop { border: 2px dashed var(--accent); }
 a { color: var(--accent); text-decoration: none; margin-right: 6px; }
 a:hover { text-decoration: underline; }
+.logo { display: inline-flex; } .logo img { display: block; }

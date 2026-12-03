@@ -1,0 +1,32 @@
+{
+  "color": {
+    "terracotta": {
+      "value": "#A8492F",
+      "use": "Symbol tiles on light backgrounds, primary buttons, links"
+    },
+    "terracotta-light": {
+      "value": "#B5523B",
+      "use": "Symbol tiles on dark (ink) backgrounds, primary accent in dark mode"
+    },
+    "saffron": {
+      "value": "#F2C46B",
+      "use": "The sun in the symbol only"
+    },
+    "ivory": {
+      "value": "#F6F1E7",
+      "use": "Light backgrounds, text on terracotta"
+    },
+    "ink": {
+      "value": "#2B1D17",
+      "use": "Body text, dark-mode background"
+    },
+    "sandstone": {
+      "value": "#5A4A40",
+      "use": "Secondary text on light backgrounds"
+    }
+  },
+  "font": {
+    "wordmark": "Outfit 600, outlined in the logo files",
+    "ui": "Inter or system sans-serif"
+  }
+}

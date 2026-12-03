@@ -45,7 +45,10 @@ onMounted(async () => {
     <Login v-if="!state.session" @signed-in="signedIn" />
     <template v-else>
       <header class="top">
-        <h1>Amana</h1>
+        <h1><picture class="logo">
+          <source srcset="/logo-horizontal-dark.svg" media="(prefers-color-scheme: dark)">
+          <img src="/logo-horizontal-light.svg" alt="Amana" height="28">
+        </picture></h1>
         <nav>
           <button v-for="[id, name] in tabs" :key="id" :class="{ on: id === tab }" @click="tab = id">{{ name }}</button>
         </nav>
