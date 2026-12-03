@@ -79,6 +79,39 @@ pub(crate) struct DirectoryBook {
     nodes: Mutex<Vec<KnownNode>>,
 }
 
+/// How long a name may take to resolve: a node must start even when the DNS does not answer.
+const RESOLVE_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Turns `<device id>@<host>:<port>` (the device's 64 hexadecimal characters, then where to reach
+/// it by name) into a ticket with the addresses the name has now. `None` if the entry is
+/// malformed or the name does not resolve.
+fn resolve_named(entry: &str) -> Option<String> {
+    let (device, host) = entry.split_once('@')?;
+    if device.len() != 64 || host.is_empty() || host.len() > 253 {
+        return None;
+    }
+    let mut bytes = [0u8; 32];
+    for (i, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(device.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    let id = amana_net::EndpointId::from_bytes(&bytes).ok()?;
+    let host = host.to_string();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::net::ToSocketAddrs;
+        let _ = tx.send(host.to_socket_addrs().map(Iterator::collect::<Vec<_>>));
+    });
+    let sockets = rx.recv_timeout(RESOLVE_TIMEOUT).ok()?.ok()?;
+    if sockets.is_empty() {
+        return None;
+    }
+    let addr = sockets
+        .into_iter()
+        .take(8)
+        .fold(EndpointAddr::new(id), |a, socket| a.with_ip_addr(socket));
+    tokens::encode(Kind::Peer, &addr).ok()
+}
+
 impl DirectoryBook {
     pub(crate) fn load(dir: &std::path::Path, me: DeviceId) -> Self {
         let nodes: Vec<KnownNode> =
@@ -96,13 +129,39 @@ impl DirectoryBook {
         }
     }
 
-    /// Remembers a node, unless it is ourselves, unreadable, or already known.
-    pub(crate) fn add(&self, ticket: &str) -> bool {
+    /// Remembers a node, unless it is ourselves, unreadable, or already known. The node is given
+    /// as a ticket, or as `<device id>@<host>:<port>` (see [`resolve_named`]): the name is looked
+    /// up again each time the entry is offered, so that a node that changes address is followed.
+    pub(crate) fn add(&self, entry: &str) -> bool {
+        let named = entry.contains('@');
+        let ticket = if named {
+            match resolve_named(entry) {
+                Some(ticket) => ticket,
+                None => return false,
+            }
+        } else {
+            entry.to_string()
+        };
+        let ticket = ticket.as_str();
         let Ok(addr) = tokens::decode::<EndpointAddr>(Kind::Peer, ticket) else {
             return false;
         };
         if device_of(&addr) == self.me {
             return false;
+        }
+        if named {
+            // Already known under older addresses: take the current ones.
+            let mut nodes = self.nodes.lock().expect("directory lock");
+            let known = nodes.iter_mut().find(|n| {
+                tokens::decode::<EndpointAddr>(Kind::Peer, &n.ticket).is_ok_and(|a| a.id == addr.id)
+            });
+            if let Some(known) = known {
+                if known.ticket != ticket {
+                    known.ticket = ticket.to_string();
+                    self.save(&nodes);
+                }
+                return false;
+            }
         }
         let mut nodes = self.nodes.lock().expect("directory lock");
         if nodes.iter().any(|n| {

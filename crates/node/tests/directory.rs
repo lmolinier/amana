@@ -74,6 +74,35 @@ fn a_member_is_found_through_directory_nodes_and_files_flow_without_a_ticket() {
 }
 
 #[test]
+fn a_directory_node_can_be_given_by_a_name_instead_of_an_address() {
+    let rt = Runtime::new().unwrap();
+    let d1 = directory_node(&rt, vec![]);
+    let info = d1.node.net_info().unwrap();
+    let port = info
+        .addresses
+        .iter()
+        .find_map(|a| a.rsplit_once(':').and_then(|(_, p)| p.parse::<u16>().ok()))
+        .expect("a listening port");
+    let by_name = format!("{}@localhost:{port}", info.device);
+
+    let alice = user(&rt, vec![by_name.clone()]);
+    wait_for("alice publishes through the named node", || {
+        published(&alice)
+    });
+    assert_eq!(nodes_known(&alice), 1);
+
+    // Offered again (the daily refresh): still one node, not a duplicate.
+    assert_eq!(alice.node.directory_add_nodes(&[by_name]), 0);
+    assert_eq!(nodes_known(&alice), 1);
+    // A malformed or unresolvable entry is ignored.
+    let unknown = format!("{}@no-such-host.invalid:7653", info.device);
+    assert_eq!(
+        alice.node.directory_add_nodes(&[unknown, "zz@x:1".into()]),
+        0
+    );
+}
+
+#[test]
 fn directory_nodes_spread_by_gossip_and_a_route_survives_the_loss_of_a_node() {
     let rt = Runtime::new().unwrap();
     let d2 = directory_node(&rt, vec![]);

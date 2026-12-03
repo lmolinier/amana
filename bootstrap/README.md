@@ -1,14 +1,16 @@
 # Bootstrap list
 
-`nodes.json` is the hand-edited source: the always-on **directory nodes** (`amana-peer:` tickets,
-from `amana net info` on a node started with `--serve-directory`) and the **relays** a new node
+`nodes.json` is the hand-edited source: the always-on **directory nodes** (`<device id>@<host>:<port>`: the
+`Device` of `amana net info` on a node started with `--serve-directory`, and its public DNS name
+and UDP port, looked up again by every node each day; an `amana-peer:` ticket works too, but
+fixes IP addresses) and the **relays** a new node
 starts from. The CI signs it (`.github/workflows/bootstrap.yml`) into `list.json`, which nodes
 fetch (`amanad --bootstrap-url`, default: this file on `main`) and verify against the public key
 compiled into the binary (`PINNED_KEY` in `crates/bootstrap/src/lib.rs`).
 
 ```json
 {
-  "directory_nodes": ["amana-peer:..."],
+  "directory_nodes": ["<device id, 64 hexadecimal characters>@directory.example.org:7653"],
   "relays": [
     { "url": "https://relay.example.org", "kind": "community" },
     { "url": "https://relay.public.example", "kind": "public" }

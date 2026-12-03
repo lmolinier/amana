@@ -58,7 +58,8 @@ pub struct Payload {
     /// Unix seconds.
     pub issued_at: u64,
     pub expires_at: u64,
-    /// `amana-peer:` tickets of directory nodes.
+    /// Directory nodes: `amana-peer:` tickets, or `<device id>@<host>:<port>` (the device's 64
+    /// hexadecimal characters and a DNS name, looked up by the node when it uses the entry).
     #[serde(default)]
     pub directory_nodes: Vec<String>,
     #[serde(default)]
@@ -103,6 +104,30 @@ fn signed_bytes(payload: &Payload) -> Vec<u8> {
     serde_json::to_vec(payload).expect("a payload is always serializable")
 }
 
+/// A ticket, or `<64 hexadecimal characters>@<host>:<port>`.
+fn directory_node_ok(entry: &str) -> bool {
+    if entry.len() > 2048 {
+        return false;
+    }
+    if entry.starts_with("amana-peer:") {
+        return true;
+    }
+    let Some((device, host)) = entry.split_once('@') else {
+        return false;
+    };
+    let Some((name, port)) = host.rsplit_once(':') else {
+        return false;
+    };
+    device.len() == 64
+        && device.chars().all(|c| c.is_ascii_hexdigit())
+        && !name.is_empty()
+        && name.len() <= 253
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && port.parse::<u16>().is_ok_and(|p| p != 0)
+}
+
 fn check_shape(payload: &Payload) -> Result<(), BootstrapError> {
     if payload.version != 1 {
         return Err(BootstrapError::Invalid("unsupported version"));
@@ -110,12 +135,10 @@ fn check_shape(payload: &Payload) -> Result<(), BootstrapError> {
     if payload.directory_nodes.len() > MAX_ENTRIES || payload.relays.len() > MAX_ENTRIES {
         return Err(BootstrapError::Invalid("too many entries"));
     }
-    if payload
-        .directory_nodes
-        .iter()
-        .any(|t| !t.starts_with("amana-peer:") || t.len() > 2048)
-    {
-        return Err(BootstrapError::Invalid("a directory node is not a ticket"));
+    if !payload.directory_nodes.iter().all(|t| directory_node_ok(t)) {
+        return Err(BootstrapError::Invalid(
+            "a directory node is neither a ticket nor device@host:port",
+        ));
     }
     let relay_ok = |r: &RelayEntry| {
         (r.url.starts_with("https://") || r.url.starts_with("http://"))
@@ -288,6 +311,30 @@ mod tests {
     fn signed(key: &SigningKey, now: u64) -> Vec<u8> {
         let list = sign(source(), key, now, Duration::from_secs(1000)).unwrap();
         serde_json::to_vec_pretty(&list).unwrap()
+    }
+
+    #[test]
+    fn a_directory_node_is_a_ticket_or_a_device_at_a_name() {
+        let device = "1e".repeat(32);
+        for good in [
+            "amana-peer:abc".to_string(),
+            format!("{device}@amana.example.org:7653"),
+            format!("{device}@node-1.example.org:1"),
+        ] {
+            assert!(directory_node_ok(&good), "{good}");
+        }
+        for bad in [
+            "abc".to_string(),
+            format!("{device}@example.org"),
+            format!("{device}@example.org:0"),
+            format!("{device}@exa mple.org:7653"),
+            format!("{device}@:7653"),
+            format!("{}@example.org:7653", "zz".repeat(32)),
+            format!("{}@example.org:7653", "1e".repeat(31)),
+            format!("{device}@https://example.org:7653"),
+        ] {
+            assert!(!directory_node_ok(&bad), "{bad}");
+        }
     }
 
     #[test]

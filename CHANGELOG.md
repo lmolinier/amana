@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Directory nodes of the bootstrap list, and `--directory-node`, can be given by name:
+  `<device id>@<host>:<port>`. The name is looked up again at every refresh, so a node can change
+  address without anything being re-signed. 0.6.0 refuses a list that uses this form (it keeps the
+  list it has): update before such a list is published.
+
 ## 0.6.0 — 2026-12-03
 
 ### Added

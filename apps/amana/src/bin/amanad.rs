@@ -118,7 +118,8 @@ struct RunArgs {
     /// central rendezvous service; it reveals the addresses members chose to publish, never data.
     #[arg(long, env = "AMANAD_SERVE_DIRECTORY")]
     serve_directory: bool,
-    /// Ticket (`amana-peer:…`) of a directory node to start from, repeatable. Other directory
+    /// Directory node to start from, repeatable: a ticket (`amana-peer:…`) or
+    /// `<device id>@<host>:<port>` (the name is looked up at start-up). Other directory
     /// nodes are learned from it. With one, `amana net add --member <identity>` finds a member
     /// without a central service.
     #[arg(
