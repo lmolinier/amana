@@ -1,12 +1,12 @@
 [package]
 name = "amana-storage"
-version = "0.6.0"
+version = "0.6.1"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-amana-crypto = { version = "0.6.0", path = "../crypto" }
+amana-crypto = { version = "0.6.1", path = "../crypto" }
 hex = "0.4.3"
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
