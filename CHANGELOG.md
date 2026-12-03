@@ -4,6 +4,11 @@
 
 ### Added
 
+- **A node learns its public address from the directory nodes**: it asks two of them which address
+  (IP and UDP port) they see it from, and publishes it with its route. No relay and no port
+  mapping to configure, and a relay no longer needs its QUIC address discovery (UDP) port: it can
+  run in plain HTTP behind a reverse proxy that terminates TLS, possibly under the same name as the
+  web interface (`deploy/Caddyfile.one-name`, `deploy/relay-behind-proxy.toml`).
 - Directory nodes of the bootstrap list, and `--directory-node`, can be given by name:
   `<device id>@<host>:<port>`. The name is looked up again at every refresh, so a node can change
   address without anything being re-signed. 0.6.0 refuses a list that uses this form (it keeps the

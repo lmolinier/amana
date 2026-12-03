@@ -1,0 +1,13 @@
+# iroh-relay behind a reverse proxy that terminates TLS: plain HTTP only, no UDP port.
+# (QUIC address discovery needs TLS in the relay itself, and nodes learn their public address
+# from the directory nodes instead.) Publish the port on the host's loopback only:
+#   docker run … -p 127.0.0.1:8081:8080 -v ./relay-behind-proxy.toml:/config/relay.toml:ro …
+enable_relay = true
+enable_quic_addr_discovery = false
+enable_metrics = false
+http_bind_addr = "0.0.0.0:8080"
+
+# Only nodes presenting this token can relay (the real token comes from
+# IROH_RELAY_ACCESS_TOKEN). Remove this section for a relay open to everyone.
+[access]
+shared_token = ["replaced-by-IROH_RELAY_ACCESS_TOKEN"]

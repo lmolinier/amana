@@ -354,6 +354,7 @@ impl Node {
     /// Publishes this device's route to the directory nodes closest to this member. Returns how
     /// many accepted it.
     pub(crate) fn directory_publish(&self, net: &Arc<NetState>) -> Result<usize, NodeError> {
+        self.directory_observe(net);
         let route = self.own_route(net, net.directory.has_local_node());
         let now = self.clock.now();
         let envelope = seal(
@@ -386,6 +387,34 @@ impl Node {
             ))
         } else {
             Ok(accepted)
+        }
+    }
+
+    /// Learns the public address of this node from the directory nodes themselves (what they see
+    /// it connect from), so that a node behind a router can be reached with no relay and no port
+    /// mapping to configure. The previous answer is kept when nobody answers.
+    fn directory_observe(&self, net: &Arc<NetState>) {
+        let targets = net.directory.closest(&self.identity.id(), 2);
+        if targets.is_empty() {
+            return;
+        }
+        let network = net.network.clone();
+        let seen: Vec<std::net::SocketAddr> = net.handle.block_on(async {
+            let mut tasks = tokio::task::JoinSet::new();
+            for addr in targets {
+                let network = network.clone();
+                tasks.spawn(async move { network.observe_address(addr).await.ok() });
+            }
+            let mut seen = Vec::new();
+            while let Some(done) = tasks.join_next().await {
+                if let Ok(Some(address)) = done {
+                    seen.push(address);
+                }
+            }
+            seen
+        });
+        if !seen.is_empty() {
+            net.network.set_observed_addrs(seen);
         }
     }
 

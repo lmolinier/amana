@@ -1,0 +1,19 @@
+# One name for the relay and the web interface of a node, behind a reverse proxy that terminates
+# TLS (here Caddy; any proxy that passes WebSocket upgrades will do).
+#
+#   /relay, /ping, /generate_204  → the relay (plain HTTP, relay-behind-proxy.toml)
+#   everything else               → the web interface of amanad (`--web 127.0.0.1:7680`)
+#
+# The relay needs no UDP port: nodes learn their public address from the directory nodes.
+# The web interface refuses requests whose Origin is not its own Host, and the proxy must tell it
+# the scheme (X-Forwarded-Proto): Caddy keeps the Host and sets the header by itself.
+amana.example.org {
+	encode zstd gzip
+	@relay path /relay /relay/* /ping /generate_204
+	handle @relay {
+		reverse_proxy 127.0.0.1:8081
+	}
+	handle {
+		reverse_proxy 127.0.0.1:7680
+	}
+}

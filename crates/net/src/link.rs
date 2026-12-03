@@ -210,6 +210,8 @@ pub struct Network {
 struct NetworkInner {
     endpoint: Endpoint,
     advertise: Vec<SocketAddr>,
+    /// Public addresses that directory nodes saw us from (see `observe_address`).
+    observed: std::sync::Mutex<Vec<SocketAddr>>,
     backend: Arc<dyn Backend>,
     timeouts: Timeouts,
     bandwidth: Arc<Bandwidth>,
@@ -334,6 +336,7 @@ impl Network {
             inner: Arc::new(NetworkInner {
                 endpoint,
                 advertise: config.advertise,
+                observed: std::sync::Mutex::new(Vec::new()),
                 backend,
                 timeouts,
                 bandwidth,
@@ -364,7 +367,40 @@ impl Network {
         for socket in &self.inner.advertise {
             addr = addr.with_ip_addr(*socket);
         }
+        for socket in self.inner.observed.lock().expect("observed lock").iter() {
+            addr = addr.with_ip_addr(*socket);
+        }
         addr
+    }
+
+    /// Replaces the public addresses that other nodes saw this one from. Only routable
+    /// addresses are kept, and at most a few: they are hints, like any address of a ticket.
+    pub fn set_observed_addrs(&self, addrs: Vec<SocketAddr>) {
+        let mut kept: Vec<SocketAddr> = Vec::new();
+        for a in addrs {
+            if is_public(a.ip()) && !kept.contains(&a) && kept.len() < 4 {
+                kept.push(a);
+            }
+        }
+        *self.inner.observed.lock().expect("observed lock") = kept;
+    }
+
+    /// Asks the directory node at `addr` which address it sees this node from: the public
+    /// address (with the port the router chose) that others can reach it at. No relay needed;
+    /// the answer is not authenticated beyond the node's identity, so it is only a hint.
+    pub async fn observe_address(&self, addr: EndpointAddr) -> Result<SocketAddr, NetError> {
+        let t = self.inner.timeouts;
+        let connect = t.connect.min(Duration::from_secs(6));
+        let conn = timeout(
+            connect,
+            self.inner.endpoint.connect(addr, crate::DIRECTORY_ALPN),
+        )
+        .await
+        .map_err(|_| NetError::Timeout)?
+        .map_err(|e| NetError::Connect(e.to_string()))?;
+        let seen = crate::directory::observe_exchange(&conn, t.stall).await;
+        conn.close(0u32.into(), b"done");
+        seen?.ok_or_else(|| NetError::Connect("the node did not report an address".into()))
     }
 
     /// Rate limits of this node, adjustable on the fly.

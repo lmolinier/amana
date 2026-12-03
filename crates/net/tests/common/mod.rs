@@ -129,6 +129,18 @@ impl FakeNode {
         Network::start(config, self.clone()).await.unwrap()
     }
 
+    /// Like `start`, serving the route directory with `handler`.
+    pub async fn start_directory(
+        self: &Arc<Self>,
+        handler: Arc<dyn amana_net::DirectoryHandler>,
+    ) -> Network {
+        let mut config = NetworkConfig::new(*self.device.expose_seed());
+        config.listen = vec![SocketAddr::from(([127, 0, 0, 1], 0))];
+        config.portmap = false;
+        config.directory = Some(amana_net::DirectoryHook(handler));
+        Network::start(config, self.clone()).await.unwrap()
+    }
+
     /// Like `start_with`/`start_v6`, with a relay.
     pub async fn start_relayed(
         self: &Arc<Self>,

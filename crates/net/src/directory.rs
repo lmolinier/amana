@@ -30,6 +30,11 @@ const MAX_REQUESTS_PER_CONNECTION: usize = 16;
 /// Longest a connection may stay open.
 const CONNECTION_LIFETIME: Duration = Duration::from_secs(60);
 
+/// The request that asks "which address do you see me from?": answered by the transport itself
+/// (the handler never sees it), with the caller's `ip:port` as text. It is what a node behind a
+/// router needs to learn its public address, with no relay involved.
+pub(crate) const OBSERVE_REQUEST: &[u8] = b"observe-address";
+
 /// What the node does with directory requests.
 pub trait DirectoryHandler: Send + Sync {
     /// Answers one request. Blocking (called on a blocking thread). The reply is an opaque
@@ -62,10 +67,16 @@ pub(crate) async fn serve_directory(
             let Ok(request) = read_frame(&mut recv, MAX_DIRECTORY_MESSAGE, stall).await else {
                 return;
             };
-            let handler = hook.clone();
-            let reply = tokio::task::spawn_blocking(move || handler.handle(&peer, &request))
-                .await
-                .unwrap_or_default();
+            let reply = if request == OBSERVE_REQUEST {
+                observed_address(&conn)
+                    .map(|a| a.to_string().into_bytes())
+                    .unwrap_or_default()
+            } else {
+                let handler = hook.clone();
+                tokio::task::spawn_blocking(move || handler.handle(&peer, &request))
+                    .await
+                    .unwrap_or_default()
+            };
             if reply.len() > MAX_DIRECTORY_MESSAGE
                 || write_frame(&mut send, &reply, stall).await.is_err()
                 || send.finish().is_err()
@@ -80,6 +91,33 @@ pub(crate) async fn serve_directory(
         debug!("directory connection took too long");
     }
     conn.close(0u32.into(), b"done");
+}
+
+/// The address a connection's peer is seen from: the selected path if it is a direct one, else
+/// any direct path (a connection through a relay has none).
+fn observed_address(conn: &Connection) -> Option<std::net::SocketAddr> {
+    use iroh::TransportAddr;
+    let paths = conn.paths();
+    let ip = |p: &iroh::endpoint::Path<'_>| match p.remote_addr() {
+        TransportAddr::Ip(a) => Some(*a),
+        _ => None,
+    };
+    paths
+        .iter()
+        .filter(|p| p.is_selected())
+        .find_map(|p| ip(&p))
+        .or_else(|| paths.iter().find_map(|p| ip(&p)))
+}
+
+/// Asks the node on the other end of `conn` which address it sees us from.
+pub(crate) async fn observe_exchange(
+    conn: &Connection,
+    stall: Duration,
+) -> Result<Option<std::net::SocketAddr>, NetError> {
+    let reply = directory_exchange(conn, OBSERVE_REQUEST, stall).await?;
+    Ok(std::str::from_utf8(&reply)
+        .ok()
+        .and_then(|t| t.parse().ok()))
 }
 
 /// One request/response exchange as a client.

@@ -65,6 +65,16 @@ Then, to add a peer without exchanging a ticket: `amana net add --member <member
 The relay token is shared like a family password: through a trusted channel, never in a
 repository or a public message.
 
+## One name for the relay and the web interface
+
+To serve the relay and the web interface of a node under the same name, with the proxy
+terminating TLS: [Caddyfile.one-name](Caddyfile.one-name) (the relay's `/relay`, `/ping` and
+`/generate_204`, the rest to `amanad --web 127.0.0.1:7680`) and
+[relay-behind-proxy.toml](relay-behind-proxy.toml) (the relay in plain HTTP, no UDP port). Only
+443/tcp (and 80/tcp for the certificate) are open for them; the nodes' own UDP port (7653) stays
+forwarded for the directory. Clients use `https://amana.example.org` as the relay URL: no port, no
+`--relay-ca`, no `--relay-quic-port`.
+
 ## Private server (recommended)
 
 By default, any holder of a key can register (with quotas). To restrict the directory to your
