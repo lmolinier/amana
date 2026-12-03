@@ -117,6 +117,9 @@ pub struct NetworkConfig {
     /// Serves the remote control channel (thin clients). Without it, control connections are
     /// refused.
     pub control: Option<crate::ControlHook>,
+    /// Serves the route directory (to any endpoint). Without it, directory connections are
+    /// refused.
+    pub directory: Option<crate::DirectoryHook>,
 }
 
 /// Rendezvous relay: serves as an end-to-end encrypted fallback and as a coordination point
@@ -170,6 +173,7 @@ impl NetworkConfig {
             limits: Limits::UNLIMITED,
             portmap: true,
             control: None,
+            directory: None,
         }
     }
 }
@@ -255,7 +259,11 @@ impl Network {
                 PortmapperConfig::Disabled
             })
             .secret_key(SecretKey::from_bytes(&config.secret_key))
-            .alpns(vec![ALPN.to_vec(), crate::CONTROL_ALPN.to_vec()])
+            .alpns(vec![
+                ALPN.to_vec(),
+                crate::CONTROL_ALPN.to_vec(),
+                crate::DIRECTORY_ALPN.to_vec(),
+            ])
             .transport_config(transport_config(&timeouts, config.congestion)?)
             .clear_ip_transports();
         for address in &config.listen {
@@ -277,16 +285,21 @@ impl Network {
 
         let bandwidth = Bandwidth::new(config.limits);
         let accept_task = {
-            let (endpoint, backend, bandwidth, control) = (
+            let (endpoint, backend, bandwidth, control, directory) = (
                 endpoint.clone(),
                 backend.clone(),
                 bandwidth.clone(),
                 config.control.clone(),
+                config.directory.clone(),
             );
             tokio::spawn(async move {
                 while let Some(incoming) = endpoint.accept().await {
-                    let (backend, bandwidth, control) =
-                        (backend.clone(), bandwidth.clone(), control.clone());
+                    let (backend, bandwidth, control, directory) = (
+                        backend.clone(),
+                        bandwidth.clone(),
+                        control.clone(),
+                        directory.clone(),
+                    );
                     tokio::spawn(async move {
                         match incoming.await {
                             Ok(conn) if conn.alpn() == crate::CONTROL_ALPN => match control {
@@ -295,6 +308,13 @@ impl Network {
                                         .await
                                 }
                                 None => conn.close(1u32.into(), b"control not enabled"),
+                            },
+                            Ok(conn) if conn.alpn() == crate::DIRECTORY_ALPN => match directory {
+                                Some(hook) => {
+                                    crate::directory::serve_directory(conn, hook.0, timeouts.stall)
+                                        .await
+                                }
+                                None => conn.close(1u32.into(), b"directory not enabled"),
                             },
                             Ok(conn) => {
                                 if let Err(e) =
@@ -377,6 +397,28 @@ impl Network {
         .map_err(|_| NetError::Timeout)?
         .map_err(|e| NetError::Connect(e.to_string()))?;
         Ok(crate::ControlClient::new(conn, t.stall))
+    }
+
+    /// Sends one request to the route directory of the node at `addr` and returns its answer.
+    /// No trust relationship is needed on either side.
+    pub async fn directory_call(
+        &self,
+        addr: EndpointAddr,
+        request: &[u8],
+    ) -> Result<Vec<u8>, NetError> {
+        let t = self.inner.timeouts;
+        // A directory node that does not answer quickly is skipped for another one.
+        let connect = t.connect.min(Duration::from_secs(6));
+        let conn = timeout(
+            connect,
+            self.inner.endpoint.connect(addr, crate::DIRECTORY_ALPN),
+        )
+        .await
+        .map_err(|_| NetError::Timeout)?
+        .map_err(|e| NetError::Connect(e.to_string()))?;
+        let answer = crate::directory::directory_exchange(&conn, request, t.stall).await;
+        conn.close(0u32.into(), b"done");
+        answer
     }
 
     /// Connects to a peer and checks that it is trusted (handshake).

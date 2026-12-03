@@ -108,6 +108,20 @@ struct RunArgs {
     /// loopback address, or put a reverse proxy that terminates TLS in front of it.
     #[arg(long, env = "AMANAD_WEB")]
     web: Option<SocketAddr>,
+    /// Serve the route directory to anyone: this node answers "where is this member?" for other
+    /// nodes (signed requests, in memory, rate-limited). It is the distributed replacement of the
+    /// central rendezvous service; it reveals the addresses members chose to publish, never data.
+    #[arg(long, env = "AMANAD_SERVE_DIRECTORY")]
+    serve_directory: bool,
+    /// Ticket (`amana-peer:…`) of a directory node to start from, repeatable. Other directory
+    /// nodes are learned from it. With one, `amana net add --member <identity>` finds a member
+    /// without a central service.
+    #[arg(
+        long = "directory-node",
+        env = "AMANAD_DIRECTORY_NODE",
+        value_delimiter = ','
+    )]
+    directory_nodes: Vec<String>,
     /// Rendezvous service (`https://rendezvous.example.org`): this node publishes its routes
     /// there (device certificate, addresses, relay), and `amana net add --member <identity>`
     /// finds another member's routes there without a ticket. The service sees no data.
@@ -218,6 +232,8 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
         };
         options.portmap = !args.no_portmap;
         options.rendezvous = args.rendezvous.clone();
+        options.serve_directory = args.serve_directory;
+        options.directory_seeds = args.directory_nodes.clone();
         options.audit_interval = Duration::from_secs(args.audit_interval_hours * 3600);
         if let Some(url) = &args.relay {
             let mut relay = amana_node::RelaySettings::new(url.clone());

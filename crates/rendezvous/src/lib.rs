@@ -4,19 +4,26 @@
 //! the member), which expire after fifteen minutes. See `amana-rendezvous-proto` for what it is
 //! and is not.
 
+#[cfg(feature = "server")]
 mod http;
 mod limits;
 mod service;
 mod store;
 
+#[cfg(feature = "server")]
 pub use http::{router, AppState};
+pub use limits::{NonceCache, RateLimiter};
 pub use service::{Config, Service};
-pub use store::{SqliteStore, Store, StoreError};
+#[cfg(feature = "server")]
+pub use store::SqliteStore;
+pub use store::{MemoryStore, Store, StoreError};
 
+#[cfg(feature = "server")]
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 /// Runs the HTTP server on `listener` until `shutdown` completes. Also performs the periodic
 /// directory cleanup.
+#[cfg(feature = "server")]
 pub async fn serve(
     listener: tokio::net::TcpListener,
     service: Arc<Service>,

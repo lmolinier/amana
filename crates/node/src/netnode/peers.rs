@@ -20,6 +20,15 @@ impl Node {
                 .map(|a| a.to_string())
                 .collect(),
             rendezvous: self.rendezvous_status(),
+            directory: Some({
+                let activity = net.directory_activity.lock().expect("lock").clone();
+                crate::dto::DirectoryStatus {
+                    nodes: net.directory.len(),
+                    serving: net.directory_server.is_some(),
+                    last_published: activity.last_published,
+                    copies: activity.last_copies,
+                }
+            }),
             peers: self.peer_infos(&net),
         })
     }

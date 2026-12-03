@@ -189,7 +189,22 @@ pub struct NetInfo {
     /// Configured rendezvous service, and the state of the last publication.
     #[serde(default)]
     pub rendezvous: Option<RendezvousStatus>,
+    /// The distributed route directory: nodes known, whether this node serves it.
+    #[serde(default)]
+    pub directory: Option<DirectoryStatus>,
     pub peers: Vec<PeerInfo>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectoryStatus {
+    /// Directory nodes this node knows.
+    pub nodes: usize,
+    /// This node answers directory requests from anyone.
+    pub serving: bool,
+    /// Last time this node's route was accepted by at least one directory node (Unix seconds).
+    pub last_published: Option<u64>,
+    /// How many nodes accepted it the last time.
+    pub copies: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -78,7 +78,7 @@ fn parse_member(text: &str) -> Result<MemberId, NodeError> {
 
 impl Node {
     /// The route of this device: certificate, relay, useful addresses.
-    fn own_route(&self, net: &NetState, allow_loopback: bool) -> Route {
+    pub(super) fn own_route(&self, net: &NetState, allow_loopback: bool) -> Route {
         let addr = net.network.addr();
         let mut addrs: Vec<String> = addr
             .ip_addrs()
@@ -98,24 +98,38 @@ impl Node {
         }
     }
 
-    /// Publishes this device's route now.
+    /// Publishes this device's route now: to the central service if one is configured, and to the
+    /// directory nodes this node knows. It succeeds if at least one of them accepted it.
     pub fn rendezvous_publish(&self) -> Result<(), NodeError> {
         let net = self.net_required()?;
-        let state = net.rendezvous.as_ref().ok_or_else(|| {
-            NodeError::Invalid("no rendezvous service configured (--rendezvous)".into())
-        })?;
-        let route = self.own_route(&net, state.publish_local);
-        let result = state
-            .client
-            .publish(&self.identity, vec![route], self.clock.now())
-            .map(|_| ())
-            .map_err(client_err);
-        let mut status = state.status.lock().expect("lock");
-        match &result {
-            Ok(()) => *status = (Some(self.clock.now().as_secs()), None),
-            Err(e) => status.1 = Some(e.to_string()),
+        let mut outcome: Option<Result<(), NodeError>> = None;
+        if let Some(state) = net.rendezvous.as_ref() {
+            let route = self.own_route(&net, state.publish_local);
+            let result = state
+                .client
+                .publish(&self.identity, vec![route], self.clock.now())
+                .map(|_| ())
+                .map_err(client_err);
+            let mut status = state.status.lock().expect("lock");
+            match &result {
+                Ok(()) => *status = (Some(self.clock.now().as_secs()), None),
+                Err(e) => status.1 = Some(e.to_string()),
+            }
+            outcome = Some(result);
         }
-        result
+        if net.directory.len() > 0 {
+            let result = self.directory_publish(&net).map(|_| ());
+            outcome = match (outcome, result) {
+                (Some(Ok(())), _) | (_, Ok(())) => Some(Ok(())),
+                (_, Err(e)) => Some(Err(e)),
+            };
+        }
+        outcome.unwrap_or_else(|| {
+            Err(NodeError::Invalid(
+                "no rendezvous service or directory node configured (--rendezvous, --directory-node)"
+                    .into(),
+            ))
+        })
     }
 
     pub fn rendezvous_status(&self) -> Option<RendezvousStatus> {
@@ -139,15 +153,37 @@ impl Node {
             return Err(NodeError::Invalid("this is your own identity".into()));
         }
         let net = self.net_required()?;
-        let state = net.rendezvous.as_ref().ok_or_else(|| {
-            NodeError::Invalid("no rendezvous service configured (--rendezvous)".into())
-        })?;
-        // Make ourselves known first: the service only answers members it knows.
-        self.rendezvous_publish()?;
-        let routes = state
-            .client
-            .lookup(&self.identity, &target, self.clock.now())
-            .map_err(client_err)?;
+        if net.rendezvous.is_none() && net.directory.len() == 0 {
+            return Err(NodeError::Invalid(
+                "no rendezvous service or directory node configured (--rendezvous, --directory-node)"
+                    .into(),
+            ));
+        }
+        // Make ourselves known first: the central service only answers members it knows.
+        if net.rendezvous.is_some() {
+            if let Err(e) = self.rendezvous_publish() {
+                tracing::debug!("rendezvous: {e}");
+            }
+        }
+        let mut routes = Vec::new();
+        let mut central_error = None;
+        if let Some(state) = net.rendezvous.as_ref() {
+            match state
+                .client
+                .lookup(&self.identity, &target, self.clock.now())
+            {
+                Ok(found) => routes = found,
+                Err(e) => central_error = Some(client_err(e)),
+            }
+        }
+        if routes.is_empty() && net.directory.len() > 0 {
+            routes = self.directory_lookup(&net, &target);
+        }
+        if routes.is_empty() {
+            if let Some(e) = central_error {
+                return Err(e);
+            }
+        }
         if routes.is_empty() {
             return Err(NodeError::Invalid(format!(
                 "{} has published no recent route (is their node on, with --rendezvous?)",
@@ -184,6 +220,16 @@ impl Node {
                         break;
                     }
                     let Some(node) = weak.upgrade() else { break };
+                    // Directory upkeep: learn new nodes, drop expired routes we serve.
+                    if let Some(net) = node.net() {
+                        let learned = node.directory_gossip(&net);
+                        if learned > 0 {
+                            tracing::debug!("directory: {learned} new node(s)");
+                        }
+                        if let Some(server) = &net.directory_server {
+                            server.purge();
+                        }
+                    }
                     wait = match node.rendezvous_publish() {
                         Ok(()) => every,
                         Err(e) => {

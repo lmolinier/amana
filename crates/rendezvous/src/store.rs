@@ -1,10 +1,17 @@
 //! Storage port of the directory, and its SQLite adapter.
 
-use std::{path::Path, sync::Mutex};
+#[cfg(feature = "server")]
+use std::path::Path;
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Mutex,
+};
 
 use amana_identity::MemberId;
 use amana_rendezvous_proto::Route;
+#[cfg(feature = "server")]
 use amana_shared_kernel::canonical;
+#[cfg(feature = "server")]
 use rusqlite::{params, Connection, OptionalExtension};
 
 #[derive(Debug, thiserror::Error)]
@@ -17,6 +24,7 @@ pub enum StoreError {
     Backend(String),
 }
 
+#[cfg(feature = "server")]
 impl From<rusqlite::Error> for StoreError {
     fn from(e: rusqlite::Error) -> Self {
         StoreError::Backend(e.to_string())
@@ -57,10 +65,12 @@ fn key(member: &MemberId) -> Vec<u8> {
 }
 
 /// SQLite: a single file, no administration. (`:memory:` for tests.)
+#[cfg(feature = "server")]
 pub struct SqliteStore {
     conn: Mutex<Connection>,
 }
 
+#[cfg(feature = "server")]
 impl SqliteStore {
     pub fn open(path: &Path) -> Result<Self, StoreError> {
         Self::init(Connection::open(path)?)
@@ -87,6 +97,7 @@ impl SqliteStore {
     }
 }
 
+#[cfg(feature = "server")]
 impl Store for SqliteStore {
     fn upsert_routes(
         &self,
@@ -207,5 +218,155 @@ impl Store for SqliteStore {
             |r| r.get(0),
         )?;
         Ok((members as usize, routes as usize))
+    }
+}
+
+/// In memory: what a node keeps when it serves the directory for others. Nothing is written to
+/// disk, and a restart forgets everything (routes expire after fifteen minutes anyway).
+#[derive(Default)]
+pub struct MemoryStore {
+    state: Mutex<MemoryState>,
+}
+
+#[derive(Default)]
+struct MemoryState {
+    /// member -> last seen
+    members: HashMap<Vec<u8>, u64>,
+    /// (member, device) -> (route, expiry)
+    routes: BTreeMap<(Vec<u8>, Vec<u8>), (Route, u64)>,
+}
+
+impl MemoryStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl Store for MemoryStore {
+    fn upsert_routes(
+        &self,
+        member: &MemberId,
+        routes: &[Route],
+        now: u64,
+        expires_at: u64,
+        max_members: usize,
+        max_devices: usize,
+    ) -> Result<(), StoreError> {
+        let mut state = self.state.lock().expect("store lock");
+        let id = key(member);
+        if !state.members.contains_key(&id) && state.members.len() >= max_members {
+            return Err(StoreError::Full);
+        }
+        state
+            .routes
+            .retain(|(m, _), (_, exp)| !(m == &id && *exp <= now));
+        let published: Vec<Vec<u8>> = routes
+            .iter()
+            .map(|r| r.cert.body.device.verifying_key().as_bytes().to_vec())
+            .collect();
+        let others = state
+            .routes
+            .keys()
+            .filter(|(m, d)| m == &id && !published.contains(d))
+            .count();
+        if others + routes.len() > max_devices {
+            return Err(StoreError::TooManyDevices);
+        }
+        state.members.insert(id.clone(), now);
+        for (route, device) in routes.iter().zip(published) {
+            state
+                .routes
+                .insert((id.clone(), device), (route.clone(), expires_at));
+        }
+        Ok(())
+    }
+
+    fn routes_of(&self, member: &MemberId, now: u64) -> Result<Vec<Route>, StoreError> {
+        let id = key(member);
+        let state = self.state.lock().expect("store lock");
+        Ok(state
+            .routes
+            .iter()
+            .filter(|((m, _), (_, exp))| m == &id && *exp > now)
+            .map(|(_, (route, _))| route.clone())
+            .collect())
+    }
+
+    fn is_known(&self, member: &MemberId) -> Result<bool, StoreError> {
+        Ok(self
+            .state
+            .lock()
+            .expect("store lock")
+            .members
+            .contains_key(&key(member)))
+    }
+
+    fn purge(&self, now: u64, forget_before: u64) -> Result<usize, StoreError> {
+        let mut state = self.state.lock().expect("store lock");
+        let (routes, members) = (state.routes.len(), state.members.len());
+        state.routes.retain(|_, (_, exp)| *exp > now);
+        state.members.retain(|_, last| *last >= forget_before);
+        Ok(routes - state.routes.len() + members - state.members.len())
+    }
+
+    fn counts(&self, now: u64) -> Result<(usize, usize), StoreError> {
+        let state = self.state.lock().expect("store lock");
+        let valid = state.routes.values().filter(|(_, exp)| *exp > now).count();
+        Ok((state.members.len(), valid))
+    }
+}
+
+#[cfg(test)]
+mod memory_tests {
+    use super::*;
+    use amana_identity::{DeviceIdentity, MemberSeed};
+    use amana_shared_kernel::Timestamp;
+
+    fn route(member: &amana_identity::MemberIdentity) -> Route {
+        Route {
+            cert: member
+                .certify_device(
+                    DeviceIdentity::generate().id(),
+                    "n",
+                    Timestamp::from_secs(10),
+                    None,
+                )
+                .unwrap(),
+            relay: None,
+            addrs: vec![],
+            published_at: 10,
+        }
+    }
+
+    #[test]
+    fn the_memory_store_keeps_routes_until_they_expire_and_bounds_what_it_holds() {
+        let store = MemoryStore::new();
+        let alice = MemberSeed::generate().identity();
+        let bob = MemberSeed::generate().identity();
+        assert!(!store.is_known(&alice.id()).unwrap());
+        store
+            .upsert_routes(&alice.id(), &[route(&alice)], 10, 100, 1, 2)
+            .unwrap();
+        assert!(store.is_known(&alice.id()).unwrap());
+        assert_eq!(store.routes_of(&alice.id(), 50).unwrap().len(), 1);
+        assert!(
+            store.routes_of(&alice.id(), 100).unwrap().is_empty(),
+            "expired"
+        );
+        // Full: a second member does not fit; an existing one still updates.
+        assert!(matches!(
+            store.upsert_routes(&bob.id(), &[route(&bob)], 10, 100, 1, 2),
+            Err(StoreError::Full)
+        ));
+        store
+            .upsert_routes(&alice.id(), &[route(&alice)], 20, 120, 1, 2)
+            .unwrap();
+        assert!(matches!(
+            store.upsert_routes(&alice.id(), &[route(&alice)], 20, 120, 1, 2),
+            Err(StoreError::TooManyDevices)
+        ));
+        assert_eq!(store.counts(30).unwrap(), (1, 2));
+        store.purge(150, 0).unwrap();
+        assert_eq!(store.counts(150).unwrap(), (1, 0));
     }
 }

@@ -34,6 +34,11 @@ pub struct Config {
     pub allow: Option<HashSet<MemberId>>,
     /// A member silent for longer than this is forgotten.
     pub forget_after: Duration,
+    /// A lookup is reserved to members that published their own routes on this server (the
+    /// default for a central service). A node serving the directory among many others cannot ask
+    /// that of a visitor, whose own routes live on other nodes: it turns this off and relies on
+    /// the signature and on its rate limits.
+    pub require_known: bool,
 }
 
 impl Default for Config {
@@ -44,6 +49,7 @@ impl Default for Config {
             ip_rate_per_minute: 120,
             allow: None,
             forget_after: Duration::from_secs(30 * 24 * 3600),
+            require_known: true,
         }
     }
 }
@@ -196,7 +202,9 @@ impl Service {
     /// open to anyone (it gives out IP addresses).
     pub fn lookup(&self, env: &Envelope, ip: Option<IpAddr>) -> Result<LookupResponse, ApiError> {
         let verified = self.gate(env, Op::Lookup, ip)?;
-        if !self.store.is_known(&verified.member).map_err(from_store)? {
+        if self.config.require_known
+            && !self.store.is_known(&verified.member).map_err(from_store)?
+        {
             return Err(error(ErrorCode::Forbidden, "publish your own routes first"));
         }
         let request: LookupRequest = verified.decode().map_err(from_proto)?;

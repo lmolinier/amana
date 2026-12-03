@@ -12,6 +12,7 @@ amana-identity = { version = "0.5.1", path = "../identity" }
 amana-library = { version = "0.5.1", path = "../library" }
 amana-net = { version = "0.5.1", path = "../net" }
 amana-remote = { version = "0.5.1", path = "../remote" }
+amana-rendezvous = { version = "0.5.1", path = "../rendezvous", default-features = false }
 amana-shared-kernel = { version = "0.5.1", path = "../shared-kernel" }
 amana-rendezvous-client = { version = "0.5.1", path = "../rendezvous-client" }
 amana-rendezvous-proto = { version = "0.5.1", path = "../rendezvous-proto" }

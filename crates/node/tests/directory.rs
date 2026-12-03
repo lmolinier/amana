@@ -1,0 +1,127 @@
+//! Finding a member through the nodes themselves: no central rendezvous service.
+
+mod support;
+
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
+use support::*;
+use tokio::runtime::Runtime;
+
+fn directory_node(rt: &Runtime, seeds: Vec<String>) -> Member {
+    Member::with_options(rt, move |o| {
+        o.serve_directory = true;
+        o.directory_seeds = seeds;
+    })
+}
+
+fn user(rt: &Runtime, seeds: Vec<String>) -> Member {
+    Member::with_options(rt, move |o| o.directory_seeds = seeds)
+}
+
+fn wait_for(what: &str, mut condition: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !condition() {
+        assert!(Instant::now() < deadline, "{what}: not within 15 s");
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn published(m: &Member) -> bool {
+    m.node
+        .net_info()
+        .unwrap()
+        .directory
+        .is_some_and(|d| d.last_published.is_some())
+}
+
+fn nodes_known(m: &Member) -> usize {
+    m.node.net_info().unwrap().directory.map_or(0, |d| d.nodes)
+}
+
+#[test]
+fn a_member_is_found_through_directory_nodes_and_files_flow_without_a_ticket() {
+    let rt = Runtime::new().unwrap();
+    let d1 = directory_node(&rt, vec![]);
+    let (alice, bob) = (user(&rt, vec![d1.ticket()]), user(&rt, vec![d1.ticket()]));
+    alice.node.found_community("Family").unwrap();
+    admit(&alice, &bob);
+    wait_for("alice publishes", || published(&alice));
+    wait_for("bob publishes", || published(&bob));
+    assert!(d1.node.net_info().unwrap().directory.unwrap().serving);
+
+    alice.node.create_space("docs").unwrap();
+    alice
+        .node
+        .add_file("docs", "a.txt", random(50_000, 4).as_slice())
+        .unwrap();
+    let grant = alice
+        .node
+        .share_space(
+            "docs",
+            &bob.node.identity_info().unwrap().member_token,
+            false,
+        )
+        .unwrap();
+    bob.node.accept_grant(&grant.token, Some("docs")).unwrap();
+
+    let alice_id = alice.node.identity_info().unwrap().member_id;
+    let peer = bob.node.peer_add_member(&alice_id).unwrap();
+    assert!(peer.connected);
+    assert_eq!(read(&bob.node, "docs", "a.txt").unwrap(), random(50_000, 4));
+}
+
+#[test]
+fn directory_nodes_spread_by_gossip_and_a_route_survives_the_loss_of_a_node() {
+    let rt = Runtime::new().unwrap();
+    let d2 = directory_node(&rt, vec![]);
+    // d1 knows d2; the users only know d1.
+    let d1 = directory_node(&rt, vec![d2.ticket()]);
+    let (alice, bob) = (user(&rt, vec![d1.ticket()]), user(&rt, vec![d1.ticket()]));
+    alice.node.found_community("Family").unwrap();
+    admit(&alice, &bob);
+    // Asking d1 for its nodes teaches them about d2 (and d1 itself).
+    wait_for("alice learns the other node", || nodes_known(&alice) == 2);
+    wait_for("bob learns the other node", || nodes_known(&bob) == 2);
+    wait_for("alice publishes to both", || {
+        alice
+            .node
+            .net_info()
+            .unwrap()
+            .directory
+            .is_some_and(|d| d.copies == 2)
+    });
+
+    // The first node disappears: the second still holds Alice's route.
+    drop(d1);
+    let alice_id = alice.node.identity_info().unwrap().member_id;
+    let peer = bob.node.peer_add_member(&alice_id).unwrap();
+    assert!(peer.connected);
+    assert_eq!(peer.member.as_deref(), Some(alice_id.as_str()));
+}
+
+#[test]
+fn a_stranger_is_found_but_trust_still_comes_from_the_community() {
+    let rt = Runtime::new().unwrap();
+    let d1 = directory_node(&rt, vec![]);
+    let (alice, stranger) = (user(&rt, vec![d1.ticket()]), user(&rt, vec![d1.ticket()]));
+    alice.node.found_community("Family").unwrap();
+    wait_for("both publish", || published(&alice) && published(&stranger));
+    let id = stranger.node.identity_info().unwrap().member_id;
+    let err = alice.node.peer_add_member(&id).unwrap_err();
+    assert!(matches!(err, amana_node::NodeError::Network(_)), "{err}");
+    assert!(alice.node.net_info().unwrap().peers.is_empty());
+}
+
+#[test]
+fn a_node_that_does_not_serve_the_directory_refuses_it() {
+    let rt = Runtime::new().unwrap();
+    let plain = user(&rt, vec![]);
+    let alice = user(&rt, vec![plain.ticket()]);
+    // The only node Alice knows does not serve: nothing can be published.
+    let err = alice.node.rendezvous_publish().unwrap_err();
+    assert!(matches!(err, amana_node::NodeError::Network(_)), "{err}");
+    assert!(!plain.node.net_info().unwrap().directory.unwrap().serving);
+}

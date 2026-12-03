@@ -79,7 +79,11 @@ async fn write_all(send: &mut SendStream, bytes: &[u8], stall: Duration) -> Resu
         .map_err(|e| NetError::Connect(e.to_string()))
 }
 
-async fn write_frame(send: &mut SendStream, bytes: &[u8], stall: Duration) -> Result<(), NetError> {
+pub(crate) async fn write_frame(
+    send: &mut SendStream,
+    bytes: &[u8],
+    stall: Duration,
+) -> Result<(), NetError> {
     write_all(send, &(bytes.len() as u32).to_be_bytes(), stall).await?;
     write_all(send, bytes, stall).await
 }
@@ -95,7 +99,7 @@ async fn read_exact(
         .map_err(|e| NetError::Connect(e.to_string()))
 }
 
-async fn read_frame(
+pub(crate) async fn read_frame(
     recv: &mut RecvStream,
     max: usize,
     stall: Duration,

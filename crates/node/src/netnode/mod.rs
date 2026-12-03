@@ -87,6 +87,12 @@ pub struct NetOptions {
     /// routes there, and can look up another member's routes. Without it, everything works with
     /// tickets exchanged by hand.
     pub rendezvous: Option<String>,
+    /// Serve the route directory to anyone (see the `directory` module): the distributed
+    /// replacement of the central rendezvous service, in memory and rate-limited.
+    pub serve_directory: bool,
+    /// `amana-peer:` tickets of directory nodes to start from (the bootstrap list). Others are
+    /// learned from them.
+    pub directory_seeds: Vec<String>,
 }
 
 impl Default for NetOptions {
@@ -103,6 +109,8 @@ impl Default for NetOptions {
             audit_interval: Duration::from_secs(6 * 3600),
             audit_sample: crate::audit::DEFAULT_AUDIT_SAMPLE,
             rendezvous: None,
+            serve_directory: false,
+            directory_seeds: Vec::new(),
         }
     }
 }
@@ -120,6 +128,10 @@ pub(crate) struct NetState {
     /// Configured rendezvous service, and its last publication.
     pub(crate) rendezvous: Option<rendezvous::RendezvousState>,
     _rendezvous_tick: Option<mpsc::Sender<()>>,
+    /// Directory nodes known to this node, and the directory it serves, if any.
+    pub(crate) directory: Arc<directory::DirectoryBook>,
+    pub(crate) directory_server: Option<Arc<directory::DirectoryServer>>,
+    pub(crate) directory_activity: Mutex<directory::DirectoryActivity>,
 }
 
 impl NetState {
@@ -201,6 +213,7 @@ fn net_err(e: NetError) -> NodeError {
 }
 
 mod backend;
+mod directory;
 mod fetch;
 mod peers;
 mod remote;
@@ -237,18 +250,31 @@ impl Node {
         config.control = Some(amana_net::ControlHook(Arc::new(remote::RemoteHandler {
             node: Arc::downgrade(self),
         })));
+        let book = Arc::new(directory::DirectoryBook::load(self.dir(), self.device.id()));
+        for ticket in &options.directory_seeds {
+            book.add(ticket);
+        }
+        let directory_server = options.serve_directory.then(|| {
+            Arc::new(directory::DirectoryServer::new(
+                self.clock.clone(),
+                book.clone(),
+            ))
+        });
+        config.directory = directory_server
+            .clone()
+            .map(|server| amana_net::DirectoryHook(server));
         let network = handle
             .block_on(Network::start(config, backend))
             .map_err(net_err)?;
 
         let (kick, wake) = mpsc::channel::<()>();
         let (limits_tick, limits_wake) = mpsc::channel::<()>();
-        let (rendezvous_tick, rendezvous_wake) = match &options.rendezvous {
-            Some(_) => {
-                let (tx, rx) = mpsc::channel::<()>();
-                (Some(tx), Some(rx))
-            }
-            None => (None, None),
+        let publishes = options.rendezvous.is_some() || book.len() > 0 || options.serve_directory;
+        let (rendezvous_tick, rendezvous_wake) = if publishes {
+            let (tx, rx) = mpsc::channel::<()>();
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
         };
         let auto_sync = options.auto_sync;
         let state = Arc::new(NetState {
@@ -263,7 +289,15 @@ impl Node {
                 .as_deref()
                 .map(rendezvous::RendezvousState::new),
             _rendezvous_tick: rendezvous_tick,
+            directory: book,
+            directory_server,
+            directory_activity: Mutex::new(directory::DirectoryActivity::default()),
         });
+        if let Some(server) = &state.directory_server {
+            if let Ok(ticket) = tokens::encode(Kind::Peer, &state.network.addr()) {
+                server.set_own_ticket(ticket);
+            }
+        }
         *self.net.write().expect("network lock") = Some(state);
         self.apply_limits();
         Node::spawn_limits_clock(Arc::downgrade(self), limits_wake).map_err(NodeError::Io)?;

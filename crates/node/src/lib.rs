@@ -35,7 +35,6 @@ pub use amana_net::RelaySettings;
 pub use amana_net::{Congestion, Timeouts};
 pub use amana_remote::EnrollInfo;
 pub use audit::{AuditReport, HostAudit, SpaceCopies, DEFAULT_AUDIT_SAMPLE};
-pub use dto::RendezvousStatus;
 pub use dto::{
     AccountInfo, AccountSample, AccountsInfo, CommunitySummary, DiskInfo, EnrollmentInfo, EntryDto,
     EventDto, FileSummary, HostReport, HostedOwner, HostedUsage, HostingInfo, HostingUsage,
@@ -43,6 +42,7 @@ pub use dto::{
     ReaderDto, ReaderInfo, RegrantDto, RemoteClientInfo, ShareInfo, ShareReport, SpaceSummary,
     StatusInfo, StorageUsage, SyncReport, TokenInfo, UsageInfo, UsageSample, VersionDto,
 };
+pub use dto::{DirectoryStatus, RendezvousStatus};
 pub use error::NodeError;
 pub use fs_heads::FsHeadStore;
 pub use hosting::DEFAULT_HOSTING_QUOTA;
