@@ -202,6 +202,13 @@ fn router(app: Shared) -> Router {
         .route("/api/shares/accounts/remove", post(unshare_accounts))
         .route("/api/shares/member", post(share_with_member))
         .route("/api/shares/revoke", post(revoke_reader))
+        .route("/api/shares/forget", post(forget_space))
+        .route("/api/peers/remove", post(remove_peer))
+        .route("/api/communities/leave", post(leave_community))
+        .route(
+            "/api/communities/members/remove",
+            post(remove_community_member),
+        )
         .route("/api/sync", post(sync))
         .route("/api/audit", post(audit))
         .route(

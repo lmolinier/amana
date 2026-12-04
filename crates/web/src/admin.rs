@@ -104,6 +104,40 @@ pub(crate) async fn remove_device(
     node_call(move || node.remote_revoke(&prefix).map(|()| json!({}))).await
 }
 
+#[derive(Deserialize)]
+pub(crate) struct PeerBody {
+    device: String,
+}
+
+pub(crate) async fn remove_peer(ctx: Ctx, Json(b): Json<PeerBody>) -> ApiResult<serde_json::Value> {
+    let node = ctx.node.clone();
+    node_call(move || node.peer_remove(&b.device).map(|()| json!({}))).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct CommunityBody {
+    community: String,
+    #[serde(default)]
+    member: String,
+}
+
+pub(crate) async fn leave_community(
+    ctx: Ctx,
+    Json(b): Json<CommunityBody>,
+) -> ApiResult<serde_json::Value> {
+    let node = ctx.node.clone();
+    node_call(move || node.community_leave(&b.community).map(|()| json!({}))).await
+}
+
+/// An administrator removes a member: the reply is the update the other members import.
+pub(crate) async fn remove_community_member(
+    ctx: Ctx,
+    Json(b): Json<CommunityBody>,
+) -> ApiResult<amana_node::TokenInfo> {
+    let node = ctx.node.clone();
+    node_call(move || node.community_remove(&b.community, &b.member)).await
+}
+
 // ----- Administration --------------------------------------------------------------------------
 
 pub(crate) async fn admin_accounts(ctx: Ctx) -> ApiResult<Vec<amana_node::AccountInfo>> {

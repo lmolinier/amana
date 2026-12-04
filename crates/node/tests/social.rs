@@ -520,3 +520,46 @@ fn nothing_secret_leaks_into_logs_or_errors() {
         "the token must not be repeated in the error"
     );
 }
+
+#[test]
+fn a_shared_space_and_a_community_can_be_left_but_not_our_own_space() {
+    let (alice, mut bob) = (Person::new(), Person::new());
+    alice.node().found_community("Family").unwrap();
+    join_family(&alice, &bob);
+    alice.node().create_space("photos").unwrap();
+    let share = alice
+        .node()
+        .share_space("photos", &bob.member_token(), false)
+        .unwrap();
+    bob.node()
+        .accept_grant(&share.token, Some("photos-alice"))
+        .unwrap();
+
+    // A space of our own is not "forgotten".
+    assert!(matches!(
+        alice.node().forget_shared_space("photos"),
+        Err(NodeError::Invalid(_))
+    ));
+    assert_eq!(alice.node().spaces().len(), 1);
+
+    bob.node().forget_shared_space("photos-alice").unwrap();
+    assert!(bob.node().spaces().is_empty());
+    assert!(matches!(
+        bob.node().forget_shared_space("photos-alice"),
+        Err(NodeError::NoSuchSpace(_))
+    ));
+    // The owner can share it again.
+    bob.node()
+        .accept_grant(&share.token, Some("photos-alice"))
+        .unwrap();
+    bob.node().forget_shared_space("photos-alice").unwrap();
+
+    bob.node().community_leave("Family").unwrap();
+    assert!(bob.node().communities().is_empty());
+    assert!(matches!(
+        bob.node().community_leave("Family"),
+        Err(NodeError::NoSuchCommunity(_))
+    ));
+    bob.restart();
+    assert!(bob.node().communities().is_empty() && bob.node().spaces().is_empty());
+}

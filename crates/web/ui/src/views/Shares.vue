@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { act, api } from '../api.js';
-import { toast } from '../store.js';
+import { ask, toast } from '../store.js';
 import { short, when } from '../format.js';
 import Icon from '../components/Icon.vue';
 import ShareCard from '../components/ShareCard.vue';
@@ -12,6 +12,11 @@ const checking = ref(false);
 const load = async () => { view.value = await act(() => api('GET', '/api/shares')); };
 const owned = computed(() => view.value.spaces.filter((s) => s.owned));
 const received = computed(() => view.value.spaces.filter((s) => !s.owned));
+
+async function forget(s) {
+  if (!await ask(`Remove “${s.name}” from your spaces?`, 'The owner keeps their data; you lose access until they share it with you again.', 'Remove', true)) return;
+  if (await act(() => api('POST', '/api/shares/forget', { name: s.name }), 'Space removed')) await load();
+}
 
 async function sync() {
   if (await act(() => api('POST', '/api/sync'), 'Synchronized')) await load();
@@ -85,6 +90,7 @@ onMounted(load);
             <td><span class="fname"><span class="glyph"><Icon name="lock" :size="18" /></span><span class="name">{{ s.name }}</span></span></td>
             <td class="mono muted">{{ short(s.id) }}</td>
             <td class="num"><span class="badge">read-only · epoch {{ s.epoch }}</span></td>
+            <td class="num"><button class="btn danger" type="button" @click="forget(s)">Remove</button></td>
           </tr>
         </tbody>
       </table>

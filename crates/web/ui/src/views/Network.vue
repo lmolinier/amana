@@ -2,10 +2,32 @@
 import { computed, onMounted, ref } from 'vue';
 import { act, api } from '../api.js';
 import { ago, short, size, when } from '../format.js';
+import { ask } from '../store.js';
 import Icon from '../components/Icon.vue';
+import Secret from '../components/Secret.vue';
 
 const o = ref(null);
-onMounted(async () => { o.value = await act(() => api('GET', '/api/overview')); });
+const load = async () => { o.value = await act(() => api('GET', '/api/overview')); };
+onMounted(load);
+
+// The update to hand to the other members after removing one of them.
+const update = ref(null);
+
+async function removePeer(p) {
+  if (!await ask(`Remove the peer ${p.label || short(p.device)}?`, 'This node stops talking to it until it is added again.', 'Remove', true)) return;
+  if (await act(() => api('POST', '/api/peers/remove', { device: p.device }), 'Peer removed')) await load();
+}
+
+async function leave(c) {
+  if (!await ask(`Leave the community ${c.name}?`, 'It disappears from this node. An invitation brings you back.', 'Leave', true)) return;
+  if (await act(() => api('POST', '/api/communities/leave', { community: c.name }), 'Community left')) await load();
+}
+
+async function removeMember(c, m) {
+  if (!await ask(`Remove ${short(m.member_id)} from ${c.name}?`, 'They lose their place in the community. The other members must import the update shown afterwards.', 'Remove', true)) return;
+  const r = await act(() => api('POST', '/api/communities/members/remove', { community: c.name, member: m.member_id }), 'Member removed');
+  if (r) { update.value = { community: c.name, ...r }; await load(); }
+}
 
 const usage = computed(() => o.value.usage);
 const percent = computed(() => {
@@ -76,6 +98,7 @@ const pathLabel = (p) => (!p.connected ? 'offline' : p.path || 'connected');
             <span class="status"><span class="dot" :class="p.connected ? 'ok' : 'warn'"></span> {{ pathLabel(p) }}</span>
             <span v-if="p.can_host" class="badge ok">hosts for us</span>
           </div>
+          <div class="row end"><button class="btn danger" type="button" @click="removePeer(p)">Remove</button></div>
         </div>
       </div>
       <p v-else-if="o.net" class="muted">No peer yet. Share a space or join a community to see other nodes here.</p>
@@ -84,7 +107,10 @@ const pathLabel = (p) => (!p.connected ? 'offline' : p.path || 'connected');
     <div v-for="c in o.communities" :key="c.id" class="card">
       <div class="row spread">
         <h2>Community {{ c.name }}</h2>
-        <span class="badge">you are {{ c.my_role }}</span>
+        <div class="row">
+          <span class="badge">you are {{ c.my_role }}</span>
+          <button class="btn danger" type="button" @click="leave(c)">Leave</button>
+        </div>
       </div>
       <div class="tiles">
         <div v-for="m in c.members" :key="m.member_id" class="tile">
@@ -95,8 +121,16 @@ const pathLabel = (p) => (!p.connected ? 'offline' : p.path || 'connected');
               <div class="muted">{{ m.role }}{{ m.is_me ? ' · you' : '' }}</div>
             </div>
           </div>
+          <div v-if="c.my_role === 'admin' && !m.is_me" class="row end">
+            <button class="btn danger" type="button" @click="removeMember(c, m)">Remove</button>
+          </div>
         </div>
       </div>
+    </div>
+    <div v-if="update" class="card">
+      <h2>Update for the other members of {{ update.community }}</h2>
+      <p class="muted">{{ update.note }}</p>
+      <Secret title="Roster update" :value="update.token" />
     </div>
     <div v-if="!o.communities.length" class="card empty">
       <h3>No community yet</h3>

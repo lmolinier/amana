@@ -166,3 +166,17 @@ pub(crate) async fn audit(ctx: Ctx) -> ApiResult<AuditReport> {
         .insert(ctx.account, (now_secs(), report.clone()));
     Ok(Json(report))
 }
+
+#[derive(Deserialize)]
+pub(crate) struct NameBody {
+    name: String,
+}
+
+/// Forgets a space that was shared with us.
+pub(crate) async fn forget_space(
+    ctx: Ctx,
+    Json(b): Json<NameBody>,
+) -> ApiResult<serde_json::Value> {
+    let node = ctx.node.clone();
+    node_call(move || node.forget_shared_space(&b.name).map(|()| json!({}))).await
+}

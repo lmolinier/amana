@@ -696,6 +696,16 @@ impl Node {
         })
     }
 
+    /// Leaves a community: it leaves our list, with its roster. The other members keep theirs
+    /// (an administrator removes us from it with `community remove`); an invitation brings us
+    /// back.
+    pub fn community_leave(&self, community: &str) -> Result<(), NodeError> {
+        let mut state = self.state();
+        Self::community_mut(&mut state, community)?;
+        state.communities.retain(|c| c.name() != community);
+        self.persist(state)
+    }
+
     /// Exports the roster (certificates and revocations) to synchronize another member.
     pub fn community_export(&self, community: &str) -> Result<TokenInfo, NodeError> {
         let mut state = self.state();
@@ -803,6 +813,23 @@ impl Node {
         state.spaces.insert(name, space);
         self.persist(state)?;
         Ok(summary)
+    }
+
+    /// Forgets a space shared with us: it leaves our list, and so do its keys. The owner's data
+    /// is untouched, and a new grant brings the space back. A space of our own is never
+    /// forgotten here.
+    pub fn forget_shared_space(&self, space: &str) -> Result<(), NodeError> {
+        let _guard = self.write_guard();
+        let me = self.identity.id();
+        let mut state = self.state();
+        let owned = Self::space_mut(&mut state, space)?.is_owned_by(&me);
+        if owned {
+            return Err(NodeError::Invalid(format!(
+                "{space} is one of our own spaces, not a shared one"
+            )));
+        }
+        state.spaces.remove(space);
+        self.persist(state)
     }
 
     pub fn space_readers(&self, space: &str) -> Result<Vec<ReaderDto>, NodeError> {
