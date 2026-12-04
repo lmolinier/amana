@@ -40,7 +40,9 @@ It needs the Android SDK and NDK (Android Studio installs both); `local.properti
 1. Get a pairing code: on the web page, Devices, "Connect a phone" (for your account), or
    `amana remote pair` on the node (for the administrator's own account). It works once and
    lasts 10 minutes.
-2. In the app, Settings, "Connect this phone": paste the code and tap "Connect". The code carries
+2. In the app, Settings, "Connect this phone": tap "Scan the code" and point the camera at the QR
+   code on the web page (the camera permission is asked then; the scan works offline, with no Google
+   services), or paste the text of the code and tap "Connect". The code carries
    the node's address and key: the app talks to that node only. After the node restarts, give
    your passphrase in the same card to unlock the account.
    (By hand, still possible under "Advanced": paste the node's ticket and authorize the key.)

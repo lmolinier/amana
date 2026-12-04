@@ -5,7 +5,7 @@
 #### Added
 
 - **Connect a phone with a pairing code**: the web page (Devices, "Connect a phone") or
-  `amana remote pair` gives a single-use code; pasted in the Android app, it authorizes the phone
+  `amana remote pair` gives a single-use code, shown as a QR code and as text; scanned (or pasted) in the Android app, it authorizes the phone
   for that account and carries the node's key, so the app talks to that node only. No key to copy
   and nothing to type on the node. The app can also unlock the account after a node restart.
   The remote protocol gains `Pair`/`Paired` (appended).

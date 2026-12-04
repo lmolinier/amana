@@ -4,6 +4,7 @@ import { act, api } from '../api.js';
 import { ask, state } from '../store.js';
 import { ago, short } from '../format.js';
 import Icon from '../components/Icon.vue';
+import QrCode from '../components/QrCode.vue';
 
 const devices = ref([]);
 const loaded = ref(false);
@@ -65,11 +66,12 @@ onMounted(load);
   <div class="card">
     <h2>Connect a phone</h2>
     <p class="muted">
-      In the Amana app, choose “Connect”, then paste the code shown here. It works once and
+      In the Amana app, scan this code (Settings, “Scan the code”) or paste the text below it. It works once and
       expires in a few minutes. Whoever holds it can connect a device to {{ state.session.account }},
       so give it only to your own device.
     </p>
     <div v-if="pairing">
+      <div class="qr"><QrCode :text="pairing.token" /></div>
       <textarea class="mono" rows="3" readonly :value="pairing.token" @focus="$event.target.select()"></textarea>
       <div class="muted">Valid until {{ new Date(pairing.expires * 1000).toLocaleTimeString() }}</div>
     </div>

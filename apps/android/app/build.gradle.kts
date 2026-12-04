@@ -47,4 +47,6 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     // Periodic and event-triggered background work for the photo backup.
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    // Scans the pairing QR code (offline, no Google services); asks for the camera when used.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

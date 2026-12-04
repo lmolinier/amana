@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.DocumentsContract
 import android.view.View
+import com.google.zxing.integration.android.IntentIntegrator
 import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -21,6 +22,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     private val photoStatus: TextView = ctx.muted(photos.lastRun)
     private val ticket = ctx.field("amana-peer:…", Config.loadTicket(ctx) ?: "", multiline = true)
     private val key = ctx.text("", 12f, R.color.muted).apply { setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE }
+    private var pairFromScan: (String) -> Unit = {}
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(18), ctx.dp(16), ctx.dp(32)) }
     override val root: View = ScrollView(ctx).apply { addView(column) }
 
@@ -37,8 +39,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         val passphrase = ctx.field("Passphrase").apply {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        val pairNow = ctx.pill("Connect", true) {
-            val text = code.text.toString()
+        fun pairWith(text: String) {
             pairStatus.text = "Connecting…"
             thread {
                 val r = runCatching { val account = Config.pairWith(ctx, text); Node.reset(); account }
@@ -56,6 +57,12 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
                 }
             }
         }
+        pairFromScan = { text -> code.setText(text); pairWith(text) }
+        val scan = ctx.pill("Scan the code", true) {
+            IntentIntegrator(ctx).setPrompt("Scan the pairing code shown on the web page").setBeepEnabled(false)
+                .setOrientationLocked(false).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).initiateScan()
+        }
+        val pairNow = ctx.pill("Connect") { pairWith(code.text.toString()) }
         val unlock = ctx.pill("Unlock") {
             val pass = passphrase.text.toString()
             pairStatus.text = "Unlocking…"
@@ -69,9 +76,9 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         }
         column.addView(ctx.card(
             title("Connect this phone"),
-            note("On the web page, open Devices and choose “Connect a phone” (or run amana remote pair on the node), then paste the code here. It works once."),
+            note("On the web page, open Devices and choose “Connect a phone” (or run amana remote pair on the node), then scan the QR code, or paste the text. It works once."),
             code,
-            LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(pairNow) },
+            LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(scan); addView(pairNow, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = ctx.dp(8) }) },
             ctx.text("After the node restarted", 13f, R.color.muted).apply { setPadding(0, ctx.dp(14), 0, ctx.dp(4)) },
             note("Your account stays locked until you give its passphrase."),
             passphrase,
@@ -155,6 +162,10 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             val k = runCatching { Config.deviceKey(ctx) }
             ctx.runOnUiThread { key.text = k.getOrElse { it.message ?: "error" }; copy.isEnabled = k.isSuccess }
         }
+    }
+
+    override fun onResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        IntentIntegrator.parseActivityResult(requestCode, resultCode, data)?.contents?.let(pairFromScan)
     }
 
     override fun onShow() { photoStatus.text = photos.lastRun.ifEmpty { photoStatus.text.toString() } }
