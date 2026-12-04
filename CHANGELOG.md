@@ -6,7 +6,8 @@
 
 - **The web interface can remove**: a space shared with you (the owner keeps the data), a peer, a
   community (leave it), and, for an administrator, a member of a community (the update the other
-  members import is shown). The control socket can also be set (`socket` in the configuration file).
+  members import is shown); `amana space forget` and `amana community leave` do the first and third
+  from the command line. The control socket can also be set (`socket` in the configuration file).
 - **The data directory is a setting**: `data_dir = "/var/lib/amana"` in the configuration file
   (`~/.config/amana/amanad.toml` or `/etc/amana/amanad.toml`; the file is now also looked for
   there when it is not in the data directory). `amana` reads it too, so it finds the daemon
