@@ -256,15 +256,31 @@ impl Node {
     // ----- Persistence ----------------------------------------------------------------
 
     pub(crate) fn load_maintenance(dir: &Path) -> MaintenanceFile {
-        fs::read(dir.join("state").join(MAINTENANCE_FILE))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        let bytes = match fs::read(dir.join("state").join(MAINTENANCE_FILE)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Default::default(),
+            Err(e) => {
+                tracing::warn!("maintenance state unreadable, starting afresh: {e}");
+                return Default::default();
+            }
+        };
+        serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            tracing::warn!("maintenance state damaged, starting afresh: {e}");
+            Default::default()
+        })
     }
 
     fn save_maintenance(&self, file: &MaintenanceFile) {
-        if let Ok(json) = serde_json::to_vec_pretty(file) {
-            let _ = write_atomic_private(&self.dir().join("state").join(MAINTENANCE_FILE), &json);
+        // Progress of the checks is only a convenience: a failure is reported, not fatal.
+        match serde_json::to_vec_pretty(file) {
+            Ok(json) => {
+                if let Err(e) =
+                    write_atomic_private(&self.dir().join("state").join(MAINTENANCE_FILE), &json)
+                {
+                    tracing::warn!("maintenance state not saved: {e}");
+                }
+            }
+            Err(e) => tracing::warn!("maintenance state not saved: {e}"),
         }
     }
 
@@ -511,17 +527,27 @@ impl Node {
                     delta.corrupt += 1;
                     match target {
                         Target::Local => {
-                            let _ = self.local_chunks.delete(&info.id);
-                            if self.repair_local(&info.id) {
+                            // A chunk that cannot be deleted cannot be repaired either: it is
+                            // reported, not counted as handled.
+                            let deleted = self.local_chunks.delete(&info.id);
+                            if let Err(e) = &deleted {
+                                tracing::warn!("corrupted chunk {} not deleted: {e}", info.id);
+                            }
+                            if deleted.is_ok() && self.repair_local(&info.id) {
                                 delta.repaired += 1;
                             } else {
                                 delta.unrepaired.push(info.id.to_string());
                             }
                         }
-                        Target::Hosted(h) => {
-                            let _ = h.drop_corrupt(&info.id);
-                            delta.hosted_dropped += 1;
-                        }
+                        Target::Hosted(h) => match h.drop_corrupt(&info.id) {
+                            Ok(_) => delta.hosted_dropped += 1,
+                            Err(e) => {
+                                tracing::warn!(
+                                    "corrupted hosted chunk {} not dropped: {e:?}",
+                                    info.id
+                                )
+                            }
+                        },
                     }
                 }
                 resume = Some(Cursor {

@@ -118,6 +118,9 @@ object PhotoSync {
  * name keeps both (`name_<id>.jpg`).
  */
 class PhotoWorker(private val context: Context, params: WorkerParameters) : Worker(context, params) {
+    /** Files left out in this pass because each could not be read or was refused for itself. */
+    private var skipped = 0
+
     private class Item(val id: Long, val added: Long, val name: String, val size: Long, val taken: Long, val album: String, val uri: Uri)
 
     override fun doWork(): Result {
@@ -129,7 +132,8 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             var sent = 0
             sent += pass(node, settings, "images", MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
             if (settings.videos) sent += pass(node, settings, "video", MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-            settings.lastRun = "${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())}: $sent uploaded"
+            settings.lastRun = "${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())}: $sent uploaded" +
+                if (skipped > 0) ", $skipped skipped" else ""
             Result.success()
         } catch (e: AmanaException.Network) {
             settings.lastRun = "waiting for the node: ${e.message}"; Result.retry()
@@ -187,7 +191,14 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                 node.upload(settings.space, "$folder/$name", temp.path)
                 known[folder] = there + (name to temp.length())
                 sent++
+            } catch (e: java.io.IOException) {
+                skipped++ // this file cannot be read here: leave it, and carry on with the others
+            } catch (e: SecurityException) {
+                skipped++
             } finally { temp.delete() }
+            // What the node says (network, not authorized, quota) leaves the pass and the mark as
+            // they are: it is retried later. A file that cannot be read on the phone does not hold
+            // back all that follows.
             settings.setMark(collection, item.added, item.id)
         }
         return sent

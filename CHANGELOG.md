@@ -14,6 +14,12 @@
   phone no longer rebuilds the screen; a photo folder named with a leading dot can no longer land in
   the hidden folders of a space; saving into a read-only space is refused instead of silently lost.
 - The web login throttle no longer remembers every account name it is ever given.
+- Maintenance: a corrupted chunk that cannot be deleted is reported instead of counted as repaired,
+  and the state of the checks is no longer lost without a trace when it cannot be saved or read.
+- Android: photo backup is no longer stopped for good by one file that cannot be read; thumbnails
+  the node did not have yet are asked for again after a few minutes; the caches of thumbnails and
+  pictures are bounded; changing an album starts from what the node has now, so a change made
+  meanwhile from the web interface or another phone is not undone.
 
 ### Security
 
@@ -29,6 +35,9 @@
   family account too, and read the files of any account having a space of the same name. A plugin
   now needs `family_accounts = true` to do that (see `docs/plugins.md`).
 - A plugin's output is read with a limit on the size of a line and a bounded queue.
+- Frames are read into a buffer that grows with what arrives, instead of one allocated from the
+  announced size (up to 4 MiB per stalled stream); the local control socket serves at most 128
+  connections at once; presence proofs, which read a whole chunk, run at most four at a time.
 
 ## Added
 

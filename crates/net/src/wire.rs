@@ -227,14 +227,14 @@ where
     if len > max {
         return Err(NetError::TooLarge);
     }
-    let mut buf = vec![0u8; len];
-    let mut filled = 0;
-    while filled < len {
-        let end = (filled + IO_SLICE).min(len);
-        timeout(stall, reader.read_exact(&mut buf[filled..end]))
+    // The buffer grows with what arrives, not with what the peer announced.
+    let mut buf = Vec::with_capacity(len.min(IO_SLICE));
+    while buf.len() < len {
+        let start = buf.len();
+        buf.resize((start + IO_SLICE).min(len), 0);
+        timeout(stall, reader.read_exact(&mut buf[start..]))
             .await
             .map_err(|_| NetError::Timeout)??;
-        filled = end;
     }
     amana_shared_kernel::canonical::decode(&buf).map_err(|e| NetError::Protocol(e.to_string()))
 }

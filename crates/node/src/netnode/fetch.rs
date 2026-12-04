@@ -208,7 +208,8 @@ impl Node {
     /// serve it again to other peers.
     pub fn pull_space(&self, name: &str) -> Result<PullReport, NodeError> {
         let space = self.space(name)?;
-        let net = self.net_required()?;
+        // Without a network there is nothing to pull from.
+        self.net_required()?;
         let heads_fetched = self.refresh_space(&space);
         // Tree traversal: missing folders are downloaded on demand.
         let ids = self.library.reachable_chunks(&space, false)?;
@@ -221,7 +222,6 @@ impl Node {
             .iter()
             .filter(|id| !self.local_chunks.has(id).unwrap_or(false))
             .count();
-        let _ = net;
         if missing > 0 {
             return Err(NodeError::Network(format!(
                 "{missing} chunk(s) not found among the known peers"

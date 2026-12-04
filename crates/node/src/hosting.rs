@@ -150,6 +150,9 @@ impl Hosted {
         len: u32,
     ) -> Result<Option<amana_crypto::Hash>, BackendError> {
         let internal = |e: &dyn std::fmt::Display| BackendError::Internal(e.to_string());
+        // A chunk is read whole (up to 32 MiB): only a few at a time, the others wait their turn,
+        // so that a burst of challenges cannot fill the memory.
+        let _turn = PROOFS.enter();
         let bytes = match self.chunks.get(id) {
             Ok(bytes) => bytes,
             Err(StorageError::NotFound(_)) => return Ok(None),
@@ -175,6 +178,41 @@ impl Hosted {
         *self.used.lock().expect("quota lock")
     }
 }
+
+/// How many presence proofs are computed at once, for the whole node.
+const MAX_CONCURRENT_PROOFS: usize = 4;
+
+/// Waiting room for the proofs in progress.
+struct ProofGate {
+    running: Mutex<usize>,
+    freed: std::sync::Condvar,
+}
+
+/// A proof in progress: gives its place back when dropped.
+struct ProofTurn<'a>(&'a ProofGate);
+
+impl ProofGate {
+    fn enter(&self) -> ProofTurn<'_> {
+        let mut running = self.running.lock().expect("proof gate lock");
+        while *running >= MAX_CONCURRENT_PROOFS {
+            running = self.freed.wait(running).expect("proof gate lock");
+        }
+        *running += 1;
+        ProofTurn(self)
+    }
+}
+
+impl Drop for ProofTurn<'_> {
+    fn drop(&mut self) {
+        *self.0.running.lock().expect("proof gate lock") -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
+static PROOFS: ProofGate = ProofGate {
+    running: Mutex::new(0),
+    freed: std::sync::Condvar::new(),
+};
 
 /// What this node accepts to host, beyond the default per-member quota.
 #[derive(Clone, Debug, Default)]
@@ -892,5 +930,43 @@ mod tests {
         let hosting = HostingRegistry::open(root, 1_000_000).unwrap();
         let probe = hosting.put_chunk_part(OWNER, id, 9_000, 0, &[]).unwrap();
         assert_eq!(probe.next_offset, 0, "the stale upload was cleaned up");
+    }
+}
+
+#[cfg(test)]
+mod proof_gate_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    /// However many challenges arrive, only a few proofs are computed (and so held in memory) at once.
+    #[test]
+    fn only_a_few_proofs_run_at_once_and_all_of_them_do_run() {
+        static GATE: ProofGate = ProofGate {
+            running: Mutex::new(0),
+            freed: std::sync::Condvar::new(),
+        };
+        let now = Arc::new(AtomicUsize::new(0));
+        let most = Arc::new(AtomicUsize::new(0));
+        let done = Arc::new(AtomicUsize::new(0));
+        let threads: Vec<_> = (0..24)
+            .map(|_| {
+                let (now, most, done) = (now.clone(), most.clone(), done.clone());
+                std::thread::spawn(move || {
+                    let _turn = GATE.enter();
+                    let here = now.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(here, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                    done.fetch_add(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(done.load(Ordering::SeqCst), 24);
+        assert!(most.load(Ordering::SeqCst) <= MAX_CONCURRENT_PROOFS);
+        assert!(most.load(Ordering::SeqCst) > 1, "they do run side by side");
     }
 }

@@ -225,9 +225,13 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         val hashes = selected.toList()
         val options = albums.map { a ->
             a.name to {
-                val merged = a.items + hashes.filter { it !in a.items }
                 selected.clear()
-                change { c -> Library.save(ctx, c, s, a.copy(items = merged, cover = a.cover ?: merged.firstOrNull())) }
+                change { c ->
+                    Library.update(ctx, c, s, a.id) { fresh ->
+                        val merged = fresh.items + hashes.filter { it !in fresh.items }
+                        fresh.copy(items = merged, cover = fresh.cover ?: merged.firstOrNull())
+                    }
+                }
             }
         } + ("New album…" to { newAlbum(hashes) })
         ctx.menu("Add to album", options)
@@ -238,14 +242,18 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         val a = album ?: return
         val gone = selected.toSet()
         selected.clear()
-        val rest = a.items.filter { it !in gone }
-        change { c -> Library.save(ctx, c, s, a.copy(items = rest, cover = if (a.cover in gone) rest.firstOrNull() else a.cover)) }
+        change { c ->
+            Library.update(ctx, c, s, a.id) { fresh ->
+                val rest = fresh.items.filter { it !in gone }
+                fresh.copy(items = rest, cover = if (fresh.cover in gone) rest.firstOrNull() else fresh.cover)
+            }
+        }
     }
 
     private fun albumMenu(a: Album) {
         val s = space ?: return
         ctx.menu(a.name, listOf(
-            "Rename" to { ctx.askText("Rename album", a.name, "Rename") { n -> change { c -> Library.save(ctx, c, s, a.copy(name = n)) } } },
+            "Rename" to { ctx.askText("Rename album", a.name, "Rename") { n -> change { c -> Library.update(ctx, c, s, a.id) { it.copy(name = n) } } } },
             "Delete album" to {
                 ctx.confirm("Delete \"${a.name}\"?", "The pictures stay in the space.", "Delete") {
                     view = "albums"; change { c -> Library.delete(c, s, a) }

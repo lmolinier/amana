@@ -110,10 +110,19 @@ pub(crate) async fn read_frame(
     if len > max {
         return Err(NetError::TooLarge);
     }
-    let mut buf = vec![0u8; len];
-    read_exact(recv, &mut buf, stall).await?;
+    // The buffer grows with what arrives: a peer that announces 4 MiB and sends nothing holds
+    // one slice of memory, not the whole frame.
+    let mut buf = Vec::with_capacity(len.min(FRAME_SLICE));
+    while buf.len() < len {
+        let start = buf.len();
+        buf.resize((start + FRAME_SLICE).min(len), 0);
+        read_exact(recv, &mut buf[start..], stall).await?;
+    }
     Ok(buf)
 }
+
+/// What is read, and allocated, at a time while a frame arrives.
+const FRAME_SLICE: usize = 64 * 1024;
 
 async fn read_flag(recv: &mut RecvStream, stall: Duration) -> Result<bool, NetError> {
     let mut b = [0u8; 1];

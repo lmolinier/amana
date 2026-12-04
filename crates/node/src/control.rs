@@ -13,7 +13,7 @@ use std::{
     os::unix::net::{UnixListener, UnixStream},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
     thread,
@@ -626,17 +626,29 @@ pub fn bind_socket(path: &Path) -> io::Result<UnixListener> {
     UnixListener::bind(path)
 }
 
+/// Most connections served at once on the control socket.
+const MAX_CONNECTIONS: usize = 128;
+
 /// Serves requests until `shutdown` becomes `true` (or a client sends `Stop`).
 pub fn serve(node: Arc<Node>, listener: UnixListener, shutdown: Arc<AtomicBool>) -> io::Result<()> {
     listener.set_nonblocking(true)?;
+    let open = Arc::new(AtomicUsize::new(0));
     while !shutdown.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, _)) => {
+                // Each connection has a thread: beyond a reasonable number, the newcomer is
+                // turned away (a client tries again) instead of starting yet another.
+                if open.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+                    continue;
+                }
                 stream.set_nonblocking(false)?;
                 stream.set_read_timeout(Some(CONNECTION_IDLE))?;
                 let (node, shutdown) = (node.clone(), shutdown.clone());
+                open.fetch_add(1, Ordering::SeqCst);
+                let open = open.clone();
                 thread::spawn(move || {
                     let _ = serve_connection(&node, stream, &shutdown);
+                    open.fetch_sub(1, Ordering::SeqCst);
                 });
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {

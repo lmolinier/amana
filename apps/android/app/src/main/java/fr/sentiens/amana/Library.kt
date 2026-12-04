@@ -66,19 +66,31 @@ object Library {
     fun albums(ctx: Context, c: AmanaClient, space: String): List<Album> {
         val files = try { c.list(space, ALBUMS) } catch (e: AmanaException.NotFound) { return emptyList() }
         return files.filter { !it.isDir && it.name.endsWith(".json") }.mapNotNull { f ->
-            runCatching {
-                val json = JSONObject(String(read(ctx, c, space, "$ALBUMS/${f.name}")))
-                val items = json.optJSONArray("items") ?: JSONArray()
-                Album(
-                    f.name.removeSuffix(".json"),
-                    json.optString("name", "").ifEmpty { "Untitled" }.takeUnless { json.isNull("name") } ?: "Untitled",
-                    json.optLong("created"),
-                    json.optString("cover").takeIf { it.isNotEmpty() && !json.isNull("cover") },
-                    // As the web does: what is not a string is ignored, the album is kept.
-                    (0 until items.length()).mapNotNull { items.optString(it, "").takeIf { s -> s.isNotEmpty() } },
-                )
-            }.getOrNull()
+            runCatching { parse(f.name.removeSuffix(".json"), read(ctx, c, space, "$ALBUMS/${f.name}")) }.getOrNull()
         }.sortedBy { it.name.lowercase() }
+    }
+
+    private fun parse(id: String, bytes: ByteArray): Album {
+        val json = JSONObject(String(bytes))
+        val items = json.optJSONArray("items") ?: JSONArray()
+        return Album(
+            id,
+            if (json.isNull("name")) "Untitled" else json.optString("name", "").ifEmpty { "Untitled" },
+            json.optLong("created"),
+            json.optString("cover").takeIf { it.isNotEmpty() && !json.isNull("cover") },
+            // As the web does: what is not a string is ignored, the album is kept.
+            (0 until items.length()).mapNotNull { items.optString(it, "").takeIf { s -> s.isNotEmpty() } },
+        )
+    }
+
+    /**
+     * Changes an album from what the node has *now*, not from what the screen showed: the web
+     * interface or another phone may have changed it since, and writing back a stale copy would
+     * undo their change. (Two changes at the very same moment can still cross.)
+     */
+    fun update(ctx: Context, c: AmanaClient, space: String, id: String, change: (Album) -> Album) {
+        val fresh = parse(id, read(ctx, c, space, "$ALBUMS/$id.json"))
+        save(ctx, c, space, change(fresh))
     }
 
     fun save(ctx: Context, c: AmanaClient, space: String, album: Album) {
@@ -112,17 +124,19 @@ object Thumbs {
     private val mem = object : LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 8 / 1024).toInt()) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
     }
-    private val missing: MutableSet<String> = Collections.synchronizedSet(HashSet())
+    /** Thumbnails the node did not have, and when it was asked: it makes them later, so ask again after a while. */
+    private val missing: MutableMap<String, Long> = Collections.synchronizedMap(HashMap())
+    private const val RETRY_MISSING_MS = 5 * 60 * 1000L
     private val pool = Executors.newFixedThreadPool(4)
 
-    fun forget(space: String) = missing.removeAll { it.startsWith("$space/") }
+    fun forget(space: String) { missing.keys.removeAll { it.startsWith("$space/") } }
 
     fun load(ctx: Context, space: String, stem: String, into: ImageView, placeholder: Drawable?) {
         val key = "$space/$stem"
         into.tag = key
         mem.get(key)?.let { into.setImageBitmap(it); return }
         into.setImageDrawable(placeholder)
-        if (key in missing) return
+        if (missing[key]?.let { System.currentTimeMillis() - it < RETRY_MISSING_MS } == true) return
         val app = ctx.applicationContext
         pool.execute {
             val bitmap = fetch(app, space, stem, key)
@@ -134,6 +148,7 @@ object Thumbs {
         val file = File(ctx.cacheDir, "thumbs/${space.replace('/', '_')}/$stem.jpg")
         if (!file.exists()) {
             file.parentFile?.mkdirs()
+            trimThumbsSometimes(File(ctx.cacheDir, "thumbs"))
             // The same thumbnail can be asked for by the grid, an album and the viewer at once:
             // each download has its own file, and the first to finish wins.
             val part = File.createTempFile(".$stem", ".part", file.parentFile)
@@ -141,13 +156,14 @@ object Thumbs {
                 Node.client(ctx).download(space, "$THUMBNAILS/$stem.jpg", part.path)
                 if (!part.renameTo(file)) part.delete()
             } catch (e: AmanaException.NotFound) {
-                part.delete(); missing.add(key); return null
+                part.delete(); missing[key] = System.currentTimeMillis(); return null
             } catch (e: Exception) {
                 part.delete(); return null
             }
         }
         val bitmap = BitmapFactory.decodeFile(file.path)
         if (bitmap == null) file.delete() // damaged: fetched again next time
+        else file.setLastModified(System.currentTimeMillis()) // used just now: kept longest
         return bitmap?.also { mem.put(key, it) }
     }
 
@@ -171,10 +187,22 @@ object Thumbs {
         return if (turn == 0f) bitmap else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(turn) }, true)
     }
 
-    /** Keeps the cache of full-size pictures to about 200 MB. */
-    private fun trimOriginals(dir: File) {
-        val files = dir.listFiles()?.filter { !it.name.endsWith(".part") }?.sortedByDescending { it.lastModified() } ?: return
+    private fun trimOriginals(dir: File) = trim(dir, 200L * 1024 * 1024)
+
+    @Volatile private var lastTrim = 0L
+
+    /** At most once a minute: walking the folder at each download would cost more than it saves. */
+    private fun trimThumbsSometimes(dir: File) {
+        val now = System.currentTimeMillis()
+        if (now - lastTrim < 60_000) return
+        lastTrim = now
+        trim(dir, 100L * 1024 * 1024)
+    }
+
+    /** Keeps what is under `dir` (a cache, one level of folders at most) within `max` bytes: the least recently used go first. */
+    private fun trim(dir: File, max: Long) {
+        val files = dir.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.sortedByDescending { it.lastModified() }.toList()
         var total = 0L
-        files.forEach { total += it.length(); if (total > 200L * 1024 * 1024) it.delete() }
+        files.forEach { total += it.length(); if (total > max) it.delete() }
     }
 }
