@@ -151,6 +151,16 @@ pub struct HostGc {
     pub error: Option<String>,
 }
 
+/// What deleting a space removed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteSpaceReport {
+    pub space: String,
+    /// Chunks removed from this node.
+    pub local_chunks: usize,
+    /// What each host was asked to forget (`error`: it could not be, or not completely).
+    pub hosts: Vec<HostGc>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GcReport {
     pub dry_run: bool,
@@ -759,6 +769,102 @@ impl Node {
                 .add(&hosted.chunks.stats().map_err(storage_err)?);
         }
         Ok(info)
+    }
+
+    // ----- Deleting a space ----------------------------------------------------------
+
+    /// Deletes one of **our** spaces and everything that belongs to it: its entry (and the keys),
+    /// its versions, its chunks (those another space does not share), then, at every reachable
+    /// host, its versions and its chunks. A host that cannot be reached keeps what it holds: it
+    /// is named in the report, and `gc --hosted` removes the chunks later. Readers keep a space
+    /// that no longer has any content (they remove it themselves).
+    ///
+    /// `confirm` repeats the name.
+    pub fn delete_space(&self, name: &str, confirm: &str) -> Result<DeleteSpaceReport, NodeError> {
+        if confirm != name {
+            return Err(NodeError::Invalid(
+                "repeat the space's name to confirm its deletion".into(),
+            ));
+        }
+        if Handle::try_current().is_ok() {
+            return Err(NodeError::Invalid(
+                "deletion impossible from the network runtime".into(),
+            ));
+        }
+        let me = self.identity.id();
+        let (space_id, local_chunks) = {
+            let _writers = self.write_guard();
+            let mut state = self.state();
+            let space = state
+                .spaces
+                .get(name)
+                .ok_or_else(|| NodeError::NoSuchSpace(name.to_string()))?
+                .clone();
+            if !space.is_owned_by(&me) {
+                return Err(NodeError::Invalid(format!(
+                    "{name} is a space shared with us: forget it instead"
+                )));
+            }
+            let library = Library::new(
+                self.local_chunks.clone() as Arc<dyn ChunkStore>,
+                self.heads.clone() as Arc<dyn amana_library::HeadStore>,
+                self.clock.clone(),
+                ChunkingConfig::default(),
+            );
+            // Everything the space ever referenced, minus what other spaces still use.
+            let mut doomed: HashSet<ChunkId> = library
+                .reachable_chunks_lenient(&space, true)
+                .map_err(|e| NodeError::Invalid(format!("the space cannot be traversed: {e}")))?
+                .into_iter()
+                .collect();
+            for (other_name, other) in &state.spaces {
+                if other_name == name {
+                    continue;
+                }
+                let used = library.reachable_chunks_lenient(other, true).map_err(|e| {
+                    NodeError::Invalid(format!(
+                        "nothing was deleted: space {other_name} cannot be traversed ({e})"
+                    ))
+                })?;
+                for id in used {
+                    doomed.remove(&id);
+                }
+            }
+            state.spaces.remove(name);
+            self.persist(state)?;
+            // The versions go with the entry: they would bring the space back at the next start.
+            self.heads
+                .remove_space(&space.id())
+                .map_err(|e| NodeError::Corrupted(format!("versions of {name}: {e}")))?;
+            let mut deleted = 0;
+            for id in &doomed {
+                if self.local_chunks.delete(id).is_ok() {
+                    deleted += 1;
+                }
+            }
+            self.local_chunks.flush();
+            (space.id(), deleted)
+        };
+
+        let heads = self.drop_space_on_hosts(space_id);
+        let gc = self.gc_now(GcOptions {
+            hosted: true,
+            ..GcOptions::default()
+        })?;
+        Ok(DeleteSpaceReport {
+            space: name.to_string(),
+            local_chunks,
+            hosts: gc
+                .hosts
+                .into_iter()
+                .map(|mut host| {
+                    if let Some((_, Some(error))) = heads.iter().find(|(h, _)| *h == host.host) {
+                        host.error.get_or_insert_with(|| error.clone());
+                    }
+                    host
+                })
+                .collect(),
+        })
     }
 
     // ----- Orphan garbage collection --------------------------------------------------

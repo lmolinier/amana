@@ -171,6 +171,15 @@ impl Backend for NodeBackend {
             .drop_chunks(ids)
     }
 
+    fn drop_space(&self, owner: &MemberId, space: &SpaceId) -> Result<(), BackendError> {
+        self.node()?
+            .hosting
+            .hosted(&owner.to_string())?
+            .heads
+            .remove_space(space)
+            .map_err(internal)
+    }
+
     fn prove_chunk(
         &self,
         owner: &MemberId,

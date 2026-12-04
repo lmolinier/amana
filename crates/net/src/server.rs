@@ -81,6 +81,16 @@ pub fn handle_request(backend: &dyn Backend, access: &PeerAccess, request: Reque
                 .unwrap_or_else(Into::into)
         }
 
+        Request::DropSpace { space } => {
+            if !access.can_host() {
+                return denied("hosting");
+            }
+            backend
+                .drop_space(&access.member, &space)
+                .map(|()| Response::Dropped(0))
+                .unwrap_or_else(Into::into)
+        }
+
         Request::DropChunks { ids } => {
             if !access.can_host() {
                 return denied("hosting");

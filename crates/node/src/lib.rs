@@ -54,8 +54,8 @@ pub use hooks::{FileEvent, Hook};
 pub use hosting::DEFAULT_HOSTING_QUOTA;
 pub use limits::{LimitsInfo, TimeSource};
 pub use maintenance::{
-    GcOptions, GcReport, HostGc, MaintenanceOptions, MaintenanceStatus, PackInfo, PackSummary,
-    ScrubStatus, StorageSummary, DEFAULT_GC_GRACE,
+    DeleteSpaceReport, GcOptions, GcReport, HostGc, MaintenanceOptions, MaintenanceStatus,
+    PackInfo, PackSummary, ScrubStatus, StorageSummary, DEFAULT_GC_GRACE,
 };
 pub use netnode::NetOptions;
 pub use node::Node;

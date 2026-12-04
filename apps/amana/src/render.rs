@@ -432,6 +432,24 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                 );
             }
         }
+        Reply::SpaceDeleted(d) => {
+            o!(
+                out,
+                "Space {} deleted: {} chunk(s) removed here.",
+                d.space,
+                d.local_chunks
+            );
+            for h in &d.hosts {
+                match &h.error {
+                    Some(e) => o!(
+                        out,
+                        "  host {}: could not be fully cleaned ({e}); `amana gc --hosted` will finish later",
+                        h.host
+                    ),
+                    None => o!(out, "  host {}: {} chunk(s) removed", h.host, h.dropped),
+                }
+            }
+        }
         Reply::Gc(g) => {
             o!(
                 out,

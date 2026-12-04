@@ -456,6 +456,10 @@ pub(crate) fn to_request(command: &Command) -> Request {
         Command::Community(CommunityCommand::Leave { community }) => Request::CommunityLeave {
             community: community.clone(),
         },
+        Command::Space(SpaceCommand::Delete { space, confirm }) => Request::SpaceDelete {
+            space: space.clone(),
+            confirm: confirm.clone().unwrap_or_default(),
+        },
         Command::Space(SpaceCommand::Forget { space }) => Request::SpaceForget {
             space: space.clone(),
         },

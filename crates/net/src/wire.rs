@@ -111,6 +111,11 @@ pub enum Request {
         offset: u64,
         len: u32,
     },
+    /// Asks the host to forget the versions of a space it hosts **for us** (the space was
+    /// deleted). Appended last: the wire format is positional. (Hosts only.)
+    DropSpace {
+        space: SpaceId,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

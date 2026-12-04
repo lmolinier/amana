@@ -138,6 +138,12 @@ pub enum Request {
         space: String,
         member: String,
     },
+    /// Deletes one of our spaces and all its data, here and at the hosts (`confirm` repeats the
+    /// name).
+    SpaceDelete {
+        space: String,
+        confirm: String,
+    },
     /// Forgets a space shared with us (never one of our own).
     SpaceForget {
         space: String,
@@ -298,6 +304,7 @@ pub enum Reply {
     Retention(crate::retention::RetentionInfo),
     Maintenance(crate::maintenance::MaintenanceStatus),
     Gc(crate::maintenance::GcReport),
+    SpaceDeleted(crate::maintenance::DeleteSpaceReport),
     Audit(crate::audit::AuditReport),
     Limits(crate::limits::LimitsInfo),
     Status(StatusInfo),
@@ -463,6 +470,9 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
         Request::CommunityLeave { community } => {
             node.community_leave(&community)?;
             Reply::Done
+        }
+        Request::SpaceDelete { space, confirm } => {
+            Reply::SpaceDeleted(node.delete_space(&space, &confirm)?)
         }
         Request::SpaceForget { space } => {
             node.forget_shared_space(&space)?;

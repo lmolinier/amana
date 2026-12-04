@@ -136,6 +136,30 @@ impl Node {
         })
     }
 
+    /// Asks every reachable host to forget the versions of a deleted space. One entry per host:
+    /// its label and the error, if it could not be asked.
+    pub(crate) fn drop_space_on_hosts(&self, space: SpaceId) -> Vec<(String, Option<String>)> {
+        let Some(net) = self.net() else {
+            return Vec::new();
+        };
+        if Handle::try_current().is_ok() {
+            return Vec::new();
+        }
+        net.handle().block_on(async {
+            let (peers, _) = self.connect_known(&net, true).await;
+            let mut out = Vec::new();
+            for peer in peers.into_iter().filter(|p| p.access().can_host()) {
+                let error = match timeout(CONTROL_TIMEOUT, peer.drop_space(space)).await {
+                    Ok(Ok(())) => None,
+                    Ok(Err(e)) => Some(e.to_string()),
+                    Err(_) => Some("timed out".to_string()),
+                };
+                out.push((peer.access().member.short(), error));
+            }
+            out
+        })
+    }
+
     /// Asks a host to forget `ids` (in batches).
     pub(crate) fn drop_on_host(&self, peer: &Peer, ids: &[ChunkId]) -> Result<usize, String> {
         let net = self.net().ok_or("network stopped")?;

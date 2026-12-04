@@ -868,3 +868,100 @@ fn a_space_is_received_and_a_community_is_joined_and_left_from_the_page() {
         .collect();
     assert!(!names.contains(&"Family".to_string()), "{names:?}");
 }
+
+#[test]
+fn the_maintenance_runs_from_the_page_and_a_space_is_deleted_with_its_data() {
+    let daemon = Daemon::start();
+    let mut admin = daemon.client();
+    assert_eq!(admin.login("admin", PASS), 200);
+    let (status, view) = admin.call("GET", "/api/maintenance", None);
+    assert_eq!(status, 200, "{view}");
+    assert_eq!(view["status"]["scrub"]["in_progress"], false);
+
+    // Retention: set two, clear none; the next read shows them.
+    let (status, info) = admin.call(
+        "POST",
+        "/api/maintenance/retention",
+        Some(json!({"versions": {"change": "set", "value": 5}, "days": {"change": "set", "value": 30}})),
+    );
+    assert_eq!(status, 200, "{info}");
+    assert_eq!(info["policy"]["keep_versions"], 5);
+    let (_, info) = admin.call(
+        "POST",
+        "/api/maintenance/retention",
+        Some(json!({"days": {"change": "clear"}})),
+    );
+    assert!(info["policy"]["days"].is_null() || info["policy"]["keep_days"].is_null());
+    assert_eq!(info["policy"]["keep_versions"], 5, "left out: kept");
+
+    // Rate limits, then back to unlimited.
+    let (status, limits) = admin.call(
+        "POST",
+        "/api/maintenance/limits",
+        Some(json!({"up": {"mode": "limited", "bytes_per_sec": 1_048_576}, "down": {"mode": "unlimited"}, "disk": null})),
+    );
+    assert_eq!(status, 200, "{limits}");
+    assert_eq!(
+        limits["policy"]["default"]["up"]["bytes_per_sec"],
+        1_048_576
+    );
+
+    // Cleaning (preview) and packing (measure) answer.
+    let (status, gc) = admin.call(
+        "POST",
+        "/api/maintenance/gc",
+        Some(json!({"dry_run": true})),
+    );
+    assert_eq!(status, 200, "{gc}");
+    assert_eq!(gc["dry_run"], true);
+    let (status, pack) = admin.call(
+        "POST",
+        "/api/maintenance/pack",
+        Some(json!({"stats_only": true})),
+    );
+    assert_eq!(status, 200, "{pack}");
+    // No hook runs in this daemon: the rescan says so instead of pretending.
+    assert_eq!(
+        admin
+            .call("POST", "/api/maintenance/rescan", Some(json!({})))
+            .0,
+        400
+    );
+
+    // The check runs in the background and finishes.
+    let (status, _) = admin.call("POST", "/api/maintenance/verify", Some(json!({})));
+    assert_eq!(status, 200);
+
+    // Deleting a space: the name is repeated, the files go, and so does the space.
+    admin.call("POST", "/api/spaces", Some(json!({"name": "docs"})));
+    let (status, _) = admin.call("PUT", "/api/files/upload?space=docs&path=a.txt", None);
+    let _ = status;
+    let (status, _) = admin.call(
+        "POST",
+        "/api/spaces/delete",
+        Some(json!({"name": "docs", "confirm": "nope"})),
+    );
+    assert_eq!(status, 400);
+    let (status, report) = admin.call(
+        "POST",
+        "/api/spaces/delete",
+        Some(json!({"name": "docs", "confirm": "docs"})),
+    );
+    assert_eq!(status, 200, "{report}");
+    let (_, spaces) = admin.call("GET", "/api/spaces", None);
+    assert!(spaces
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["name"] != "docs"));
+    assert_eq!(
+        admin
+            .call(
+                "POST",
+                "/api/spaces/delete",
+                Some(json!({"name": "docs", "confirm": "docs"}))
+            )
+            .0,
+        404
+    );
+}

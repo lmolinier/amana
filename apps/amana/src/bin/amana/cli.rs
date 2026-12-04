@@ -502,6 +502,13 @@ pub(crate) enum SpaceCommand {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Delete one of your spaces and ALL ITS DATA, here and at the hosts. Repeat the name with
+    /// --confirm.
+    Delete {
+        space: String,
+        #[arg(long)]
+        confirm: Option<String>,
+    },
     /// Forget a space shared with you (its owner keeps the data; never one of your own).
     Forget { space: String },
     /// Download a full local copy of a shared space (and serve it to others again).

@@ -4,6 +4,13 @@
 
 #### Added
 
+- **Deleting a space deletes everything**: `amana space delete <space> --confirm <space>` (and
+  *Delete space* in the web interface) removes the space, its versions and its data here, then at
+  every reachable host (its versions and chunks, through a new `DropSpace` request, appended to the
+  host protocol: older hosts keep the data until `amana gc --hosted`). What another of your spaces
+  shares is kept. A host that could not be reached is named.
+- **Maintenance in the web interface** (new *Maintenance* page): integrity check, cleaning (with
+  preview and hosts), packing, retention, speeds and time windows.
 - **The web interface does the whole life of a space and a community**: it shows your identity and
   accepts a grant (Receive a space), downloads a full copy of a shared space, adds a peer (ticket or
   member), joins a community, admits someone (after checking their fingerprint), and exports or

@@ -811,6 +811,14 @@ impl Peer {
         }
     }
 
+    /// Asks this host to forget the versions of a deleted space.
+    pub async fn drop_space(&self, space: SpaceId) -> Result<(), NetError> {
+        match self.call(Request::DropSpace { space }).await? {
+            Response::Dropped(_) => Ok(()),
+            other => unexpected(other),
+        }
+    }
+
     /// Challenges a host: does it hold **right now** the bytes `[offset, offset+len)` of this chunk?
     /// Returns its proof (to compare with [`crate::challenge_proof`]) or `None` if it does not.
     pub async fn challenge(

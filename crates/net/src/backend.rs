@@ -66,6 +66,11 @@ pub trait Backend: Send + Sync + 'static {
     /// Forgets these chunks hosted for `owner`. Returns how many were removed.
     fn drop_hosted(&self, owner: &MemberId, ids: &[ChunkId]) -> Result<usize, BackendError>;
 
+    /// Forgets the versions of a space hosted for `owner` (the space was deleted).
+    fn drop_space(&self, _owner: &MemberId, _space: &SpaceId) -> Result<(), BackendError> {
+        Ok(())
+    }
+
     /// Presence proof of a chunk hosted for `owner`: see [`crate::challenge_proof`].
     ///
     /// `None` if the chunk is not hosted, or if it is corrupted on disk (the host then deletes

@@ -10,11 +10,13 @@ import Shares from './views/Shares.vue';
 import Devices from './views/Devices.vue';
 import Network from './views/Network.vue';
 import Admin from './views/Admin.vue';
+import Maintenance from './views/Maintenance.vue';
 
 const MANAGE = [
   { id: 'shares', name: 'Shares', icon: 'share', component: Shares },
   { id: 'devices', name: 'Devices', icon: 'devices', component: Devices },
   { id: 'network', name: 'Network & community', icon: 'network', component: Network },
+  { id: 'maintenance', name: 'Maintenance', icon: 'wrench', component: Maintenance },
   { id: 'admin', name: 'Accounts', icon: 'users', component: Admin, admin: true },
 ];
 

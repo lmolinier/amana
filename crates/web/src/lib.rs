@@ -145,6 +145,7 @@ mod admin;
 mod auth;
 mod error;
 mod files;
+mod maintenance;
 mod shares;
 mod state;
 
@@ -152,6 +153,7 @@ use admin::*;
 use auth::*;
 use error::*;
 use files::*;
+use maintenance::*;
 use shares::*;
 use state::*;
 
@@ -202,6 +204,15 @@ fn router(app: Shared) -> Router {
         .route("/api/shares/accounts/remove", post(unshare_accounts))
         .route("/api/shares/member", post(share_with_member))
         .route("/api/shares/revoke", post(revoke_reader))
+        .route("/api/spaces/delete", post(delete_space))
+        .route("/api/maintenance", get(maintenance))
+        .route("/api/maintenance/verify", post(verify))
+        .route("/api/maintenance/gc", post(gc))
+        .route("/api/maintenance/pack", post(pack))
+        .route("/api/maintenance/rescan", post(rescan))
+        .route("/api/maintenance/retention", post(set_retention))
+        .route("/api/maintenance/limits", post(set_limits))
+        .route("/api/maintenance/limits/remove", post(remove_limit_window))
         .route("/api/shares/forget", post(forget_space))
         .route("/api/shares/accept", post(accept_grant))
         .route("/api/shares/pull", post(pull_space))

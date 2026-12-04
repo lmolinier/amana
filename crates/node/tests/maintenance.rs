@@ -394,6 +394,52 @@ fn gc_can_ask_hosts_to_forget_orphans_but_only_on_request() {
 }
 
 #[test]
+fn deleting_a_space_removes_it_here_and_at_the_hosts_but_keeps_what_another_space_shares() {
+    let rt = Runtime::new().unwrap();
+    let (alice, bob) = world(&rt, true);
+    let alice_id = alice.node.identity_info().unwrap().member_id;
+    // A second space with the same content as one file of "docs": its chunks are shared.
+    alice.node.create_space("copy").unwrap();
+    alice
+        .node
+        .add_file("copy", "f0.bin", random(300_000, 2).as_slice())
+        .unwrap();
+    alice.node.sync_now().unwrap();
+    let hosted_before = hosted_chunks(&bob.node).len();
+    assert!(hosted_before > 0);
+    let heads_at_host = bob.node.dir().join("hosted").join(&alice_id).join("heads");
+    assert!(fs::read_dir(&heads_at_host).unwrap().count() > 0);
+
+    // The name must be repeated, and a space shared with us is not deleted this way.
+    assert!(alice.node.delete_space("docs", "nope").is_err());
+
+    let report = alice.node.delete_space("docs", "docs").unwrap();
+    assert!(report.local_chunks > 0, "{report:?}");
+    assert_eq!(report.hosts.len(), 1);
+    assert!(report.hosts[0].error.is_none(), "{report:?}");
+    assert!(alice.node.spaces().iter().all(|s| s.name != "docs"));
+    // The other space still reads, so what it shares was kept, here and at the host.
+    let mut out = Vec::new();
+    alice.node.read_file("copy", "f0.bin", &mut out).unwrap();
+    assert_eq!(out, random(300_000, 2));
+    let hosted_after = hosted_chunks(&bob.node).len();
+    assert!(
+        hosted_after < hosted_before,
+        "{hosted_after} / {hosted_before}"
+    );
+    let audit = alice.node.audit_now(10_000).unwrap();
+    assert_eq!(
+        audit.hosts[0].missing + audit.hosts[0].corrupt,
+        0,
+        "{audit:?}"
+    );
+    // Only the remaining space's versions are left at the host.
+    assert_eq!(fs::read_dir(&heads_at_host).unwrap().count(), 1);
+    // Deleted twice: it is gone.
+    assert!(alice.node.delete_space("docs", "docs").is_err());
+}
+
+#[test]
 fn an_interrupted_scrub_resumes_where_it_stopped_after_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let total;

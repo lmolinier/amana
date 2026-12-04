@@ -88,6 +88,18 @@ async function createSpace() {
   if (created) { space.value = created.name; path.value = ''; await loadSpaces(); }
 }
 
+async function deleteSpace() {
+  const name = space.value;
+  const typed = await askText(`Delete the space “${name}” and ALL its files?`, '', 'Delete', `type ${name} to confirm`);
+  if (typed == null) return;
+  const r = await act(() => api('POST', '/api/spaces/delete', { name, confirm: typed.trim() }));
+  if (!r) return;
+  const failed = r.hosts.filter((h) => h.error).length;
+  toast(failed ? `Space deleted here; ${failed} host(s) could not be cleaned (run the garbage collection with hosts later)` : 'Space deleted, here and at the hosts');
+  space.value = null; path.value = '';
+  await loadSpaces();
+}
+
 async function upload(fileList) {
   const files = [...fileList];
   if (!files.length) return;
@@ -180,6 +192,7 @@ onBeforeUnmount(() => {
           <input v-model="filter" type="text" placeholder="Filter this folder">
         </div>
         <template v-if="writable">
+          <button class="btn danger" @click="deleteSpace"><Icon name="trash" :size="18" /> Delete space</button>
           <button class="btn" @click="mkdir"><Icon name="folder-plus" :size="18" /> New folder</button>
           <button class="btn primary" @click="fileInput.click()"><Icon name="upload" :size="18" /> Upload</button>
           <input ref="fileInput" type="file" multiple style="display:none" @change="upload($event.target.files); $event.target.value = ''">

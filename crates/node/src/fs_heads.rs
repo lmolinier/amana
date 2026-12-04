@@ -50,6 +50,14 @@ impl FsHeadStore {
         Ok(out)
     }
 
+    /// Deletes every version of a space held here.
+    pub fn remove_space(&self, space: &SpaceId) -> io::Result<()> {
+        match fs::remove_dir_all(self.space_dir(space)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
     fn space_dir(&self, space: &SpaceId) -> PathBuf {
         self.root.join(space.to_string())
     }
