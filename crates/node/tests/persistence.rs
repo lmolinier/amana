@@ -372,3 +372,34 @@ fn a_state_file_from_the_previous_format_is_migrated() {
     assert_eq!(node.spaces()[0].name, "old");
     node.add_file("old", "a.txt", &b"ok"[..]).unwrap();
 }
+
+/// Changes made at the same time from several threads are all on disk afterwards: the state is
+/// written without holding the lock that readers need, and no write may undo a later one.
+#[test]
+fn changes_made_at_the_same_time_are_all_on_disk_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let (node, _) = init(dir.path());
+    let node = std::sync::Arc::new(node);
+    let threads: Vec<_> = (0..8)
+        .map(|t| {
+            let node = node.clone();
+            std::thread::spawn(move || {
+                for i in 0..5 {
+                    node.create_space(&format!("space-{t}-{i}")).unwrap();
+                    // Readers are not held up by the writes.
+                    assert!(!node.spaces().is_empty());
+                }
+            })
+        })
+        .collect();
+    for t in threads {
+        t.join().unwrap();
+    }
+    assert_eq!(node.spaces().len(), 40);
+    drop(node);
+
+    let reopened = Node::open(dir.path(), PASS).unwrap();
+    let mut names: Vec<String> = reopened.spaces().into_iter().map(|s| s.name).collect();
+    names.sort();
+    assert_eq!(names.len(), 40, "every change was written");
+}

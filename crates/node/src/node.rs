@@ -110,6 +110,10 @@ pub struct Node {
     pub(crate) identity: MemberIdentity,
     state_key: SymmetricKey,
     pub(crate) state: Mutex<State>,
+    /// Numbers the states handed to `persist` (taken under the state lock, so in the order of the
+    /// changes), and the number of the last one on disk: see `persist`.
+    persist_seq: std::sync::atomic::AtomicU64,
+    persisted: Mutex<u64>,
     /// Serializes writes: one writer per space, hence no internal conflict.
     write_lock: Mutex<()>,
     pub(crate) heads: Arc<FsHeadStore>,
@@ -282,6 +286,8 @@ impl Node {
             identity,
             state_key,
             state: Mutex::new(state),
+            persist_seq: std::sync::atomic::AtomicU64::new(0),
+            persisted: Mutex::new(0),
             write_lock: Mutex::new(()),
             heads,
             library,
@@ -350,7 +356,7 @@ impl Node {
         let space = Space::create(&self.identity);
         let summary = space_summary(&name, &space, &self.identity.id());
         state.spaces.insert(name, space);
-        self.persist(&state)?;
+        self.persist(state)?;
         Ok(summary)
     }
 
@@ -501,7 +507,7 @@ impl Node {
         let community = Community::found(&self.identity, &name, now)?;
         let summary = CommunitySummary::of(&community, &self.identity.id(), now);
         state.communities.push(community);
-        self.persist(&state)?;
+        self.persist(state)?;
         Ok(summary)
     }
 
@@ -542,7 +548,7 @@ impl Node {
         let mut state = self.state();
         let invitation =
             Self::community_mut(&mut state, community)?.invite(&self.identity, now, ttl_secs)?;
-        self.persist(&state)?;
+        self.persist(state)?;
         Ok(TokenInfo {
             token: tokens::encode(Kind::Invitation, &invitation)?,
             note: "To be passed on through a safe channel. Valid only once; the invited person \
@@ -568,7 +574,7 @@ impl Node {
         let community = invitation.root.name.clone();
         state.pending_joins.retain(|i| i.community_id() != id);
         state.pending_joins.push(invitation);
-        self.persist(&state)?;
+        self.persist(state)?;
         Ok(JoinStarted {
             token: tokens::encode(Kind::Join, &request)?,
             fingerprint: self.identity.public().fingerprint(),
@@ -614,7 +620,7 @@ impl Node {
         let mut state = self.state();
         let cert =
             Self::community_mut(&mut state, community)?.admit(&self.identity, &request, now)?;
-        self.persist(&state)?;
+        self.persist(state)?;
         Ok(TokenInfo {
             token: tokens::encode(Kind::Welcome, &cert)?,
             note: "To be sent back to the admitted person, who will accept it with `community accept`."
@@ -647,7 +653,7 @@ impl Node {
         let summary = CommunitySummary::of(&community, &self.identity.id(), now);
         state.communities.push(community);
         state.pending_joins.remove(index);
-        self.persist(&state)?;
+        self.persist(state)?;
         Ok(summary)
     }
 
@@ -680,7 +686,7 @@ impl Node {
         let target = resolve_member(community.roster(now).into_iter().map(|(id, _)| id), member)?;
         let revocation = community.remove_member(&self.identity, target, now)?;
         let token = tokens::encode(Kind::Roster, &vec![CommunityUpdate::Revocation(revocation)])?;
-        self.persist(&state)?;
+        self.persist(state)?;
         Ok(TokenInfo {
             token,
             note: "To be imported by the other members with `community import`.".into(),
@@ -712,7 +718,7 @@ impl Node {
         let mut state = self.state();
         let report = Self::community_mut(&mut state, community)?.apply_many(updates, now);
         if report.applied > 0 {
-            self.persist(&state)?;
+            self.persist(state)?;
         }
         Ok(ImportReport {
             applied: report.applied,
@@ -751,7 +757,7 @@ impl Node {
             now,
         )?;
         let token = tokens::encode(Kind::Grant, &grant)?;
-        self.persist(&state)?;
+        self.persist(state)?;
         Ok(ShareInfo {
             token,
             recipient_fingerprint: recipient.fingerprint(),
@@ -775,7 +781,7 @@ impl Node {
         {
             space.apply_grant(&grant, &self.identity)?;
             let summary = space_summary(existing, space, &me);
-            self.persist(&state)?;
+            self.persist(state)?;
             return Ok(summary);
         }
         let space = Space::from_grant(&grant, &self.identity)?;
@@ -792,7 +798,7 @@ impl Node {
         }
         let summary = space_summary(&name, &space, &me);
         state.spaces.insert(name, space);
-        self.persist(&state)?;
+        self.persist(state)?;
         Ok(summary)
     }
 
@@ -820,7 +826,7 @@ impl Node {
             let target = resolve_member(space.readers().map(|r| r.id), member)?;
             let rotation = space.revoke_reader(&self.identity, target)?;
             let rotated = space.clone();
-            self.persist(&state)?; // the rotation is durable before any re-encryption
+            self.persist(state)?; // the rotation is durable before any re-encryption
             (rotated, rotation.remaining_readers)
         };
         self.library.reseal_tree(&rotated, &self.identity)?;
@@ -836,8 +842,7 @@ impl Node {
                 token: tokens::encode(Kind::Grant, &grant)?,
             });
         }
-        self.persist(&state)?;
-        drop(state);
+        self.persist(state)?;
         self.kick_sync();
         Ok(out)
     }
@@ -870,7 +875,7 @@ impl Node {
             added += 1;
         }
         if added > 0 {
-            self.persist(&state)?;
+            self.persist(state)?;
         }
         Ok(added)
     }
@@ -906,12 +911,29 @@ impl Node {
         self.write_lock.locked()
     }
 
-    pub(crate) fn persist(&self, state: &State) -> Result<(), NodeError> {
-        write_state(
+    /// Writes the state to disk, then returns: the change is durable when the caller goes on.
+    ///
+    /// Takes the guard so that the lock is given back before the slow part (sealing, `fsync`):
+    /// readers of the state do not wait for the disk. The state is serialized under the lock and
+    /// numbered there, so the numbers follow the order of the changes; the writes are then made one
+    /// at a time, and a state older than the one already on disk is not written over it.
+    pub(crate) fn persist(&self, state: MutexGuard<'_, State>) -> Result<(), NodeError> {
+        let plain = canonical::encode(&*state).map_err(|_| NodeError::Corrupted("state".into()))?;
+        let number = self
+            .persist_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        drop(state);
+        let mut persisted = self.persisted.locked();
+        if *persisted >= number {
+            return Ok(()); // a later state is already on disk, and includes this one
+        }
+        write_atomic_private(
             &self.dir.join(STATE_DIR).join(STATE_FILE),
-            &self.state_key,
-            state,
-        )
+            &aead::seal(&self.state_key, &plain, STATE_AAD),
+        )?;
+        *persisted = number;
+        Ok(())
     }
 
     fn load_state(path: &Path, key: &SymmetricKey) -> Result<State, NodeError> {

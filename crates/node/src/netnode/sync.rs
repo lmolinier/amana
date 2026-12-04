@@ -395,7 +395,7 @@ impl Node {
         };
         let report = c.apply_many(updates, now);
         if report.applied > 0 {
-            self.persist(&state)?;
+            self.persist(state)?;
         }
         Ok((report.applied, report.rejected.len()))
     }

@@ -296,14 +296,23 @@ impl Network {
                 config.directory.clone(),
             );
             tokio::spawn(async move {
-                while let Some(incoming) = endpoint.accept().await {
+                // The tasks of the connections belong to this one: when it is stopped (see
+                // `shutdown`), so are they, instead of lingering with the node already gone.
+                let mut connections = tokio::task::JoinSet::new();
+                loop {
+                    let incoming = tokio::select! {
+                        incoming = endpoint.accept() => incoming,
+                        // Finished connections are collected as they go.
+                        Some(_) = connections.join_next(), if !connections.is_empty() => continue,
+                    };
+                    let Some(incoming) = incoming else { break };
                     let (backend, bandwidth, control, directory) = (
                         backend.clone(),
                         bandwidth.clone(),
                         control.clone(),
                         directory.clone(),
                     );
-                    tokio::spawn(async move {
+                    connections.spawn(async move {
                         match incoming.await {
                             Ok(conn) if conn.alpn() == crate::CONTROL_ALPN => match control {
                                 Some(hook) => {

@@ -28,6 +28,11 @@
   they now stay usable (`LockExt` in `amana-shared-kernel`), which suits a daemon meant to run on a
   small device.
 
+- The state of the node is written to disk without holding the lock that readers need: the web
+  interface and the network no longer wait for the `fsync` of a change they have nothing to do
+  with. Writes keep their order, and an older state never overwrites a newer one.
+- The tasks of the incoming connections are stopped with the network instead of lingering.
+
 ### Security
 
 - **Directory nodes**: the limit per address now applies (the address of the caller was not

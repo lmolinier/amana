@@ -95,7 +95,7 @@ impl Node {
                 addr,
                 label: label.clone(),
             });
-            self.persist(&state)?;
+            self.persist(state)?;
         }
         self.kick_sync();
         Ok(PeerInfo {
@@ -133,8 +133,7 @@ impl Node {
             }
         };
         state.peers.retain(|p| device_of(&p.addr) != device);
-        self.persist(&state)?;
-        drop(state);
+        self.persist(state)?;
         if let Some(net) = self.net() {
             net.forget(&device);
         }

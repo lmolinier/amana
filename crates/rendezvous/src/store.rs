@@ -1,7 +1,7 @@
 //! Storage port of the directory, and its SQLite adapter.
 
-#[cfg(feature = "server")]
 use amana_shared_kernel::LockExt;
+#[cfg(feature = "server")]
 use std::path::Path;
 use std::{
     collections::{BTreeMap, HashMap},
