@@ -1,7 +1,7 @@
 <script setup>
-import { onMounted, ref } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { act, api } from '../api.js';
-import { ask, state } from '../store.js';
+import { ask, state, toast } from '../store.js';
 import { ago, short } from '../format.js';
 import Icon from '../components/Icon.vue';
 import QrCode from '../components/QrCode.vue';
@@ -23,9 +23,30 @@ async function register() {
 
 // A single-use code for the phone app: pasted there, it connects the phone to this account.
 async function pair() {
+  stopWatching();
   const p = await act(() => api('POST', '/api/devices/pair'));
-  if (p) pairing.value = p;
+  if (p) { pairing.value = p; watch(p); }
 }
+
+// The code is gone as soon as a device has used it (a device appears in the list), or when it
+// expires: it is a credential, it should not stay on the screen.
+let watcher = null;
+function stopWatching() { if (watcher) clearInterval(watcher); watcher = null; }
+function watch(p) {
+  const known = new Set(devices.value.map((d) => d.device));
+  watcher = setInterval(async () => {
+    if (Date.now() / 1000 >= p.expires) { stopWatching(); pairing.value = null; return; }
+    try {
+      const list = await api('GET', '/api/devices');
+      if (!list.some((d) => !known.has(d.device))) return;
+      devices.value = list;
+      stopWatching();
+      pairing.value = null;
+      toast('Device connected');
+    } catch { /* the next tick tries again */ }
+  }, 2000);
+}
+onBeforeUnmount(stopWatching);
 
 async function copyPairing() {
   try { await navigator.clipboard.writeText(pairing.value.token); } catch { return; }
