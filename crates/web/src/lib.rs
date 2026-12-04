@@ -186,6 +186,7 @@ fn router(app: Shared) -> Router {
         .route("/api/register", post(register))
         .route("/api/overview", get(overview))
         .route("/api/devices", get(devices).post(add_device))
+        .route("/api/devices/pair", post(pair_device))
         .route("/api/devices/{prefix}", delete(remove_device))
         .route("/api/spaces", get(spaces).post(create_space))
         .route("/api/files", get(list_files).delete(remove_file))

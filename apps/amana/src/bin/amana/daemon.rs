@@ -250,6 +250,9 @@ pub(crate) fn to_request(command: &Command) -> Request {
             device: key.clone(),
             label: label.clone(),
         },
+        Command::Remote(RemoteCommand::Pair { minutes }) => Request::RemotePair {
+            ttl_secs: Some(minutes.saturating_mul(60)),
+        },
         Command::Remote(RemoteCommand::Revoke { key }) => Request::RemoteRevoke {
             device: key.clone(),
         },

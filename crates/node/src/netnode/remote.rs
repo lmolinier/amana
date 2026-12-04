@@ -25,6 +25,19 @@ use crate::{accounts::Accounts, dto::RemoteClientInfo};
 /// once.
 pub(crate) const SESSION_TTL_SECS: u64 = 3600;
 
+fn check_label(label: &str) -> Result<&str, NodeError> {
+    let label = label.trim();
+    if label.is_empty()
+        || label.chars().count() > MAX_REMOTE_LABEL
+        || label.chars().any(char::is_control)
+    {
+        return Err(NodeError::Invalid(format!(
+            "invalid label (1 to {MAX_REMOTE_LABEL} characters, no control characters)"
+        )));
+    }
+    Ok(label)
+}
+
 const REMOTE_CLIENTS_FILE: &str = "remote-clients.json";
 
 pub(crate) struct RemoteHandler {
@@ -35,6 +48,7 @@ impl ControlHandler for RemoteHandler {
     fn authorize(&self, device: &DeviceId) -> bool {
         self.node.upgrade().is_some_and(|node| {
             node.remote_is_authorized(device)
+                || node.pairings.any_pending(node.clock.now().as_secs())
                 || node
                     .accounts()
                     .is_some_and(|accounts| accounts.admits(device))
@@ -72,6 +86,10 @@ fn route(
     request: RemoteRequest,
     upload: &mut dyn Read,
 ) -> Result<RemoteReply, NodeError> {
+    if let RemoteRequest::Pair { code, label } = request {
+        return on_plain_thread(|| node.pair_redeem(&device.to_string(), &code, &label))
+            .map(RemoteReply::Paired);
+    }
     if node.remote_is_authorized(device) {
         return serve(node, node.accounts(), "admin", device, request, upload);
     }
@@ -196,7 +214,9 @@ impl Node {
             | RemoteRequest::SpaceManage { .. } => {
                 return Err(NodeError::Invalid("internal routing error".into()))
             }
-            RemoteRequest::Enroll { .. } | RemoteRequest::Unlock { .. } => {
+            RemoteRequest::Enroll { .. }
+            | RemoteRequest::Unlock { .. }
+            | RemoteRequest::Pair { .. } => {
                 return Err(NodeError::Invalid(
                     "not applicable: this account is already enrolled and unlocked".into(),
                 ))
@@ -307,6 +327,73 @@ impl Node {
             .map(|c| c.label.clone())
     }
 
+    /// A pairing code for `account` (`admin` for the daemon's own), and the token to hand to the
+    /// device that will use it. The network must be up: the device reaches the node over it.
+    pub fn pair_create(
+        &self,
+        account: &str,
+        ttl_secs: Option<u64>,
+    ) -> Result<crate::dto::PairingInfo, NodeError> {
+        let ticket = self
+            .net_info()
+            .map_err(|_| {
+                NodeError::Invalid(
+                    "devices connect over the network: start the daemon without --no-network"
+                        .into(),
+                )
+            })?
+            .ticket;
+        let (code, expires) = self
+            .pairings
+            .issue(account, self.clock.now().as_secs(), ttl_secs)?;
+        if let Some(accounts) = self.accounts() {
+            accounts.log(account, "pairing code created");
+        }
+        Ok(crate::dto::PairingInfo {
+            account: account.to_string(),
+            token: amana_remote::PairToken { code, ticket }.encode(),
+            expires,
+        })
+    }
+
+    /// A device without any right presents a pairing code: it becomes a client of the account
+    /// that issued the code. A key belongs to one account only.
+    pub fn pair_redeem(
+        self: &Arc<Self>,
+        device: &str,
+        code: &str,
+        label: &str,
+    ) -> Result<String, NodeError> {
+        let device = &parse_device(device)?;
+        // Checked first, so that a typo does not use up the code.
+        let label = check_label(label)?;
+        if device == &self.device.id()
+            || self.remote_is_authorized(device)
+            || self
+                .accounts()
+                .is_some_and(|accounts| accounts.account_of(device).is_some())
+        {
+            return Err(NodeError::Invalid(
+                "this device is already connected to an account".into(),
+            ));
+        }
+        let account =
+            self.pairings
+                .redeem(&device.to_string(), code, self.clock.now().as_secs())?;
+        let target = if account == crate::accounts::ADMIN_ACCOUNT {
+            self.clone()
+        } else {
+            self.accounts()
+                .and_then(|accounts| accounts.node(&account))
+                .ok_or_else(|| NodeError::AccountLocked(account.clone()))?
+        };
+        target.remote_authorize(&device.to_string(), label)?;
+        if let Some(accounts) = self.accounts() {
+            accounts.log(&account, format!("device \"{label}\" paired"));
+        }
+        Ok(account)
+    }
+
     /// Authorizes a client device key (hexadecimal) to use the remote control channel.
     pub fn remote_authorize(
         &self,
@@ -314,15 +401,7 @@ impl Node {
         label: &str,
     ) -> Result<RemoteClientInfo, NodeError> {
         let device = parse_device(device)?;
-        let label = label.trim();
-        if label.is_empty()
-            || label.chars().count() > MAX_REMOTE_LABEL
-            || label.chars().any(char::is_control)
-        {
-            return Err(NodeError::Invalid(format!(
-                "invalid label (1 to {MAX_REMOTE_LABEL} characters, no control characters)"
-            )));
-        }
+        let label = check_label(label)?;
         if device == self.device.id() {
             return Err(NodeError::Invalid(
                 "this is the key of this node, not of a client".into(),

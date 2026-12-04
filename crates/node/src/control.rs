@@ -147,6 +147,11 @@ pub enum Request {
         device: String,
     },
     RemoteList,
+    /// A single-use code to connect one of the administrator's own devices (the phone app).
+    RemotePair {
+        #[serde(default)]
+        ttl_secs: Option<u64>,
+    },
     NetInfo,
     PeerAdd {
         ticket: String,
@@ -334,6 +339,7 @@ pub enum Reply {
     },
     Accounts(crate::dto::AccountsInfo),
     Quota(crate::quota::QuotaPolicy),
+    Pairing(crate::dto::PairingInfo),
     Done,
     Stopping,
 }
@@ -473,6 +479,9 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
         Request::RemoteList => Reply::RemoteClients {
             clients: node.remote_clients(),
         },
+        Request::RemotePair { ttl_secs } => {
+            Reply::Pairing(node.pair_create(crate::accounts::ADMIN_ACCOUNT, ttl_secs)?)
+        }
         Request::NetInfo => Reply::Net(node.net_info()?),
         Request::PeerAdd { ticket, via } => Reply::Peer(node.peer_add_via(&ticket, &via)?),
         Request::PeerAddMember { member } => Reply::Peer(node.peer_add_member(&member)?),

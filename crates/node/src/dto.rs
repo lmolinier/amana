@@ -292,6 +292,16 @@ pub struct EnrollmentInfo {
     pub community: String,
 }
 
+/// A pairing code that was issued: shown once, to the person who asked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingInfo {
+    pub account: String,
+    /// `amana-pair:` token to hand to the device being connected.
+    pub token: String,
+    /// Unix seconds.
+    pub expires: u64,
+}
+
 /// One account, as the administrator sees it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountInfo {

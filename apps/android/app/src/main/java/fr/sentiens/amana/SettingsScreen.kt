@@ -13,7 +13,7 @@ import android.widget.Switch
 import android.widget.TextView
 import kotlin.concurrent.thread
 
-/** The node to talk to, this phone's key, and the photo backup. */
+/** Connecting to the node (pairing code, or by hand), and the photo backup. */
 class SettingsScreen(act: MainActivity) : Screen(act) {
     private val ctx = act
     private val photos = PhotoSettings(ctx)
@@ -31,7 +31,55 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     init {
         column.addView(ctx.heading("Settings").apply { setPadding(ctx.dp(4), 0, 0, ctx.dp(4)) })
 
-        // --- Node ---
+        // --- Connect with a pairing code ---
+        val code = ctx.field("amana-pair:…", multiline = true)
+        val pairStatus = ctx.muted("")
+        val passphrase = ctx.field("Passphrase").apply {
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val pairNow = ctx.pill("Connect", true) {
+            val text = code.text.toString()
+            pairStatus.text = "Connecting…"
+            thread {
+                val r = runCatching { val account = Config.pairWith(ctx, text); Node.reset(); account }
+                ctx.runOnUiThread {
+                    r.onSuccess {
+                        code.setText("")
+                        ticket.setText(Config.loadTicket(ctx) ?: "")
+                        pairStatus.text = "Connected to the account “$it”."
+                        ctx.show(0)
+                    }.onFailure {
+                        pairStatus.text = if (it is uniffi.amana_ffi.AmanaException.NotAuthorized)
+                            "The node expects no pairing code: it may have expired. Ask for a new one."
+                        else "Failed: ${Node.message(it)}"
+                    }
+                }
+            }
+        }
+        val unlock = ctx.pill("Unlock") {
+            val pass = passphrase.text.toString()
+            pairStatus.text = "Unlocking…"
+            thread {
+                val r = runCatching { Node.reset(); Config.connect(ctx).unlock(pass) }
+                ctx.runOnUiThread {
+                    passphrase.setText("")
+                    pairStatus.text = r.fold({ "Account unlocked." }, { "Failed: ${Node.message(it)}" })
+                }
+            }
+        }
+        column.addView(ctx.card(
+            title("Connect this phone"),
+            note("On the web page, open Devices and choose “Connect a phone” (or run amana remote pair on the node), then paste the code here. It works once."),
+            code,
+            LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(pairNow) },
+            ctx.text("After the node restarted", 13f, R.color.muted).apply { setPadding(0, ctx.dp(14), 0, ctx.dp(4)) },
+            note("Your account stays locked until you give its passphrase."),
+            passphrase,
+            LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(unlock) },
+            pairStatus.apply { setPadding(0, ctx.dp(8), 0, 0) },
+        ), gap())
+
+        // --- Node, by hand ---
         val copy = ctx.pill("Copy the key") {
             (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("amana key", key.text))
             ctx.toast("Key copied")
@@ -45,8 +93,8 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             }
         }
         column.addView(ctx.card(
-            title("Node"),
-            note("Paste the ticket of your node (amana net info)."),
+            title("Advanced: connect by hand"),
+            note("Paste the ticket of your node (amana net info), then authorize the key below on the node."),
             ticket,
             ctx.text("This phone's key", 13f, R.color.muted).apply { setPadding(0, ctx.dp(14), 0, ctx.dp(4)) },
             note("Authorize it on the node: amana remote authorize <key> --label phone"),

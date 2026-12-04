@@ -546,6 +546,7 @@ does and how it is protected.
 | a member shows as `offline` | their node is off or unreachable: their files stay readable if they have hosts |
 | `the node closed the connection: is this client's key authorized?` | the key was not authorized on the node (`amana remote authorize`), or was revoked |
 | `this account is locked` | the NAS restarted: the owner runs `amana remote unlock` |
+| `unknown or expired pairing code` | the code was used or expired (10 minutes): ask for another (`amana remote pair`, or the web page) |
 | `unknown or expired enrollment code` | the token was used, expired, or replaced by a newer one: ask for another (`amana account create`) |
 | `storage quota exceeded` | the account reached its quota: free space (`amana retention set`, `amana gc`) or raise it (`amana account quota`) |
 | `Public: none (no port mapping obtained)` | your router did not accept the automatic port mapping: see step 7 |

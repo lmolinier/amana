@@ -732,6 +732,23 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                 "They choose their passphrase and are the only ones shown their recovery phrase."
             );
         }
+        Reply::Pairing(p) => {
+            o!(
+                out,
+                "Pairing code for \"{}\". Paste it in the app on the device to connect; it works \
+                 once, until {}:",
+                p.account,
+                crate::format_utc(p.expires)
+            );
+            o!(out, "");
+            o!(out, "  {}", p.token);
+            o!(out, "");
+            o!(
+                out,
+                "Anyone holding it before then can connect a device: hand it over through a \
+                 trusted channel."
+            );
+        }
         Reply::Accounts(info) => {
             match &info.community {
                 Some(c) => o!(out, "Accounts of the community \"{c}\":"),

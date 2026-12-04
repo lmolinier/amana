@@ -142,6 +142,8 @@ pub struct Node {
     pub(crate) maint_stop: Arc<std::sync::atomic::AtomicBool>,
     /// Consecutive audits in which a host was caught failing (per member).
     pub(crate) host_strikes: Mutex<HashMap<MemberId, u32>>,
+    /// Pairing codes waiting to be used (on the administrator's node, for every account).
+    pub(crate) pairings: crate::pairing::Pairings,
     /// Other accounts of this daemon (set on the administrator's node only).
     pub(crate) accounts: std::sync::OnceLock<Arc<crate::accounts::Accounts>>,
     /// Quotas: own storage, hosting for others.
@@ -309,6 +311,7 @@ impl Node {
             hooks_tx: Mutex::new(None),
             maint_stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             host_strikes: Mutex::new(HashMap::new()),
+            pairings: crate::pairing::Pairings::default(),
             accounts: std::sync::OnceLock::new(),
             quotas: Mutex::new(quotas),
             stored: Mutex::new(None),

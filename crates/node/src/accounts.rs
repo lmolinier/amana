@@ -19,11 +19,11 @@
 
 use amana_shared_kernel::LockExt;
 use std::{
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, VecDeque},
     fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use amana_crypto::{random_bytes, Hash};
@@ -61,11 +61,6 @@ const MAX_NAME_CHARS: usize = 32;
 /// Name under which the daemon's own node is reached (web login, remote channel).
 pub const ADMIN_ACCOUNT: &str = "admin";
 const MAX_EVENTS: usize = 200;
-/// Failed attempts tolerated per account (or for enrollments) within the window.
-const MAX_ATTEMPTS: usize = 8;
-/// Most keys whose failed attempts are remembered at once.
-const MAX_TRACKED_KEYS: usize = 10_000;
-const ATTEMPT_WINDOW: Duration = Duration::from_secs(600);
 
 /// Starts what makes a freshly opened account node work like the administrator's (maintenance,
 /// network). Provided by the daemon, which owns the runtime and the options.
@@ -108,7 +103,7 @@ pub(crate) struct Accounts {
     launcher: AccountLauncher,
     registry: Mutex<Registry>,
     open: Mutex<BTreeMap<String, Arc<Node>>>,
-    attempts: Mutex<HashMap<String, Vec<Instant>>>,
+    attempts: crate::attempts::Attempts,
     events: Mutex<VecDeque<EventDto>>,
 }
 
@@ -131,7 +126,21 @@ fn validate_account_name(name: &str) -> Result<(), NodeError> {
     }
 }
 
-fn code_hash(code: &str) -> String {
+/// A single-use code: 80 random bits, in groups to be read out or typed.
+pub(crate) fn new_code() -> String {
+    let raw: [u8; 10] = random_bytes();
+    let hex = hex::encode(raw);
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..4],
+        &hex[4..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20]
+    )
+}
+
+pub(crate) fn code_hash(code: &str) -> String {
     Hash::of(code.trim().to_lowercase().as_bytes()).to_string()
 }
 
@@ -165,7 +174,7 @@ impl Accounts {
             launcher,
             registry: Mutex::new(registry),
             open: Mutex::new(BTreeMap::new()),
-            attempts: Mutex::new(HashMap::new()),
+            attempts: crate::attempts::Attempts::default(),
             events: Mutex::new(load_lines(
                 &admin.dir().join("state").join(EVENTS_FILE),
                 MAX_EVENTS,
@@ -212,42 +221,11 @@ impl Accounts {
     // ----- Throttling of secrets guessed over the network ----------------------------------
 
     fn throttle(&self, key: &str) -> Result<(), NodeError> {
-        let mut attempts = self.attempts.locked();
-        let Some(list) = attempts.get_mut(key) else {
-            return Ok(());
-        };
-        list.retain(|at| at.elapsed() < ATTEMPT_WINDOW);
-        let blocked = list.len() >= MAX_ATTEMPTS;
-        if list.is_empty() {
-            attempts.remove(key);
-        }
-        if blocked {
-            return Err(NodeError::Invalid(
-                "too many failed attempts: wait a few minutes".into(),
-            ));
-        }
-        Ok(())
+        self.attempts.check(key)
     }
 
     fn failed(&self, key: &str) {
-        let mut attempts = self.attempts.locked();
-        // The keys are partly chosen by whoever sends the requests: the table has a ceiling.
-        if attempts.len() >= MAX_TRACKED_KEYS && !attempts.contains_key(key) {
-            attempts.retain(|_, list| list.iter().any(|at| at.elapsed() < ATTEMPT_WINDOW));
-            if attempts.len() >= MAX_TRACKED_KEYS {
-                if let Some(oldest) = attempts
-                    .iter()
-                    .min_by_key(|(_, list)| list.last().copied())
-                    .map(|(k, _)| k.clone())
-                {
-                    attempts.remove(&oldest);
-                }
-            }
-        }
-        attempts
-            .entry(key.to_string())
-            .or_default()
-            .push(Instant::now());
+        self.attempts.record(key);
     }
 
     // ----- Who may reach what --------------------------------------------------------------
@@ -318,18 +296,7 @@ impl Accounts {
             .ticket;
         let community_name = self.pick_community(&admin, community)?;
         let now = admin.clock.now().as_secs();
-        let code = {
-            let raw: [u8; 10] = random_bytes();
-            let hex = hex::encode(raw);
-            format!(
-                "{}-{}-{}-{}-{}",
-                &hex[0..4],
-                &hex[4..8],
-                &hex[8..12],
-                &hex[12..16],
-                &hex[16..20]
-            )
-        };
+        let code = new_code();
         {
             let mut registry = self.registry.locked();
             if registry.accounts.iter().any(|e| e.name == name) || self.account_dir(name).exists() {
@@ -983,6 +950,7 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
 
     #[test]
     fn account_names_are_safe_directory_names() {

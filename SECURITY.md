@@ -28,6 +28,13 @@ another, to enroll without a valid code, or to use the quota or pool accounting 
 
 ## Remote clients
 
+A **pairing code** (`amana remote pair`, or the web page's "Connect a phone") lets a device
+authorize itself for the account that asked for it: it is single-use, lasts 10 minutes by default,
+is kept in memory as a hash, at most 5 wait per account (100 in all), and wrong guesses are
+limited per client key (it has 80 bits). A device paired this way has exactly the reach of a key
+added by hand, as described below: treat the code as the key it creates. The token also carries the
+node's key, so the app only ever talks to the node the code came from.
+
 A client key (`amana remote authorize`) is a credential: whoever holds it can list, upload, delete
 and read the files of the node's member, through the node's own authorization. It cannot obtain a
 space key, a seed or a community secret, but a read gives it the keys of the chunks of the files it

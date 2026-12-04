@@ -344,6 +344,13 @@ pub(crate) enum RemoteCommand {
         #[arg(long, default_value = "client")]
         label: String,
     },
+    /// On the node: a single-use code that connects a device (the phone app) without typing its
+    /// key. Paste the token it prints in the app.
+    Pair {
+        /// How long the code works, in minutes.
+        #[arg(long, default_value_t = 10)]
+        minutes: u64,
+    },
     /// On the node: remove a client (start of its key, at least 8 characters).
     Revoke { key: String },
     /// On the node: list the authorized clients.

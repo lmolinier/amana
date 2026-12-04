@@ -9,6 +9,7 @@ const devices = ref([]);
 const loaded = ref(false);
 const key = ref('');
 const label = ref('');
+const pairing = ref(null);
 
 const load = async () => { devices.value = (await act(() => api('GET', '/api/devices'))) ?? []; loaded.value = true; };
 
@@ -17,6 +18,17 @@ async function register() {
     key.value = ''; label.value = '';
     await load();
   }
+}
+
+// A single-use code for the phone app: pasted there, it connects the phone to this account.
+async function pair() {
+  const p = await act(() => api('POST', '/api/devices/pair'));
+  if (p) pairing.value = p;
+}
+
+async function copyPairing() {
+  try { await navigator.clipboard.writeText(pairing.value.token); } catch { return; }
+  await act(async () => true, 'Code copied');
 }
 
 async function revoke(d) {
@@ -50,11 +62,27 @@ onMounted(load);
     <div v-if="loaded && !devices.length" class="tile muted">No device registered yet.</div>
   </div>
 
-  <form class="card" @submit.prevent="register">
-    <h2>Register a device</h2>
+  <div class="card">
+    <h2>Connect a phone</h2>
     <p class="muted">
-      On a computer, run <code>amana remote init</code> and copy the key it prints; the Android app
-      shows its key on its first screen.
+      In the Amana app, choose “Connect”, then paste the code shown here. It works once and
+      expires in a few minutes. Whoever holds it can connect a device to {{ state.session.account }},
+      so give it only to your own device.
+    </p>
+    <div v-if="pairing">
+      <textarea class="mono" rows="3" readonly :value="pairing.token" @focus="$event.target.select()"></textarea>
+      <div class="muted">Valid until {{ new Date(pairing.expires * 1000).toLocaleTimeString() }}</div>
+    </div>
+    <div class="row end">
+      <button v-if="pairing" class="btn" type="button" @click="copyPairing">Copy</button>
+      <button class="btn primary" type="button" @click="pair"><Icon name="plus" :size="18" /> {{ pairing ? 'New code' : 'Get a code' }}</button>
+    </div>
+  </div>
+
+  <form class="card" @submit.prevent="register">
+    <h2>Register a device by its key</h2>
+    <p class="muted">
+      On a computer, run <code>amana remote init</code> and copy the key it prints.
     </p>
     <div class="row">
       <div class="grow"><label>Device key</label>

@@ -194,6 +194,35 @@ impl EnrollToken {
     }
 }
 
+const PAIR_PREFIX: &str = "amana-pair:";
+
+/// What an account's owner hands to one of their own devices to connect it: a single-use code
+/// and the node's `amana-peer:` ticket, which carries the node's key. The device only ever talks
+/// to the node that key belongs to, so there is nothing else to check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PairToken {
+    pub code: String,
+    pub ticket: String,
+}
+
+impl PairToken {
+    pub fn encode(&self) -> String {
+        format!("{PAIR_PREFIX}{}:{}", self.code, self.ticket)
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        let rest = text.trim().strip_prefix(PAIR_PREFIX)?;
+        let (code, ticket) = rest.split_once(':')?;
+        if code.is_empty() || !ticket.starts_with("amana-peer:") {
+            return None;
+        }
+        Some(Self {
+            code: code.to_string(),
+            ticket: ticket.to_string(),
+        })
+    }
+}
+
 /// Longest label of an authorized client.
 pub const MAX_REMOTE_LABEL: usize = 40;
 
@@ -296,6 +325,13 @@ pub enum RemoteRequest {
     FilesTree {
         space: String,
     },
+    /// A new device claims the account that issued this single-use pairing code. Accepted from
+    /// any key, but only with a valid code.
+    Pair {
+        code: String,
+        /// How the account's owner will recognize this device.
+        label: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -314,6 +350,8 @@ pub enum RemoteReply {
     Shared(ShareReport),
     Readers(Vec<ReaderInfo>),
     Tree(Vec<TreeEntryDto>),
+    /// The device is now authorized, for this account.
+    Paired(String),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -373,6 +411,30 @@ mod tests {
             "amana-enroll:code:not-a-ticket",
         ] {
             assert_eq!(EnrollToken::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn pairing_tokens_round_trip_and_are_not_enrollment_tokens() {
+        let token = PairToken {
+            code: "ab12-cd34".into(),
+            ticket: "amana-peer:AAAA".into(),
+        };
+        assert_eq!(PairToken::parse(&token.encode()), Some(token.clone()));
+        assert_eq!(
+            PairToken::parse(&format!("  {}\n", token.encode())),
+            Some(token)
+        );
+        assert_eq!(PairToken::parse("amana-enroll:code:amana-peer:AAAA"), None);
+        assert_eq!(EnrollToken::parse("amana-pair:code:amana-peer:AAAA"), None);
+        for bad in [
+            "",
+            "amana-pair:",
+            "amana-pair:code",
+            "amana-pair::amana-peer:A",
+            "amana-pair:c:x",
+        ] {
+            assert_eq!(PairToken::parse(bad), None, "{bad:?}");
         }
     }
 

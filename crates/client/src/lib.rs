@@ -23,7 +23,7 @@ use std::{
 };
 
 use amana_net::{ControlClient, EndpointAddr, NetError, Network, NetworkConfig};
-pub use amana_remote::{EnrollInfo, EnrollToken, ReaderInfo, ShareReport, UsageInfo};
+pub use amana_remote::{EnrollInfo, EnrollToken, PairToken, ReaderInfo, ShareReport, UsageInfo};
 use amana_remote::{
     EntryDto, FileSummary, RemoteReply, RemoteRequest, RemoteResponse, Session, SpaceSummary,
     StatusInfo, TreeEntryDto, VersionDto,
@@ -164,6 +164,19 @@ impl Client {
         };
         match self.call(&request, None)? {
             RemoteReply::Enrolled(info) => Ok(info),
+            other => unexpected(other),
+        }
+    }
+
+    /// Connects this device to the account that issued the pairing code (from the `amana-pair:`
+    /// token). Authorizes this client's key for that account, and returns the account's name.
+    pub fn pair(&self, code: &str, label: &str) -> Result<String, ClientError> {
+        let request = RemoteRequest::Pair {
+            code: code.to_string(),
+            label: label.to_string(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Paired(account) => Ok(account),
             other => unexpected(other),
         }
     }

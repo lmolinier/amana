@@ -10,6 +10,7 @@
 //!   Unix socket.
 
 mod accounts;
+mod attempts;
 mod audit;
 mod budget;
 mod chain;
@@ -25,6 +26,7 @@ mod maintenance;
 mod netnode;
 mod netstore;
 mod node;
+mod pairing;
 mod quota;
 mod retention;
 pub mod schedule;
@@ -40,9 +42,10 @@ pub use dto::EntryDetail;
 pub use dto::{
     AccountInfo, AccountSample, AccountsInfo, CommunitySummary, DiskInfo, EnrollmentInfo, EntryDto,
     EventDto, FileSummary, HostReport, HostedOwner, HostedUsage, HostingInfo, HostingUsage,
-    IdentityInfo, ImportReport, JoinInfo, JoinStarted, MemberDto, NetInfo, PeerInfo, PullReport,
-    ReaderDto, ReaderInfo, RegrantDto, RemoteClientInfo, ShareInfo, ShareReport, SpaceSummary,
-    StatusInfo, StorageUsage, SyncReport, TokenInfo, UsageInfo, UsageSample, VersionDto,
+    IdentityInfo, ImportReport, JoinInfo, JoinStarted, MemberDto, NetInfo, PairingInfo, PeerInfo,
+    PullReport, ReaderDto, ReaderInfo, RegrantDto, RemoteClientInfo, ShareInfo, ShareReport,
+    SpaceSummary, StatusInfo, StorageUsage, SyncReport, TokenInfo, UsageInfo, UsageSample,
+    VersionDto,
 };
 pub use dto::{DirectoryStatus, RendezvousStatus};
 pub use error::NodeError;

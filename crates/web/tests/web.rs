@@ -497,6 +497,42 @@ fn devices_are_registered_per_account_and_a_key_has_one_owner() {
         "only the administrator manages accounts"
     );
 
+    // A pairing code connects a device to the account that asked for it, and to that one only.
+    let phone = "dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44dd44";
+    assert_eq!(
+        daemon.client().call("POST", "/api/devices/pair", None).0,
+        401,
+        "a visitor cannot ask for a pairing code"
+    );
+    let (status, pairing) = alice.call("POST", "/api/devices/pair", None);
+    assert_eq!(status, 200, "{pairing}");
+    assert_eq!(pairing["account"], "alice");
+    let token = pairing["token"].as_str().unwrap();
+    assert!(token.starts_with("amana-pair:"), "{token}");
+    let code = token.split(':').nth(1).unwrap();
+    assert_eq!(
+        daemon
+            .admin
+            .pair_redeem(phone, code, "alice phone")
+            .unwrap(),
+        "alice"
+    );
+    assert!(daemon.admin.pair_redeem(phone, code, "again").is_err());
+    let (_, mine) = alice.call("GET", "/api/devices", None);
+    assert!(mine
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|d| d["label"] == "alice phone"));
+    assert!(
+        !daemon
+            .admin
+            .remote_clients()
+            .iter()
+            .any(|c| c.label == "alice phone"),
+        "not on the administrator's account"
+    );
+
     // Revoking removes the device.
     assert_eq!(
         admin

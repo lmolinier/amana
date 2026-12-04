@@ -37,9 +37,13 @@ It needs the Android SDK and NDK (Android Studio installs both); `local.properti
 
 ## Use
 
-1. Open the app, copy "This phone's key" and authorize it on the node:
-   `amana remote authorize <key> --label phone`.
-2. Paste the node's ticket (`amana net info`) and tap "Save and connect".
+1. Get a pairing code: on the web page, Devices, "Connect a phone" (for your account), or
+   `amana remote pair` on the node (for the administrator's own account). It works once and
+   lasts 10 minutes.
+2. In the app, Settings, "Connect this phone": paste the code and tap "Connect". The code carries
+   the node's address and key: the app talks to that node only. After the node restarts, give
+   your passphrase in the same card to unlock the account.
+   (By hand, still possible under "Advanced": paste the node's ticket and authorize the key.)
 3. Switch on "Back up photos automatically" and allow access to photos. Choose the space first.
 
 ## Tested

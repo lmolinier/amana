@@ -88,6 +88,14 @@ pub(crate) async fn add_device(
     .await
 }
 
+/// A single-use code to connect one of this account's own devices (the phone app) without
+/// typing a key: the token goes to the device, which then authorizes itself.
+pub(crate) async fn pair_device(ctx: Ctx) -> ApiResult<amana_node::PairingInfo> {
+    let admin = ctx.app.admin.clone();
+    let account = ctx.account.clone();
+    node_call(move || admin.pair_create(&account, None)).await
+}
+
 pub(crate) async fn remove_device(
     ctx: Ctx,
     axum::extract::Path(prefix): axum::extract::Path<String>,

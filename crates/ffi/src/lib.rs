@@ -5,7 +5,7 @@
 
 use std::{fs::File, path::Path, sync::Arc};
 
-use amana_client::{Client, ClientError, ClientKey, ClientOptions};
+use amana_client::{Client, ClientError, ClientKey, ClientOptions, PairToken};
 
 uniffi::setup_scaffolding!();
 
@@ -112,6 +112,32 @@ pub fn device_public_key(key_path: String) -> Result<String, AmanaError> {
     Ok(key.device_id().to_string())
 }
 
+/// What a successful pairing leaves the app: where to connect from now on, and for which account.
+#[derive(uniffi::Record)]
+pub struct Paired {
+    /// The node's `amana-peer:` ticket, to keep: it carries the node's key, which the app then
+    /// requires on every connection.
+    pub ticket: String,
+    pub account: String,
+}
+
+/// Connects this device to an account with the `amana-pair:` token the account's owner got from
+/// the web page or `amana remote pair`. The device key (created if needed) is authorized for
+/// that account; nothing needs to be typed on the node.
+#[uniffi::export]
+pub fn pair(token: String, key_path: String, label: String) -> Result<Paired, AmanaError> {
+    let token = PairToken::parse(&token).ok_or_else(|| {
+        AmanaError::Other("this is not a pairing code (it starts with amana-pair:)".into())
+    })?;
+    let key = ClientKey::load_or_create(Path::new(&key_path))?;
+    let client = Client::new(&token.ticket, &key, ClientOptions::default())?;
+    let account = client.pair(&token.code, &label)?;
+    Ok(Paired {
+        ticket: token.ticket,
+        account,
+    })
+}
+
 #[derive(uniffi::Object)]
 pub struct AmanaClient {
     inner: Client,
@@ -125,6 +151,11 @@ impl AmanaClient {
         let key = ClientKey::load_or_create(Path::new(&key_path))?;
         let inner = Client::connect(&ticket, &key, ClientOptions::default())?;
         Ok(Arc::new(Self { inner }))
+    }
+
+    /// Unlocks the account of this device after the node restarted.
+    pub fn unlock(&self, passphrase: String) -> Result<(), AmanaError> {
+        Ok(self.inner.unlock(&passphrase)?)
     }
 
     pub fn spaces(&self) -> Result<Vec<SpaceInfo>, AmanaError> {
