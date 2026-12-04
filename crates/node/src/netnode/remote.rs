@@ -179,6 +179,7 @@ impl Node {
                 self.rename(&space, &from, &to)?;
                 RemoteReply::Done
             }
+            RemoteRequest::FilesTree { space } => RemoteReply::Tree(self.tree(&space)?),
             RemoteRequest::FilesHistory { space } => RemoteReply::History(self.history(&space)?),
             RemoteRequest::FilesPlan { space, path } => {
                 RemoteReply::Plan(self.file_record(&space, &path)?)
@@ -200,6 +201,33 @@ impl Node {
                 ))
             }
         })
+    }
+
+    /// Every file of a space, in every folder.
+    fn tree(&self, space: &str) -> Result<Vec<amana_remote::TreeEntryDto>, NodeError> {
+        let mut found = Vec::new();
+        let mut folders = vec![String::new()];
+        while let Some(dir) = folders.pop() {
+            for entry in self.list_detailed(space, &dir)? {
+                let path = if dir.is_empty() {
+                    entry.name
+                } else {
+                    format!("{dir}/{}", entry.name)
+                };
+                if entry.is_dir {
+                    folders.push(path);
+                } else if let Some(content_hash) = entry.content_hash {
+                    found.push(amana_remote::TreeEntryDto {
+                        path,
+                        size: entry.size.unwrap_or(0),
+                        modified: entry.modified.unwrap_or(0),
+                        content_hash,
+                    });
+                }
+            }
+        }
+        found.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(found)
     }
 
     /// The chunk list of a file, with the keys: enough to read it, nothing more.

@@ -64,6 +64,15 @@ pub struct EntryInfo {
     pub modified: u64,
 }
 
+/// A file of a space, found in any folder.
+#[derive(uniffi::Record)]
+pub struct TreeEntry {
+    pub path: String,
+    pub size: u64,
+    pub modified: u64,
+    pub content_hash: String,
+}
+
 #[derive(uniffi::Record)]
 pub struct VersionInfo {
     pub seq: u64,
@@ -134,6 +143,22 @@ impl AmanaClient {
                 name: e.name,
                 size: e.size.unwrap_or(0),
                 modified: e.modified.unwrap_or(0),
+            })
+            .collect())
+    }
+
+    /// Every file of the space, in every folder, with the hash of its content: what the photo
+    /// gallery needs to find the thumbnails.
+    pub fn tree(&self, space: String) -> Result<Vec<TreeEntry>, AmanaError> {
+        Ok(self
+            .inner
+            .tree(&space)?
+            .into_iter()
+            .map(|e| TreeEntry {
+                path: e.path,
+                size: e.size,
+                modified: e.modified,
+                content_hash: e.content_hash,
             })
             .collect())
     }

@@ -381,6 +381,36 @@ fn folders_can_be_made_and_things_renamed_or_moved() {
     assert!(client.mv("docs", "journeys", "journeys/inside").is_err());
 }
 
+#[test]
+fn the_tree_lists_every_file_of_every_folder_with_its_content_hash() {
+    let s = setup();
+    let alice = Member::new(&s.rt);
+    let client = authorized(&s, &alice, "phone");
+    client.space_create("photos").unwrap();
+    for (path, body) in [("a.jpg", "1"), ("2026/05/b.jpg", "22"), ("2026/c.jpg", "1")] {
+        client
+            .put(
+                "photos",
+                path,
+                std::io::Cursor::new(body.as_bytes().to_vec()),
+            )
+            .unwrap();
+    }
+    client.mkdir("photos", "empty").unwrap();
+
+    let tree = client.tree("photos").unwrap();
+    let paths: Vec<&str> = tree.iter().map(|e| e.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["2026/05/b.jpg", "2026/c.jpg", "a.jpg"],
+        "no folders"
+    );
+    assert_eq!(tree[1].content_hash, tree[2].content_hash, "same content");
+    assert_ne!(tree[0].content_hash, tree[2].content_hash);
+    assert_eq!(tree[0].size, 2);
+    assert!(client.tree("nope").is_err());
+}
+
 /// A thin client reading a file held by three members at 1, 3 and 3 MiB/s gets about 7 MiB/s, not
 /// the 1 MiB/s of the slowest. Prints the figures (`--nocapture`) so that the history can be
 /// followed.

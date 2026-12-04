@@ -1,9 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Brand kit (assets/brand/tokens/colors.css). -->
     <color name="amana_terracotta">#A8492F</color>
     <color name="amana_terracotta_light">#B5523B</color>
     <color name="amana_saffron">#F2C46B</color>
     <color name="amana_ivory">#F6F1E7</color>
     <color name="amana_ink">#2B1D17</color>
     <color name="amana_sandstone">#5A4A40</color>
+
+    <!-- Roles, as in the web interface (crates/web/ui/src/style.css). Dark variants in values-night. -->
+    <color name="bg">#F6F1E7</color>
+    <color name="panel">#FFFCF6</color>
+    <color name="panel2">#F1EADC</color>
+    <color name="line">#E8DFCF</color>
+    <color name="hover">#F7F0E3</color>
+    <color name="text">#2B1D17</color>
+    <color name="muted">#5A4A40</color>
+    <color name="accent">#A8492F</color>
+    <color name="accent_on">#F6F1E7</color>
+    <color name="accent_soft">#F4E1D6</color>
+    <color name="saffron_soft">#FBEFD3</color>
+    <color name="ok">#1A7F4B</color>
+    <color name="bad">#C0392B</color>
 </resources>

@@ -1,124 +1,82 @@
 package fr.sentiens.amana
 
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
-import android.provider.DocumentsContract
-import android.text.InputType
-import android.widget.Button
-import android.widget.CheckBox
-import android.widget.Switch
-import android.widget.EditText
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
-import kotlin.concurrent.thread
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
+/** Files, Photos and Settings, in the look of the web interface. */
 class MainActivity : Activity() {
-    private lateinit var ticket: EditText
-    private lateinit var status: TextView
+    private lateinit var screens: List<Screen>
+    private lateinit var tabs: List<LinearLayout>
+    private val content by lazy { FrameLayout(this) }
+    private var current = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
+        screens = listOf(FilesScreen(this), PhotosScreen(this), SettingsScreen(this))
+        val labels = listOf("Files" to R.drawable.ic_folder, "Photos" to R.drawable.ic_image, "Settings" to R.drawable.ic_settings)
 
-        fun label(text: String) = TextView(this).apply { this.text = text; textSize = 16f; setPadding(0, pad, 0, 0) }
-        fun note(text: String) = TextView(this).apply { this.text = text; textSize = 12f }
-
-        column.addView(label("Node ticket"))
-        ticket = EditText(this).apply {
-            hint = "amana-peer:…"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            setText(Config.loadTicket(this@MainActivity) ?: "")
+        val bar = LinearLayout(this).apply {
+            background = shape(col(R.color.panel), 0)
+            elevation = dp(4).toFloat()
         }
-        column.addView(ticket)
-
-        column.addView(label("This phone's key"))
-        column.addView(note("Authorize it on the node: amana remote authorize <key> --label phone"))
-        val key = TextView(this).apply { textSize = 12f; setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE }
-        column.addView(key)
-        val copy = Button(this).apply { text = "Copy the key"; isEnabled = false }
-        column.addView(copy)
-
-        val connect = Button(this).apply { text = "Save and connect" }
-        column.addView(connect)
-        val open = Button(this).apply { text = "Open Amana in Files" }
-        column.addView(open)
-        status = note("")
-        column.addView(status)
-
-        // --- Photo backup ---------------------------------------------------------------
-        val photos = PhotoSettings(this)
-        column.addView(label("Photo backup"))
-        column.addView(note("New photos and videos of this phone are uploaded to a space of the node, as album/year/month/name."))
-        val enabled = Switch(this).apply { text = "Back up photos automatically"; isChecked = photos.enabled }
-        column.addView(enabled)
-        val space = EditText(this).apply { hint = "Space"; setText(photos.space); setSingleLine() }
-        column.addView(space)
-        val wifi = CheckBox(this).apply { text = "On Wi-Fi only"; isChecked = photos.wifiOnly }
-        column.addView(wifi)
-        val videos = CheckBox(this).apply { text = "Include videos"; isChecked = photos.videos }
-        column.addView(videos)
-        val now = Button(this).apply { text = "Back up now" }
-        column.addView(now)
-        val photoStatus = note(photos.lastRun)
-        column.addView(photoStatus)
-
-        fun saveAndApply() {
-            photos.space = space.text.toString()
-            photos.wifiOnly = wifi.isChecked
-            photos.videos = videos.isChecked
-            photos.enabled = enabled.isChecked
-            PhotoSync.apply(this)
-        }
-        enabled.setOnCheckedChangeListener { _, on ->
-            if (on && !PhotoSync.hasPermission(this)) requestPermissions(PhotoSync.permissions(), 1)
-            saveAndApply()
-            photoStatus.text = if (on) "Backup is on." else "Backup is off."
-        }
-        wifi.setOnCheckedChangeListener { _, _ -> saveAndApply() }
-        videos.setOnCheckedChangeListener { _, _ -> saveAndApply() }
-        now.setOnClickListener {
-            saveAndApply()
-            if (!PhotoSync.hasPermission(this)) requestPermissions(PhotoSync.permissions(), 1)
-            else { PhotoSync.runNow(this); photoStatus.text = "Started: see the result here in a moment." }
-        }
-        setContentView(android.widget.ScrollView(this).apply { addView(column) })
-
-        thread {
-            val k = runCatching { Config.deviceKey(this) }
-            runOnUiThread {
-                key.text = k.getOrElse { it.message ?: "error" }
-                copy.isEnabled = k.isSuccess
+        tabs = labels.mapIndexed { i, (label, icon) ->
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, dp(8))
+                addView(icon(icon, R.color.muted, 24).apply { id = 1 })
+                addView(muted(label, 11f).apply { id = 2; gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) })
+                setOnClickListener { show(i) }
+                bar.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
             }
         }
-        copy.setOnClickListener {
-            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager)
-                .setPrimaryClip(ClipData.newPlainText("amana key", key.text))
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(col(R.color.bg))
+            addView(content, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(bar, LinearLayout.LayoutParams(-1, -2))
         }
-        connect.setOnClickListener {
-            val text = ticket.text.toString()
-            status.text = "Connecting…"
-            thread {
-                val r = runCatching {
-                    Config.saveTicket(this, text)
-                    Config.connect(this).spaces().size
-                }
-                runOnUiThread {
-                    status.text = r.fold({ "Connected: $it space(s)." }, { "Failed: ${it.message}" })
-                }
-            }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(b.left, b.top, b.right, 0)
+            bar.setPadding(0, 0, 0, b.bottom)
+            WindowInsetsCompat.CONSUMED
         }
-        column.postDelayed(object : Runnable {
-            override fun run() { photoStatus.text = photos.lastRun.ifEmpty { photoStatus.text.toString() }; column.postDelayed(this, 3000) }
-        }, 3000)
-        open.setOnClickListener {
-            val uri = DocumentsContract.buildRootUri(AmanaDocumentsProvider.AUTHORITY, AmanaDocumentsProvider.ROOT_ID)
-            runCatching {
-                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, DocumentsContract.Root.MIME_TYPE_ITEM))
-            }.onFailure { status.text = "Open the Files app and choose Amana in its menu." }
+        setContentView(root)
+        show(if (Config.loadTicket(this) == null) 2 else savedInstanceState?.getInt("tab", 0) ?: 0)
+    }
+
+    fun show(i: Int) {
+        if (i == current) { screens[i].onShow(); return }
+        current = i
+        content.removeAllViews()
+        content.addView(screens[i].root, FrameLayout.LayoutParams(-1, -1))
+        tabs.forEachIndexed { t, view ->
+            val on = t == i
+            view.findViewById<android.widget.ImageView>(1).setColorFilter(col(if (on) R.color.accent else R.color.muted))
+            view.findViewById<android.widget.TextView>(2).setTextColor(col(if (on) R.color.accent else R.color.muted))
         }
+        screens[i].onShow()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putInt("tab", current) }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (current >= 0 && screens[current].onBack()) return
+        @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
+        screens.forEach { it.onResult(requestCode, resultCode, data) }
     }
 }

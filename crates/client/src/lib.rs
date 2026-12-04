@@ -25,7 +25,7 @@ use amana_net::{ControlClient, EndpointAddr, NetError, Network, NetworkConfig};
 pub use amana_remote::{EnrollInfo, EnrollToken, ReaderInfo, ShareReport, UsageInfo};
 use amana_remote::{
     EntryDto, FileSummary, RemoteReply, RemoteRequest, RemoteResponse, Session, SpaceSummary,
-    StatusInfo, VersionDto,
+    StatusInfo, TreeEntryDto, VersionDto,
 };
 use tokio::runtime::Runtime;
 
@@ -266,6 +266,19 @@ impl Client {
         };
         match self.call(&request, None)? {
             RemoteReply::Entries(e) => Ok(e),
+            other => unexpected(other),
+        }
+    }
+
+    /// Every file of the space, in every folder, with the hash of its content.
+    pub fn tree(&self, space: &str) -> Result<Vec<TreeEntryDto>, ClientError> {
+        match self.call(
+            &RemoteRequest::FilesTree {
+                space: space.into(),
+            },
+            None,
+        )? {
+            RemoteReply::Tree(t) => Ok(t),
             other => unexpected(other),
         }
     }

@@ -50,6 +50,16 @@ pub struct EntryDto {
     pub modified: Option<u64>,
 }
 
+/// A file of a space, found by walking all its folders.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TreeEntryDto {
+    /// Path from the root of the space, `/`-separated.
+    pub path: String,
+    pub size: u64,
+    pub modified: u64,
+    pub content_hash: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionDto {
     pub version: String,
@@ -281,6 +291,11 @@ pub enum RemoteRequest {
         from: String,
         to: String,
     },
+    /// Every file of the space, in every folder, with the hash of its content (what names the
+    /// thumbnails of the pictures). Added after the others: the variants are positional.
+    FilesTree {
+        space: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -298,6 +313,7 @@ pub enum RemoteReply {
     Usage(UsageInfo),
     Shared(ShareReport),
     Readers(Vec<ReaderInfo>),
+    Tree(Vec<TreeEntryDto>),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

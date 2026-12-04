@@ -21,6 +21,13 @@
   pictures are referred to by content, a renamed picture stays in its albums.
 - Web interface: new design (sidebar, warm theme, dialogs, file details), an application system and
   a **Photos** gallery (by date taken, viewer with details).
+- **Android app redesigned like the web interface**: warm theme (light and dark), tabs **Files**
+  (browse, open, upload, rename, delete, new folder and space), **Photos** (the gallery by month with
+  the node's thumbnails, a viewer with the camera details, albums shared with the web interface) and
+  Settings (node, key, photo backup).
+- Remote protocol: `FilesTree` lists every file of a space with the hash of its content, which is
+  what the thumbnails are named after (added at the end of the requests: older clients are not
+  affected; an older node answers with an error).
 
 ### Changed
 

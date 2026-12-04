@@ -1,0 +1,179 @@
+package fr.sentiens.amana
+
+import android.app.AlertDialog
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import java.text.DateFormat
+import java.util.Date
+
+// The look of the web interface (warm ivory and terracotta, rounded, airy), in plain views.
+
+fun Context.dp(v: Number) = (v.toFloat() * resources.displayMetrics.density).toInt()
+fun Context.col(id: Int) = getColor(id)
+
+fun Context.shape(fill: Int, radius: Number = 14, stroke: Int = 0) = GradientDrawable().apply {
+    setColor(fill)
+    cornerRadius = dp(radius).toFloat()
+    if (stroke != 0) setStroke(dp(1), stroke)
+}
+
+/** A background that answers to touch. */
+fun Context.pressable(fill: Int, radius: Number = 14, stroke: Int = 0) = RippleDrawable(
+    ColorStateList.valueOf(col(R.color.accent_soft)),
+    shape(fill, radius, stroke),
+    shape(0xFFFFFFFF.toInt(), radius),
+)
+
+fun Context.text(
+    s: CharSequence,
+    size: Float = 15f,
+    color: Int = R.color.text,
+    weight: Int = 400,
+    display: Boolean = false,
+) = TextView(this).apply {
+    text = s
+    textSize = size
+    setTextColor(col(color))
+    typeface = if (display || weight >= 600) Typeface.create("sans-serif-medium", Typeface.NORMAL) else Typeface.DEFAULT
+}
+
+fun Context.muted(s: CharSequence, size: Float = 13f) = text(s, size, R.color.muted)
+
+fun Context.heading(s: CharSequence) = text(s, 26f, display = true)
+
+fun Context.icon(res: Int, tint: Int = R.color.muted, size: Number = 24) = ImageView(this).apply {
+    setImageResource(res)
+    setColorFilter(col(tint))
+    layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+}
+
+fun Context.iconButton(res: Int, tint: Int = R.color.muted, onClick: () -> Unit) = FrameLayout(this).apply {
+    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+    background = pressable(0, 22)
+    addView(icon(res, tint).apply { layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER) })
+    isClickable = true
+    setOnClickListener { onClick() }
+}
+
+fun Context.pill(label: String, primary: Boolean = false, onClick: () -> Unit) = TextView(this).apply {
+    text = label
+    textSize = 14f
+    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    gravity = Gravity.CENTER
+    setPadding(dp(18), dp(10), dp(18), dp(10))
+    setTextColor(col(if (primary) R.color.accent_on else R.color.text))
+    background = pressable(col(if (primary) R.color.accent else R.color.panel), 999, if (primary) 0 else col(R.color.line))
+    isClickable = true
+    setOnClickListener { onClick() }
+}
+
+fun Context.chip(label: String, on: Boolean, onClick: () -> Unit) = TextView(this).apply {
+    text = label
+    textSize = 14f
+    gravity = Gravity.CENTER
+    setPadding(dp(14), dp(7), dp(14), dp(7))
+    setTextColor(col(if (on) R.color.accent_on else R.color.text))
+    background = pressable(col(if (on) R.color.accent else R.color.panel), 999, if (on) 0 else col(R.color.line))
+    isClickable = true
+    setOnClickListener { onClick() }
+}
+
+/** A row of chips that scrolls sideways. */
+fun Context.chips(items: List<Pair<String, Boolean>>, onClick: (Int) -> Unit) = HorizontalScrollView(this).apply {
+    isHorizontalScrollBarEnabled = false
+    val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+    items.forEachIndexed { i, (label, on) ->
+        row.addView(
+            chip(label, on) { onClick(i) },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { rightMargin = dp(8) },
+        )
+    }
+    addView(row)
+}
+
+fun Context.card(vararg children: View) = LinearLayout(this).apply {
+    orientation = LinearLayout.VERTICAL
+    setPadding(dp(18), dp(16), dp(18), dp(16))
+    background = shape(col(R.color.panel), 16, col(R.color.line))
+    elevation = dp(1).toFloat()
+    children.forEach { addView(it) }
+}
+
+fun Context.field(hint: String, value: String = "", multiline: Boolean = false) = EditText(this).apply {
+    this.hint = hint
+    setText(value)
+    textSize = 14f
+    setTextColor(col(R.color.text))
+    setHintTextColor(col(R.color.muted))
+    background = shape(col(R.color.bg), 10, col(R.color.line))
+    setPadding(dp(13), dp(10), dp(13), dp(10))
+    inputType = InputType.TYPE_CLASS_TEXT or if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
+    if (!multiline) setSingleLine()
+}
+
+fun Context.toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+fun Context.askText(title: String, initial: String = "", ok: String = "OK", then: (String) -> Unit) {
+    val input = field("", initial).apply { setSelection(text.length) }
+    val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
+    AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
+        .setTitle(title).setView(box).setNegativeButton("Cancel", null)
+        .setPositiveButton(ok) { _, _ -> input.text.toString().trim().takeIf { it.isNotEmpty() }?.let(then) }
+        .show()
+}
+
+fun Context.confirm(title: String, message: String, action: String, then: () -> Unit) {
+    AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
+        .setTitle(title).setMessage(message).setNegativeButton("Cancel", null)
+        .setPositiveButton(action) { _, _ -> then() }.show()
+}
+
+fun Context.menu(title: String?, items: List<Pair<String, () -> Unit>>) {
+    AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
+        .apply { if (title != null) setTitle(title) }
+        .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }
+        .show()
+}
+
+/** Shown when a screen has nothing to list. */
+fun Context.empty(icon: Int, title: String, hint: String, action: View? = null) = LinearLayout(this).apply {
+    orientation = LinearLayout.VERTICAL
+    gravity = Gravity.CENTER
+    setPadding(dp(32), dp(48), dp(32), dp(32))
+    addView(FrameLayout(context).apply {
+        background = shape(col(R.color.accent_soft), 40)
+        addView(icon(icon, R.color.accent, 32).apply { layoutParams = FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER) })
+        layoutParams = LinearLayout.LayoutParams(dp(80), dp(80))
+    })
+    addView(text(title, 18f, display = true).apply { gravity = Gravity.CENTER; setPadding(0, dp(16), 0, dp(4)) })
+    addView(muted(hint, 14f).apply { gravity = Gravity.CENTER })
+    if (action != null) addView(action, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(18) })
+}
+
+fun size(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes B"
+    bytes < 1024 * 1024 -> "%.0f KB".format(bytes / 1024.0)
+    bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(bytes / 1048576.0)
+    else -> "%.2f GB".format(bytes / 1073741824.0)
+}
+
+fun day(secs: Long): String =
+    if (secs <= 0) "" else DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(secs * 1000))
+
+fun View.lp(w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT) =
+    apply { layoutParams = ViewGroup.MarginLayoutParams(w, h) }

@@ -1,5 +1,15 @@
-# Amana for Android: the node in the Files app, and photo backup
+# Amana for Android: your files and photos, the node in the Files app, and photo backup
 
+- **The app** has the look of the web interface (warm ivory and terracotta, light and dark) and
+  three tabs:
+  - **Files**: browse the spaces and folders, open a file in the app of your choice, upload,
+    rename, delete, make folders and spaces.
+  - **Photos**: the pictures of a space by month, shown with the thumbnails the node keeps in
+    `.thumbnails/` (so nothing is decoded on the phone), a full-screen viewer (swipe, details:
+    date taken, camera, exposure), and **albums**, kept in the same files as the web interface
+    (`.albums/`): create, add and remove pictures, rename, delete. Pictures backed up from the
+    phone appear there.
+  - **Settings**: the node's ticket, this phone's key, photo backup.
 - **A documents provider**: each Amana space is a folder in the system file picker and the Files
   app (like OneDrive or Nextcloud there). Files are downloaded from the swarm when opened, and
   uploaded when a writer closes them. Creating, renaming, moving (inside a space) and deleting
@@ -43,4 +53,7 @@ calls), large videos (a pass stopped by the system resumes where it left off), A
 ## Not yet
 
 Renaming, moving or deleting a **space**; moving a file to another space; notifications for
-changes made elsewhere (the Files app shows them when a folder is opened again).
+changes made elsewhere (the Files app shows them when a folder is opened again); zooming in the
+photo viewer; thumbnails of pictures in spaces that other nodes own (the node of this phone's
+account makes them only for its own spaces: the others show a placeholder, and the viewer opens the
+original); the Outfit font of the web interface (the app uses the system's medium weight).
