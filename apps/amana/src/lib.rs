@@ -36,8 +36,16 @@ pub fn default_data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".amana"))
 }
 
-/// The daemon's control socket, in a private subdirectory.
+/// The daemon's control socket: `$AMANAD_SOCKET`, then the `socket` of the configuration file
+/// (needed when the data directory is on a share that cannot hold a socket), otherwise a private
+/// subdirectory of the data directory.
 pub fn socket_path(data_dir: &Path) -> PathBuf {
+    if let Some(path) = env::var_os("AMANAD_SOCKET") {
+        return PathBuf::from(path);
+    }
+    if let Some(path) = daemon_config::configured_path("socket") {
+        return path;
+    }
     data_dir.join("run").join("amanad.sock")
 }
 

@@ -15,7 +15,9 @@
 
 # --- Node -------------------------------------------------------------------------------------
 # passphrase_file = "/etc/amana/passphrase"      # first line is the node's passphrase
-# socket = "/run/amana/amanad.sock"              # control socket (default: <data>/run/amanad.sock)
+# socket = "/run/amana/amanad.sock"              # control socket (default: <data>/run/amanad.sock);
+#                                                # needed when data_dir is on a network share (no sockets there);
+#                                                # `amana` reads it from this file too
 # account_passphrase_dir = "/etc/amana/accounts" # one file per family account, to unlock at start-up
 # web = "127.0.0.1:7680"                         # web interface (plain HTTP: keep it on loopback)
 

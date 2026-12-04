@@ -39,19 +39,24 @@ pub fn standard_places() -> Vec<PathBuf> {
     places
 }
 
-/// The `data_dir` of the configuration file, if there is one in a standard place (or at
-/// `$AMANAD_CONFIG`) and it sets it. Used by every program that has to find the data directory
-/// (the command line included), so a mistake is not reported here: the daemon reads the whole file
+/// An absolute path set in the configuration file found in a standard place (or at
+/// `$AMANAD_CONFIG`): `data_dir`, `socket`. Used by every program that has to find them (the
+/// command line included), so a mistake is not reported here: the daemon reads the whole file
 /// strictly when it starts.
-pub fn configured_data_dir() -> Option<PathBuf> {
+pub fn configured_path(key: &str) -> Option<PathBuf> {
     let asked = std::env::var_os("AMANAD_CONFIG").map(PathBuf::from);
     let file = match asked {
         Some(path) => path,
         None => standard_places().into_iter().find(|p| p.is_file())?,
     };
     let table: toml::Table = std::fs::read_to_string(file).ok()?.parse().ok()?;
-    let dir = PathBuf::from(table.get("data_dir")?.as_str()?);
-    dir.is_absolute().then_some(dir)
+    let path = PathBuf::from(table.get(key)?.as_str()?);
+    path.is_absolute().then_some(path)
+}
+
+/// The `data_dir` of the configuration file, if it sets one.
+pub fn configured_data_dir() -> Option<PathBuf> {
+    configured_path("data_dir")
 }
 
 /// The settings, as `(key, environment variable)` pairs, from the daemon's environment variables.
