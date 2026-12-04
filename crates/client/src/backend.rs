@@ -5,6 +5,7 @@
 //! still prove, with a valid device certificate, that the transport key it connected with is
 //! the one the certificate names.
 
+use amana_shared_kernel::RwLockExt;
 use std::{
     collections::HashSet,
     sync::RwLock,
@@ -67,7 +68,7 @@ impl ClientBackend {
                 Some(DeviceId::from_bytes(<[u8; 32]>::try_from(bytes).ok()?))
             })
             .collect();
-        let mut state = self.state.write().expect("client state");
+        let mut state = self.state.writing();
         state.member = Some(session.device_cert.body.member);
         state.hello = Hello::new(session.device_cert.clone(), session.memberships.clone());
         state.vouched = vouched;
@@ -78,7 +79,7 @@ const REFUSED: BackendError = BackendError::NotAuthorized;
 
 impl Backend for ClientBackend {
     fn hello(&self) -> Hello {
-        self.state.read().expect("client state").hello.clone()
+        self.state.reading().hello.clone()
     }
 
     fn authorize(&self, remote: &DeviceId, hello: &Hello) -> Result<PeerAccess, AuthError> {
@@ -92,7 +93,7 @@ impl Backend for ClientBackend {
         if hello.device.body.device != *remote {
             return Err(AuthError::DeviceMismatch);
         }
-        let state = self.state.read().expect("client state");
+        let state = self.state.reading();
         if !state.vouched.contains(remote) {
             return Err(AuthError::NotAuthorized);
         }
@@ -109,11 +110,7 @@ impl Backend for ClientBackend {
     }
 
     fn revalidate(&self, access: &PeerAccess) -> bool {
-        self.state
-            .read()
-            .expect("client state")
-            .vouched
-            .contains(&access.device)
+        self.state.reading().vouched.contains(&access.device)
     }
 
     fn may_read_space(&self, _: &PeerAccess, _: &SpaceId) -> bool {

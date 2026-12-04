@@ -17,6 +17,7 @@
 //! - **One pool.** All accounts share the administrator's disk limits (total hosted, free space
 //!   kept); each also has quotas of its own.
 
+use amana_shared_kernel::LockExt;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     fs,
@@ -201,7 +202,7 @@ impl Accounts {
         if let Ok(admin) = self.admin() {
             append_line(&admin.dir().join("state").join(EVENTS_FILE), &event);
         }
-        let mut events = self.events.lock().expect("events lock");
+        let mut events = self.events.locked();
         if events.len() >= MAX_EVENTS {
             events.pop_front();
         }
@@ -211,7 +212,7 @@ impl Accounts {
     // ----- Throttling of secrets guessed over the network ----------------------------------
 
     fn throttle(&self, key: &str) -> Result<(), NodeError> {
-        let mut attempts = self.attempts.lock().expect("attempts lock");
+        let mut attempts = self.attempts.locked();
         let Some(list) = attempts.get_mut(key) else {
             return Ok(());
         };
@@ -229,7 +230,7 @@ impl Accounts {
     }
 
     fn failed(&self, key: &str) {
-        let mut attempts = self.attempts.lock().expect("attempts lock");
+        let mut attempts = self.attempts.locked();
         // The keys are partly chosen by whoever sends the requests: the table has a ceiling.
         if attempts.len() >= MAX_TRACKED_KEYS && !attempts.contains_key(key) {
             attempts.retain(|_, list| list.iter().any(|at| at.elapsed() < ATTEMPT_WINDOW));
@@ -253,21 +254,14 @@ impl Accounts {
 
     /// Is this client key one of an account's, or may it try an enrollment code?
     pub(crate) fn admits(&self, device: &DeviceId) -> bool {
-        self.account_of(device).is_some()
-            || !self
-                .registry
-                .lock()
-                .expect("registry lock")
-                .pending
-                .is_empty()
+        self.account_of(device).is_some() || !self.registry.locked().pending.is_empty()
     }
 
     /// The account this client key was enrolled for.
     pub(crate) fn account_of(&self, device: &DeviceId) -> Option<String> {
         let names: Vec<String> = self
             .registry
-            .lock()
-            .expect("registry lock")
+            .locked()
             .accounts
             .iter()
             .map(|e| e.name.clone())
@@ -283,13 +277,12 @@ impl Accounts {
     }
 
     pub(crate) fn node(&self, name: &str) -> Option<Arc<Node>> {
-        self.open.lock().expect("open lock").get(name).cloned()
+        self.open.locked().get(name).cloned()
     }
 
     fn open_nodes(&self) -> Vec<(String, Arc<Node>)> {
         self.open
-            .lock()
-            .expect("open lock")
+            .locked()
             .iter()
             .map(|(n, node)| (n.clone(), node.clone()))
             .collect()
@@ -338,7 +331,7 @@ impl Accounts {
             )
         };
         {
-            let mut registry = self.registry.lock().expect("registry lock");
+            let mut registry = self.registry.locked();
             if registry.accounts.iter().any(|e| e.name == name) || self.account_dir(name).exists() {
                 return Err(NodeError::Invalid(format!(
                     "an account named \"{name}\" already exists"
@@ -375,12 +368,7 @@ impl Accounts {
                 Err(NodeError::NoSuchCommunity(asked.to_string()))
             };
         }
-        let current = self
-            .registry
-            .lock()
-            .expect("registry lock")
-            .community
-            .clone();
+        let current = self.registry.locked().community.clone();
         if let Some(current) = current.filter(|c| known.contains(c)) {
             return Ok(current);
         }
@@ -412,8 +400,7 @@ impl Accounts {
         let hash = code_hash(code);
         let pending = self
             .registry
-            .lock()
-            .expect("registry lock")
+            .locked()
             .pending
             .iter()
             .find(|p| p.code_hash == hash && p.expires > now)
@@ -439,7 +426,7 @@ impl Accounts {
         if dir.exists() {
             return Err(NodeError::AlreadyInitialized);
         }
-        let kdf = *self.kdf.lock().expect("kdf lock");
+        let kdf = *self.kdf.locked();
         let (node, mnemonic) = Node::init(&dir, passphrase, kdf)?;
         let info = node.identity_info()?;
         let node = match self.adopt(&pending.name, node) {
@@ -451,7 +438,7 @@ impl Accounts {
         };
         node.remote_authorize(&client.to_string(), &pending.name)?;
         {
-            let mut registry = self.registry.lock().expect("registry lock");
+            let mut registry = self.registry.locked();
             registry.pending.retain(|p| p.name != pending.name);
             registry.accounts.push(Entry {
                 name: pending.name.clone(),
@@ -478,8 +465,7 @@ impl Accounts {
     fn join_community(&self, admin: &Node, node: &Node) -> Result<(), NodeError> {
         let community = self
             .registry
-            .lock()
-            .expect("registry lock")
+            .locked()
             .community
             .clone()
             .ok_or_else(|| NodeError::Invalid("no community for the accounts".into()))?;
@@ -499,10 +485,7 @@ impl Accounts {
         node.join_shared_pool(self.pool.clone());
         node.set_replication_factor(admin.replication_factor());
         (self.launcher)(&node)?;
-        self.open
-            .lock()
-            .expect("open lock")
-            .insert(name.to_string(), node.clone());
+        self.open.locked().insert(name.to_string(), node.clone());
         Ok(node)
     }
 
@@ -513,8 +496,7 @@ impl Accounts {
         }
         if !self
             .registry
-            .lock()
-            .expect("registry lock")
+            .locked()
             .accounts
             .iter()
             .any(|e| e.name == name)
@@ -542,8 +524,7 @@ impl Accounts {
     pub(crate) fn lock(&self, name: &str) -> Result<(), NodeError> {
         let node = self
             .open
-            .lock()
-            .expect("open lock")
+            .locked()
             .remove(name)
             .ok_or_else(|| NodeError::Invalid(format!("account not unlocked: {name}")))?;
         Self::stop(&node);
@@ -557,7 +538,7 @@ impl Accounts {
 
     /// Stops every account (the daemon is shutting down).
     pub(crate) fn stop_all(&self) {
-        let nodes: Vec<_> = std::mem::take(&mut *self.open.lock().expect("open lock"))
+        let nodes: Vec<_> = std::mem::take(&mut *self.open.locked())
             .into_values()
             .collect();
         for node in nodes {
@@ -569,8 +550,7 @@ impl Accounts {
     pub(crate) fn unlock_from(&self, dir: &Path) {
         let names: Vec<String> = self
             .registry
-            .lock()
-            .expect("registry lock")
+            .locked()
             .accounts
             .iter()
             .map(|e| e.name.clone())
@@ -666,14 +646,14 @@ impl Accounts {
             ));
         }
         let (entry, community) = {
-            let registry = self.registry.lock().expect("registry lock");
+            let registry = self.registry.locked();
             let entry = registry.accounts.iter().find(|e| e.name == name).cloned();
             if entry.is_none() && !registry.pending.iter().any(|p| p.name == name) {
                 return Err(NodeError::NoSuchAccount(name.to_string()));
             }
             (entry, registry.community.clone())
         };
-        if let Some(node) = self.open.lock().expect("open lock").remove(name) {
+        if let Some(node) = self.open.locked().remove(name) {
             Self::stop(&node);
         }
         if let (Some(entry), Some(community)) = (&entry, &community) {
@@ -687,7 +667,7 @@ impl Accounts {
             fs::remove_dir_all(&dir)?;
         }
         {
-            let mut registry = self.registry.lock().expect("registry lock");
+            let mut registry = self.registry.locked();
             registry.accounts.retain(|e| e.name != name);
             registry.pending.retain(|p| p.name != name);
             registry.managed.retain(|m| m.account != name);
@@ -711,8 +691,7 @@ impl Accounts {
         }
         if !self
             .registry
-            .lock()
-            .expect("registry lock")
+            .locked()
             .accounts
             .iter()
             .any(|e| e.name == name)
@@ -738,10 +717,7 @@ impl Accounts {
     /// The administrator's view of the whole daemon.
     pub(crate) fn info(&self) -> Result<AccountsInfo, NodeError> {
         let admin = self.admin()?;
-        let (registry, now) = (
-            self.registry.lock().expect("registry lock").clone(),
-            admin.clock.now().as_secs(),
-        );
+        let (registry, now) = (self.registry.locked().clone(), admin.clock.now().as_secs());
         let row = |name: &str, state: &str, usage: Option<UsageInfo>, node: Option<&Node>| {
             let (stored, storage_quota, hosted, hosting_cap, spaces, refused) = match &usage {
                 Some(u) => (
@@ -807,13 +783,7 @@ impl Accounts {
                     .map(|(total, free)| DiskInfo { total, free }),
             },
             accounts,
-            events: self
-                .events
-                .lock()
-                .expect("events lock")
-                .iter()
-                .cloned()
-                .collect(),
+            events: self.events.locked().iter().cloned().collect(),
             history: load_lines::<UsageSample>(
                 &admin.dir().join("state").join(HISTORY_FILE),
                 HISTORY_DAYS,

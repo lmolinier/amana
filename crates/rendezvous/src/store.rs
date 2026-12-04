@@ -1,6 +1,7 @@
 //! Storage port of the directory, and its SQLite adapter.
 
 #[cfg(feature = "server")]
+use amana_shared_kernel::LockExt;
 use std::path::Path;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -108,7 +109,7 @@ impl Store for SqliteStore {
         max_members: usize,
         max_devices: usize,
     ) -> Result<(), StoreError> {
-        let mut conn = self.conn.lock().expect("SQLite lock");
+        let mut conn = self.conn.locked();
         let tx = conn.transaction()?;
         let id = key(member);
         let known: bool = tx
@@ -170,7 +171,7 @@ impl Store for SqliteStore {
     }
 
     fn routes_of(&self, member: &MemberId, now: u64) -> Result<Vec<Route>, StoreError> {
-        let conn = self.conn.lock().expect("SQLite lock");
+        let conn = self.conn.locked();
         let mut stmt = conn.prepare(
             "SELECT route FROM routes WHERE member = ?1 AND expires_at > ?2 ORDER BY device",
         )?;
@@ -186,7 +187,7 @@ impl Store for SqliteStore {
     }
 
     fn is_known(&self, member: &MemberId) -> Result<bool, StoreError> {
-        let conn = self.conn.lock().expect("SQLite lock");
+        let conn = self.conn.locked();
         Ok(conn
             .query_row(
                 "SELECT 1 FROM members WHERE member = ?1",
@@ -198,7 +199,7 @@ impl Store for SqliteStore {
     }
 
     fn purge(&self, now: u64, forget_before: u64) -> Result<usize, StoreError> {
-        let mut conn = self.conn.lock().expect("SQLite lock");
+        let mut conn = self.conn.locked();
         let tx = conn.transaction()?;
         let routes = tx.execute("DELETE FROM routes WHERE expires_at <= ?1", [now as i64])?;
         let members = tx.execute(
@@ -210,7 +211,7 @@ impl Store for SqliteStore {
     }
 
     fn counts(&self, now: u64) -> Result<(usize, usize), StoreError> {
-        let conn = self.conn.lock().expect("SQLite lock");
+        let conn = self.conn.locked();
         let members: i64 = conn.query_row("SELECT COUNT(*) FROM members", [], |r| r.get(0))?;
         let routes: i64 = conn.query_row(
             "SELECT COUNT(*) FROM routes WHERE expires_at > ?1",
@@ -252,7 +253,7 @@ impl Store for MemoryStore {
         max_members: usize,
         max_devices: usize,
     ) -> Result<(), StoreError> {
-        let mut state = self.state.lock().expect("store lock");
+        let mut state = self.state.locked();
         let id = key(member);
         if !state.members.contains_key(&id) && state.members.len() >= max_members {
             return Err(StoreError::Full);
@@ -283,7 +284,7 @@ impl Store for MemoryStore {
 
     fn routes_of(&self, member: &MemberId, now: u64) -> Result<Vec<Route>, StoreError> {
         let id = key(member);
-        let state = self.state.lock().expect("store lock");
+        let state = self.state.locked();
         Ok(state
             .routes
             .iter()
@@ -293,16 +294,11 @@ impl Store for MemoryStore {
     }
 
     fn is_known(&self, member: &MemberId) -> Result<bool, StoreError> {
-        Ok(self
-            .state
-            .lock()
-            .expect("store lock")
-            .members
-            .contains_key(&key(member)))
+        Ok(self.state.locked().members.contains_key(&key(member)))
     }
 
     fn purge(&self, now: u64, forget_before: u64) -> Result<usize, StoreError> {
-        let mut state = self.state.lock().expect("store lock");
+        let mut state = self.state.locked();
         let (routes, members) = (state.routes.len(), state.members.len());
         state.routes.retain(|_, (_, exp)| *exp > now);
         state.members.retain(|_, last| *last >= forget_before);
@@ -310,7 +306,7 @@ impl Store for MemoryStore {
     }
 
     fn counts(&self, now: u64) -> Result<(usize, usize), StoreError> {
-        let state = self.state.lock().expect("store lock");
+        let state = self.state.locked();
         let valid = state.routes.values().filter(|(_, exp)| *exp > now).count();
         Ok((state.members.len(), valid))
     }

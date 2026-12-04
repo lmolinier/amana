@@ -1,3 +1,4 @@
+use amana_shared_kernel::RwLockExt;
 use std::{
     collections::HashSet,
     fs::{self, File},
@@ -125,11 +126,11 @@ impl FsChunkStore {
     }
 
     fn packs(&self) -> std::sync::RwLockReadGuard<'_, Packs> {
-        self.packs.read().expect("packs lock")
+        self.packs.reading()
     }
 
     fn packs_mut(&self) -> std::sync::RwLockWriteGuard<'_, Packs> {
-        self.packs.write().expect("packs lock")
+        self.packs.writing()
     }
 
     /// Saves to disk the index of packs from which chunks were deleted. To be called after a

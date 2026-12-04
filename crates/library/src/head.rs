@@ -1,3 +1,4 @@
+use amana_shared_kernel::LockExt;
 use std::{collections::HashMap, sync::Mutex};
 
 use amana_crypto::{Hash, Signature};
@@ -94,7 +95,7 @@ impl MemoryHeadStore {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<SpaceId, Vec<Head>>> {
-        self.spaces.lock().expect("head lock poisoned")
+        self.spaces.locked()
     }
 }
 

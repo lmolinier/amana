@@ -1,3 +1,4 @@
+use amana_shared_kernel::LockExt;
 use std::{
     collections::{BTreeMap, HashMap},
     fs::{self, File, OpenOptions},
@@ -898,11 +899,11 @@ impl Node {
     }
 
     pub(crate) fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().expect("state lock poisoned")
+        self.state.locked()
     }
 
     pub(crate) fn write_guard(&self) -> MutexGuard<'_, ()> {
-        self.write_lock.lock().expect("write lock poisoned")
+        self.write_lock.locked()
     }
 
     pub(crate) fn persist(&self, state: &State) -> Result<(), NodeError> {

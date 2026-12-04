@@ -21,6 +21,13 @@
   pictures are bounded; changing an album starts from what the node has now, so a change made
   meanwhile from the web interface or another phone is not undone.
 
+### Changed (robustness)
+
+- **A panic in one thread no longer makes the node stop answering.** The locks protecting the state
+  were "poisoned" by a panic in any thread that held one, and every later call then panicked too;
+  they now stay usable (`LockExt` in `amana-shared-kernel`), which suits a daemon meant to run on a
+  small device.
+
 ### Security
 
 - **Directory nodes**: the limit per address now applies (the address of the caller was not

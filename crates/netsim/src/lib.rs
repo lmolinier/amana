@@ -16,6 +16,7 @@
 //! Random decisions come from a generator initialized with a seed: with the same seed, the same
 //! packets are lost (durations, however, depend on the scheduler).
 
+use amana_shared_kernel::LockExt;
 use std::{
     collections::HashMap,
     io,
@@ -142,7 +143,7 @@ struct Shared {
 
 impl Shared {
     fn random(&self) -> f64 {
-        let mut state = self.rng.lock().expect("generator");
+        let mut state = self.rng.locked();
         // xorshift64*
         *state ^= *state >> 12;
         *state ^= *state << 25;
@@ -161,7 +162,7 @@ impl Shared {
         if self.blackhole.load(Ordering::SeqCst) {
             return self.drop_packet();
         }
-        let c = self.conditions.lock().expect("conditions").clone();
+        let c = self.conditions.locked().clone();
         if self.random() < c.loss {
             return self.drop_packet();
         }
@@ -175,7 +176,7 @@ impl Shared {
         // Serialization on the link: a packet waits for the previous ones to be sent.
         let mut ready = now;
         if let Some(rate) = c.bandwidth {
-            let mut free = self.link_free[direction as usize].lock().expect("link");
+            let mut free = self.link_free[direction as usize].locked();
             let start = free.map_or(now, |f| f.max(now));
             if start - now > c.queue_limit {
                 return self.drop_packet(); // queue full
@@ -283,7 +284,7 @@ impl Proxy {
                 }
             })
         };
-        tasks.lock().expect("tasks").push(main);
+        tasks.locked().push(main);
         Ok(Proxy {
             addr,
             shared,
@@ -298,7 +299,7 @@ impl Proxy {
 
     /// Changes the conditions on the fly (immediate effect on new packets).
     pub fn set(&self, conditions: Conditions) {
-        *self.shared.conditions.lock().expect("conditions") = conditions;
+        *self.shared.conditions.locked() = conditions;
     }
 
     /// Total outage (`true`) or restoration (`false`), in both directions.
@@ -318,7 +319,7 @@ impl Proxy {
     }
 
     pub fn shutdown(&self) {
-        for task in self.tasks.lock().expect("tasks").drain(..) {
+        for task in self.tasks.locked().drain(..) {
             task.abort();
         }
     }
@@ -359,7 +360,7 @@ async fn upstream_for(
         client,
         shared.clone(),
     ));
-    tasks.lock().expect("tasks").push(handle);
+    tasks.locked().push(handle);
     Some(socket)
 }
 

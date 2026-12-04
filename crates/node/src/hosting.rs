@@ -8,6 +8,7 @@
 //! Each member has their own directory and their own quota: nobody can fill the disk
 //! at the expense of others, and a removed member is deleted in one go.
 
+use amana_shared_kernel::{LockExt, RwLockExt};
 use std::{
     collections::HashMap,
     fs,
@@ -102,7 +103,7 @@ impl Hosted {
             .chunks
             .total_bytes()
             .map_err(|e| BackendError::Internal(e.to_string()))?;
-        let mut used = self.used.lock().expect("quota lock");
+        let mut used = self.used.locked();
         self.set_used(&mut used, total);
         Ok(())
     }
@@ -175,7 +176,7 @@ impl Hosted {
     }
 
     pub(crate) fn used(&self) -> u64 {
-        *self.used.lock().expect("quota lock")
+        *self.used.locked()
     }
 }
 
@@ -193,9 +194,12 @@ struct ProofTurn<'a>(&'a ProofGate);
 
 impl ProofGate {
     fn enter(&self) -> ProofTurn<'_> {
-        let mut running = self.running.lock().expect("proof gate lock");
+        let mut running = self.running.locked();
         while *running >= MAX_CONCURRENT_PROOFS {
-            running = self.freed.wait(running).expect("proof gate lock");
+            running = self
+                .freed
+                .wait(running)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         *running += 1;
         ProofTurn(self)
@@ -204,7 +208,7 @@ impl ProofGate {
 
 impl Drop for ProofTurn<'_> {
     fn drop(&mut self) {
-        *self.0.running.lock().expect("proof gate lock") -= 1;
+        *self.0.running.locked() -= 1;
         self.0.freed.notify_one();
     }
 }
@@ -282,8 +286,7 @@ impl HostingRegistry {
     /// Quota offered to this member: their own if one was set, the default otherwise.
     pub(crate) fn quota_for(&self, owner: &str) -> u64 {
         self.limits
-            .read()
-            .expect("limits lock")
+            .reading()
             .members
             .get(owner)
             .copied()
@@ -291,11 +294,11 @@ impl HostingRegistry {
     }
 
     pub(crate) fn set_limits(&self, limits: HostingLimits) {
-        *self.limits.write().expect("limits lock") = limits;
+        *self.limits.writing() = limits;
     }
 
     pub(crate) fn account_cap(&self) -> Option<u64> {
-        self.limits.read().expect("limits lock").total
+        self.limits.reading().total
     }
 
     /// Bytes hosted for all members.
@@ -304,13 +307,13 @@ impl HostingRegistry {
     }
 
     pub(crate) fn pool(&self) -> Arc<StoragePool> {
-        self.pool.read().expect("pool lock").clone()
+        self.pool.reading().clone()
     }
 
     /// Joins a pool shared with other nodes (several accounts in one daemon).
     pub(crate) fn join_pool(&self, pool: Arc<StoragePool>) {
         pool.register(&self.total);
-        *self.pool.write().expect("pool lock") = pool;
+        *self.pool.writing() = pool;
     }
 
     pub(crate) fn refused(&self) -> u64 {
@@ -339,7 +342,7 @@ impl HostingRegistry {
         if !is_member_dir_name(owner) {
             return Err(BackendError::Invalid("invalid member identifier".into()));
         }
-        let mut owners = self.owners.lock().expect("hosting lock");
+        let mut owners = self.owners.locked();
         if let Some(h) = owners.get(owner) {
             return Ok(h.clone());
         }
@@ -382,7 +385,7 @@ impl HostingRegistry {
         use std::io::Write;
         let internal = |e: &dyn std::fmt::Display| BackendError::Internal(e.to_string());
         let hosted = self.hosted(owner)?;
-        let mut used = hosted.used.lock().expect("quota lock");
+        let mut used = hosted.used.locked();
 
         if hosted.chunks.has(&id).map_err(|e| internal(&e))? {
             return Ok(PutProgress {

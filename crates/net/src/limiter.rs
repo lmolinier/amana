@@ -3,6 +3,7 @@
 //! A [`Throttle`] is a token bucket shared by all of a node's connections. The rate can change
 //! at any moment (time windows, user command): waits in progress adapt within the next 250 ms.
 
+use amana_shared_kernel::LockExt;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -70,11 +71,11 @@ impl Throttle {
     }
 
     pub fn rate(&self) -> Rate {
-        self.state.lock().expect("limiter lock").rate
+        self.state.locked().rate
     }
 
     pub fn set_rate(&self, rate: Rate) {
-        let mut s = self.state.lock().expect("limiter lock");
+        let mut s = self.state.locked();
         Self::refill(&mut s);
         s.rate = rate;
         if rate == Rate::Unlimited {
@@ -88,7 +89,7 @@ impl Throttle {
 
     /// Data bytes that have passed through this limiter.
     pub fn total(&self) -> u64 {
-        self.state.lock().expect("limiter lock").total
+        self.state.locked().total
     }
 
     /// Reserves `bytes` bytes: returns once the average rate allows it.
@@ -97,7 +98,7 @@ impl Throttle {
     /// [`Paused`] if the direction is (or becomes, while waiting) suspended.
     pub async fn acquire(&self, bytes: usize) -> Result<(), Paused> {
         {
-            let mut s = self.state.lock().expect("limiter lock");
+            let mut s = self.state.locked();
             match s.rate {
                 Rate::Paused => return Err(Paused),
                 Rate::Unlimited => {
@@ -113,7 +114,7 @@ impl Throttle {
         }
         loop {
             let wait = {
-                let mut s = self.state.lock().expect("limiter lock");
+                let mut s = self.state.locked();
                 match s.rate {
                     Rate::Paused => return Err(Paused),
                     Rate::Unlimited => return Ok(()),

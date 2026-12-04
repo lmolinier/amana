@@ -5,6 +5,7 @@
 //! read itself, bounding the bytes read also bounds the integrity check's CPU. The rate can
 //! be changed on the fly.
 
+use amana_shared_kernel::LockExt;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -52,7 +53,7 @@ impl DiskBudget {
     }
 
     pub(crate) fn set(&self, rate: RateSpec) {
-        let mut s = self.state.lock().expect("budget lock");
+        let mut s = self.state.locked();
         Self::refill(&mut s);
         s.rate = rate;
         if rate == RateSpec::Unlimited {
@@ -61,19 +62,19 @@ impl DiskBudget {
     }
 
     pub(crate) fn rate(&self) -> RateSpec {
-        self.state.lock().expect("budget lock").rate
+        self.state.locked().rate
     }
 
     /// Bytes paid since creation.
     pub(crate) fn total(&self) -> u64 {
-        self.state.lock().expect("budget lock").total
+        self.state.locked().total
     }
 
     /// Pays `bytes` bytes, waiting if needed. `Err` if the budget is paused or if `stop`
     /// is raised while waiting.
     pub(crate) fn acquire(&self, bytes: u64, stop: &AtomicBool) -> Result<(), Halt> {
         {
-            let mut s = self.state.lock().expect("budget lock");
+            let mut s = self.state.locked();
             match s.rate {
                 RateSpec::Paused => return Err(Halt::Paused),
                 RateSpec::Unlimited => {
@@ -92,7 +93,7 @@ impl DiskBudget {
                 return Err(Halt::Stopped);
             }
             let wait = {
-                let mut s = self.state.lock().expect("budget lock");
+                let mut s = self.state.locked();
                 match s.rate {
                     RateSpec::Paused => return Err(Halt::Paused),
                     RateSpec::Unlimited => return Ok(()),

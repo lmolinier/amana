@@ -1,3 +1,4 @@
+use amana_shared_kernel::LockExt;
 use std::{
     collections::HashSet,
     fs,
@@ -61,8 +62,7 @@ impl ExternalPlugin {
 
     fn is_echo(&self, space: &str, path: &str) -> bool {
         self.own_writes
-            .lock()
-            .expect("lock")
+            .locked()
             .remove(&(space.to_string(), path.to_string()))
     }
 }
@@ -300,8 +300,7 @@ impl Worker {
                     let source = self.inside_scratch(&from)?;
                     let file = fs::File::open(source).map_err(|e| e.to_string())?;
                     self.own_writes
-                        .lock()
-                        .expect("lock")
+                        .locked()
                         .insert((space.clone(), path.clone()));
                     node.add_file(&space, &path, file)
                         .map_err(|e| e.to_string())?;
@@ -312,8 +311,7 @@ impl Worker {
             Op::Remove { space, path, req } => {
                 let result = self.allowed(node, &space, true).and_then(|()| {
                     self.own_writes
-                        .lock()
-                        .expect("lock")
+                        .locked()
                         .insert((space.clone(), path.clone()));
                     node.remove(&space, &path).map_err(|e| e.to_string())?;
                     Ok(json!({}))

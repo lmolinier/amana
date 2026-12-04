@@ -14,6 +14,7 @@
 //! - **Garbage collection never deletes when in doubt.** If even one of our spaces cannot be
 //!   traversed locally, we give up without deleting anything.
 
+use amana_shared_kernel::LockExt;
 use std::{
     collections::HashSet,
     fs,
@@ -292,7 +293,7 @@ impl Node {
     }
 
     pub fn maintenance_status(&self) -> MaintenanceStatus {
-        let file = self.maint.lock().expect("maintenance lock");
+        let file = self.maint.locked();
         MaintenanceStatus {
             scrub: file.scrub.clone(),
             disk_rate: self.budget.rate(),
@@ -324,7 +325,7 @@ impl Node {
 
     fn scrub_begin(&self) {
         {
-            let mut file = self.maint.lock().expect("maintenance lock");
+            let mut file = self.maint.locked();
             let (last_completed, unrepaired) = (
                 file.scrub.last_completed,
                 std::mem::take(&mut file.scrub.unrepaired),
@@ -344,7 +345,7 @@ impl Node {
     }
 
     fn scrub_finish(&self) {
-        let mut file = self.maint.lock().expect("maintenance lock");
+        let mut file = self.maint.locked();
         file.scrub.in_progress = false;
         file.scrub.last_completed = Some(now_secs());
         file.cursor = None;
@@ -353,20 +354,14 @@ impl Node {
 
     /// Tries again to fetch the chunks that could not be returned earlier.
     fn retry_unrepaired(&self) {
-        let pending: Vec<String> = self
-            .maint
-            .lock()
-            .expect("maintenance lock")
-            .scrub
-            .unrepaired
-            .clone();
+        let pending: Vec<String> = self.maint.locked().scrub.unrepaired.clone();
         for hex in pending {
             let Ok(id) = hex.parse::<ChunkId>() else {
                 continue;
             };
             let was_present = self.local_chunks.has(&id).unwrap_or(false);
             if was_present || self.repair_local(&id) {
-                let mut file = self.maint.lock().expect("maintenance lock");
+                let mut file = self.maint.locked();
                 file.scrub.unrepaired.retain(|h| *h != hex);
                 if !was_present {
                     file.scrub.repaired += 1;
@@ -424,7 +419,7 @@ impl Node {
         let dirs = self.net_store.fetched() - fetched_before;
         missing += dirs;
         repaired += dirs;
-        let mut file = self.maint.lock().expect("maintenance lock");
+        let mut file = self.maint.locked();
         file.scrub.missing_reachable += missing;
         file.scrub.repaired += repaired;
         for hex in unrepaired {
@@ -455,7 +450,7 @@ impl Node {
             targets: self.targets(),
             next_target: 0,
             current: None,
-            resume: self.maint.lock().expect("maintenance lock").cursor.clone(),
+            resume: self.maint.locked().cursor.clone(),
         }
     }
 
@@ -570,7 +565,7 @@ impl Node {
                 h.chunks.flush();
             }
         }
-        let mut file = self.maint.lock().expect("maintenance lock");
+        let mut file = self.maint.locked();
         let s = &mut file.scrub;
         s.checked += delta.checked;
         s.bytes += delta.bytes;
@@ -621,13 +616,7 @@ impl Node {
     #[doc(hidden)]
     pub fn scrub_partial(&self, max_chunks: usize) -> Result<bool, NodeError> {
         let stop = AtomicBool::new(false);
-        if !self
-            .maint
-            .lock()
-            .expect("maintenance lock")
-            .scrub
-            .in_progress
-        {
+        if !self.maint.locked().scrub.in_progress {
             self.scrub_begin();
         }
         let mut plan = self.scrub_plan();
@@ -643,7 +632,7 @@ impl Node {
     }
 
     fn scrub_due(&self, interval: Duration) -> bool {
-        let file = self.maint.lock().expect("maintenance lock");
+        let file = self.maint.locked();
         if file.scrub.in_progress {
             return true;
         }
@@ -659,7 +648,7 @@ impl Node {
             return Ok(());
         }
         let (tx, rx) = mpsc::channel::<()>();
-        *self.maint_tx.lock().expect("maintenance lock") = Some(tx);
+        *self.maint_tx.locked() = Some(tx);
         let stop = self.maint_stop.clone();
         stop.store(false, Ordering::SeqCst);
         let weak: Weak<Node> = Arc::downgrade(self);
@@ -684,7 +673,7 @@ impl Node {
                         }
                         continue;
                     }
-                    let begun = node.maint.lock().expect("lock").scrub.in_progress;
+                    let begun = node.maint.locked().scrub.in_progress;
                     if !begun {
                         node.scrub_begin();
                         plan = None;
@@ -728,7 +717,7 @@ impl Node {
 
     pub fn stop_maintenance(&self) {
         self.maint_stop.store(true, Ordering::SeqCst);
-        self.maint_tx.lock().expect("maintenance lock").take();
+        self.maint_tx.locked().take();
     }
 
     // ----- Pack grouping --------------------------------------------------------------
@@ -911,7 +900,7 @@ impl Node {
         }
 
         self.local_chunks.flush();
-        let mut file = self.maint.lock().expect("maintenance lock");
+        let mut file = self.maint.locked();
         file.last_gc = Some(report.clone());
         self.save_maintenance(&file);
         Ok(report)

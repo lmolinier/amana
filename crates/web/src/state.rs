@@ -1,6 +1,7 @@
 //! Shared state: sessions, failed sign-ins, the administrator's node.
 
 use super::*;
+use amana_shared_kernel::LockExt;
 
 // ----- State -----------------------------------------------------------------------------------
 
@@ -26,7 +27,7 @@ pub(crate) struct Attempts(Mutex<HashMap<String, Vec<Instant>>>);
 
 impl Attempts {
     pub(crate) fn blocked(&self, key: &str) -> bool {
-        let mut map = self.0.lock().expect("attempts lock");
+        let mut map = self.0.locked();
         let Some(list) = map.get_mut(key) else {
             return false;
         };
@@ -40,7 +41,7 @@ impl Attempts {
     }
 
     pub(crate) fn fail(&self, key: &str) {
-        let mut map = self.0.lock().expect("attempts lock");
+        let mut map = self.0.locked();
         if map.len() >= MAX_TRACKED_KEYS && !map.contains_key(key) {
             // Names made up by a client cannot make the table grow without end: forget the keys
             // whose failures are all old, and if it is still full, the oldest.
@@ -101,7 +102,7 @@ impl App {
     pub(crate) fn open_session(&self, account: &str) -> (String, String) {
         let token = hex::encode(amana_crypto::random_bytes::<32>());
         let csrf = hex::encode(amana_crypto::random_bytes::<16>());
-        let mut sessions = self.sessions.lock().expect("sessions lock");
+        let mut sessions = self.sessions.locked();
         sessions.retain(|_, s| s.last_seen.elapsed() < SESSION_IDLE);
         if sessions.len() >= MAX_SESSIONS {
             if let Some(oldest) = sessions

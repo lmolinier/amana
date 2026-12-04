@@ -11,6 +11,7 @@
 //! The consumer sets how far ahead of its own position the workers may start
 //! ([`Swarm::allow`]), which bounds memory when the chunks are written in order.
 
+use amana_shared_kernel::LockExt;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -143,7 +144,7 @@ impl<T: Send + 'static> Swarm<T> {
             verify,
             tx,
         });
-        shared.settle(&mut shared.state.lock().expect("swarm lock"));
+        shared.settle(&mut shared.state.locked());
         let mut workers = JoinSet::new();
         for (position, peer) in peers.into_iter().enumerate() {
             for _ in 0..per_peer.max(1) {
@@ -160,7 +161,7 @@ impl<T: Send + 'static> Swarm<T> {
 
     /// Lets the workers start the chunks before position `upto`.
     pub fn allow(&self, upto: usize) {
-        let mut state = self.shared.state.lock().expect("swarm lock");
+        let mut state = self.shared.state.locked();
         if upto > state.allowed {
             state.allowed = upto;
             drop(state);
@@ -181,7 +182,7 @@ impl<T: Send + 'static> Swarm<T> {
 
 impl<T> Shared<T> {
     fn take(&self, who: usize) -> Take {
-        let mut st = self.state.lock().expect("swarm lock");
+        let mut st = self.state.locked();
         if st.unfinished == 0 || !st.alive[who] {
             return Take::Done;
         }
@@ -257,7 +258,7 @@ impl<T> Shared<T> {
             Ok(false) => have_not = true,
             Err(e) => transport_error = is_transient(&e),
         }
-        let mut st = self.state.lock().expect("swarm lock");
+        let mut st = self.state.locked();
         let job = &mut st.jobs[index];
         job.running.retain(|&p| p != who);
         if job.finished {

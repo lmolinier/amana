@@ -1,5 +1,6 @@
 //! Periodic synchronization, replication to hosts, community roster.
 use super::*;
+use amana_shared_kernel::LockExt;
 
 impl Node {
     // ----- Synchronization and replication -------------------------------------------
@@ -192,7 +193,7 @@ impl Node {
         let device = host.device();
         let cache_key = (device, space.id());
         let tip_hash = tip.hash();
-        if self.replicated.lock().expect("lock").get(&cache_key) == Some(&tip_hash) {
+        if self.replicated.locked().get(&cache_key) == Some(&tip_hash) {
             report.skipped = true;
             return Ok(report);
         }
@@ -292,10 +293,7 @@ impl Node {
                 Err(e) => return Err(e),
             }
         }
-        self.replicated
-            .lock()
-            .expect("lock")
-            .insert(cache_key, tip_hash);
+        self.replicated.locked().insert(cache_key, tip_hash);
         Ok(report)
     }
 

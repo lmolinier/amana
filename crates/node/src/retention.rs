@@ -10,6 +10,7 @@
 //! is both old and beyond the wanted count).
 
 use amana_library::{Head, HeadStore, LibraryError, Space};
+use amana_shared_kernel::LockExt;
 use amana_shared_kernel::Timestamp;
 use amana_storage::ChunkId;
 use serde::{Deserialize, Serialize};
@@ -121,7 +122,7 @@ impl Node {
     }
 
     pub fn retention_info(&self) -> Result<RetentionInfo, NodeError> {
-        let policy = self.retention.lock().expect("retention lock").clone();
+        let policy = self.retention.locked().clone();
         let me = self.identity.id();
         let owned: Vec<(String, Space)> = self
             .state()
@@ -159,7 +160,7 @@ impl Node {
         change: impl FnOnce(&mut RetentionPolicy) -> Result<(), NodeError>,
     ) -> Result<RetentionInfo, NodeError> {
         {
-            let mut guard = self.retention.lock().expect("retention lock");
+            let mut guard = self.retention.locked();
             let mut next = guard.clone();
             change(&mut next)?;
             next.validate()?;
@@ -194,7 +195,7 @@ impl Node {
     }
 
     pub(crate) fn retention_policy(&self) -> RetentionPolicy {
-        self.retention.lock().expect("retention lock").clone()
+        self.retention.locked().clone()
     }
 
     /// Chunks of one of **our** spaces that retention keeps (and therefore to replicate, audit,

@@ -7,6 +7,7 @@ rust-version.workspace = true
 description = "Web interface of the Amana daemon: login, devices, files and shares"
 
 [dependencies]
+amana-shared-kernel = { version = "0.6.1", path = "../shared-kernel" }
 amana-crypto = { version = "0.6.1", path = "../crypto" }
 amana-node = { version = "0.6.1", path = "../node" }
 amana-photos = { version = "0.6.1", path = "../photos" }

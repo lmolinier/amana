@@ -1,5 +1,6 @@
 //! Peers: network information, adding, removing, known connections.
 use super::*;
+use amana_shared_kernel::LockExt;
 
 impl Node {
     // ----- Peers ----------------------------------------------------------------------
@@ -21,7 +22,7 @@ impl Node {
                 .collect(),
             rendezvous: self.rendezvous_status(),
             directory: Some({
-                let activity = net.directory_activity.lock().expect("lock").clone();
+                let activity = net.directory_activity.locked().clone();
                 crate::dto::DirectoryStatus {
                     nodes: net.directory.len(),
                     serving: net.directory_server.is_some(),

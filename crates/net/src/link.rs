@@ -18,6 +18,7 @@
 //!   even from one peer to another; an upload resumes where the host currently is;
 //! - end-to-end **integrity checks** (chunk hash).
 
+use amana_shared_kernel::LockExt;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use amana_community::{CommunityId, CommunityUpdate};
@@ -367,7 +368,7 @@ impl Network {
         for socket in &self.inner.advertise {
             addr = addr.with_ip_addr(*socket);
         }
-        for socket in self.inner.observed.lock().expect("observed lock").iter() {
+        for socket in self.inner.observed.locked().iter() {
             addr = addr.with_ip_addr(*socket);
         }
         addr
@@ -382,7 +383,7 @@ impl Network {
                 kept.push(a);
             }
         }
-        *self.inner.observed.lock().expect("observed lock") = kept;
+        *self.inner.observed.locked() = kept;
     }
 
     /// Asks the directory node at `addr` which address it sees this node from: the public
@@ -504,7 +505,7 @@ impl Network {
 
     pub async fn shutdown(&self) {
         self.inner.endpoint.close().await;
-        if let Some(task) = self.inner.accept_task.lock().expect("lock").take() {
+        if let Some(task) = self.inner.accept_task.locked().take() {
             task.abort();
         }
     }

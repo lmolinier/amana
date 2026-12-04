@@ -1,6 +1,7 @@
 //! Who is calling: the session cookie, the CSRF token, sign-in, sign-out and enrollment.
 
 use super::*;
+use amana_shared_kernel::LockExt;
 
 // ----- Authentication --------------------------------------------------------------------------
 
@@ -52,7 +53,7 @@ impl FromRequestParts<Shared> for Ctx {
         }
         let token = cookie_of(&parts.headers).ok_or_else(unauthorized)?;
         let (account, csrf) = {
-            let mut sessions = app.sessions.lock().expect("sessions lock");
+            let mut sessions = app.sessions.locked();
             let session = sessions.get_mut(&token).ok_or_else(unauthorized)?;
             if session.last_seen.elapsed() >= SESSION_IDLE {
                 sessions.remove(&token);
@@ -192,7 +193,7 @@ pub(crate) async fn logout(
         ));
     }
     if let Some(token) = cookie_of(&headers) {
-        app.sessions.lock().expect("sessions lock").remove(&token);
+        app.sessions.locked().remove(&token);
     }
     let expired = format!("{COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
     Ok(([(header::SET_COOKIE, expired)], Json(json!({}))).into_response())

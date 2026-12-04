@@ -6,6 +6,7 @@
 //! `amana_net::challenge_proof`). The owner has the chunks locally and can therefore recompute
 //! the right answer. Anything missing is sent again right away.
 
+use amana_shared_kernel::LockExt;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use amana_crypto::random_bytes;
@@ -105,8 +106,7 @@ impl Node {
     /// Hosts demoted (repeated failures).
     pub(crate) fn unreliable_hosts(&self) -> HashSet<MemberId> {
         self.host_strikes
-            .lock()
-            .expect("failures lock")
+            .locked()
             .iter()
             .filter(|(_, strikes)| **strikes >= STRIKES_BEFORE_DEMOTION)
             .map(|(member, _)| *member)
@@ -175,7 +175,7 @@ impl Node {
     /// Counts consecutive failures: a healthy audit clears them, a network outage does not
     /// change them (it is not the host's fault).
     fn record_audit(&self, member: &MemberId, audit: &HostAudit, report: &mut AuditReport) {
-        let mut strikes = self.host_strikes.lock().expect("failures lock");
+        let mut strikes = self.host_strikes.locked();
         if audit.error.is_some() && audit.failures() == 0 {
             return;
         }
@@ -232,8 +232,7 @@ impl Node {
 
         // Repair: forget "this host has everything" and resend what it is missing.
         self.replicated
-            .lock()
-            .expect("lock")
+            .locked()
             .remove(&(host.device(), space.id()));
         let known = tokio::sync::OnceCell::new_with(Some(ids.to_vec()));
         if let Err(e) = self.replicate_pub(net, space, host.clone(), &known).await {

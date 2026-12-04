@@ -14,6 +14,7 @@
 //! repository) and spread by gossip: a directory node tells whoever asks the other directory
 //! nodes it knows to be alive.
 
+use amana_shared_kernel::LockExt;
 use std::{
     collections::HashSet,
     net::IpAddr,
@@ -155,7 +156,7 @@ impl DirectoryBook {
         }
         if named {
             // Already known under older addresses: take the current ones.
-            let mut nodes = self.nodes.lock().expect("directory lock");
+            let mut nodes = self.nodes.locked();
             let known = nodes.iter_mut().find(|n| {
                 tokens::decode::<EndpointAddr>(Kind::Peer, &n.ticket).is_ok_and(|a| a.id == addr.id)
             });
@@ -167,7 +168,7 @@ impl DirectoryBook {
                 return false;
             }
         }
-        let mut nodes = self.nodes.lock().expect("directory lock");
+        let mut nodes = self.nodes.locked();
         if nodes.iter().any(|n| {
             tokens::decode::<EndpointAddr>(Kind::Peer, &n.ticket).is_ok_and(|a| a.id == addr.id)
         }) {
@@ -199,15 +200,14 @@ impl DirectoryBook {
     /// are then worth publishing.
     pub(crate) fn has_local_node(&self) -> bool {
         self.nodes
-            .lock()
-            .expect("directory lock")
+            .locked()
             .iter()
             .filter_map(|n| tokens::decode::<EndpointAddr>(Kind::Peer, &n.ticket).ok())
             .any(|a| a.ip_addrs().any(|ip| ip.ip().is_loopback()))
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.nodes.lock().expect("directory lock").len()
+        self.nodes.locked().len()
     }
 
     /// The `count` nodes closest to `member` (rendezvous hashing), as addresses.
@@ -218,8 +218,7 @@ impl DirectoryBook {
     fn closest_to(&self, key: &[u8; 32], count: usize) -> Vec<EndpointAddr> {
         let mut scored: Vec<(Hash, EndpointAddr)> = self
             .nodes
-            .lock()
-            .expect("directory lock")
+            .locked()
             .iter()
             .filter_map(|n| tokens::decode::<EndpointAddr>(Kind::Peer, &n.ticket).ok())
             .map(|addr| {
@@ -232,7 +231,7 @@ impl DirectoryBook {
     }
 
     fn report(&self, device: &DeviceId, ok: bool) {
-        let mut nodes = self.nodes.lock().expect("directory lock");
+        let mut nodes = self.nodes.locked();
         for node in nodes.iter_mut() {
             let matches = tokens::decode::<EndpointAddr>(Kind::Peer, &node.ticket)
                 .is_ok_and(|a| device_of(&a) == *device);
@@ -250,8 +249,7 @@ impl DirectoryBook {
     /// Tickets of nodes that answered the last time, to tell other nodes about.
     fn reliable(&self, limit: usize) -> Vec<String> {
         self.nodes
-            .lock()
-            .expect("directory lock")
+            .locked()
             .iter()
             .filter(|n| n.failures == 0)
             .take(limit)
@@ -298,7 +296,7 @@ impl DirectoryServer {
     }
 
     pub(crate) fn set_own_ticket(&self, ticket: String) {
-        *self.own_ticket.lock().expect("lock") = Some(ticket);
+        *self.own_ticket.locked() = Some(ticket);
     }
 
     pub(crate) fn purge(&self) {
@@ -308,8 +306,7 @@ impl DirectoryServer {
     fn answer(&self, peer: &DeviceId, ip: Option<IpAddr>, request: &[u8]) -> DirResponse {
         let allowed = self
             .by_device
-            .lock()
-            .expect("lock")
+            .locked()
             .allow(peer.verifying_key().as_bytes(), self.clock.now().as_secs());
         if !allowed {
             return DirResponse::Err(ApiError {
@@ -334,7 +331,7 @@ impl DirectoryServer {
             },
             DirRequest::Nodes => {
                 let mut nodes = self.book.reliable(GOSSIP_NODES);
-                if let Some(own) = self.own_ticket.lock().expect("lock").clone() {
+                if let Some(own) = self.own_ticket.locked().clone() {
                     nodes.insert(0, own);
                     nodes.truncate(GOSSIP_NODES);
                 }
@@ -385,7 +382,7 @@ impl Node {
             .iter()
             .filter(|(_, r)| matches!(r, Some(DirResponse::Published(_))))
             .count();
-        let mut activity = net.directory_activity.lock().expect("lock");
+        let mut activity = net.directory_activity.locked();
         if accepted > 0 {
             activity.last_published = Some(now.as_secs());
         }

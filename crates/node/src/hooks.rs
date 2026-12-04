@@ -10,6 +10,7 @@
 //! versions arrive from elsewhere, it is told [`FileEvent::Changed`] and checks everything it
 //! looks after. Events are triggers, not a log.
 
+use amana_shared_kernel::LockExt;
 use std::{
     panic::{self, AssertUnwindSafe},
     sync::{mpsc, Arc, Weak},
@@ -60,7 +61,7 @@ pub trait Hook: Send + Sync {
 impl Node {
     /// Reports a change to the hooks (a no-op when none is registered).
     pub(crate) fn emit(&self, event: FileEvent) {
-        if let Some(tx) = self.hooks_tx.lock().expect("hooks lock").as_ref() {
+        if let Some(tx) = self.hooks_tx.locked().as_ref() {
             let _ = tx.send(event);
         }
     }
@@ -70,7 +71,7 @@ impl Node {
     pub fn start_hooks(self: &Arc<Self>, hooks: Vec<Arc<dyn Hook>>) -> std::io::Result<()> {
         let (tx, rx) = mpsc::channel::<FileEvent>();
         let _ = tx.send(FileEvent::Changed);
-        *self.hooks_tx.lock().expect("hooks lock") = Some(tx);
+        *self.hooks_tx.locked() = Some(tx);
         let weak: Weak<Node> = Arc::downgrade(self);
         std::thread::Builder::new()
             .name("amana-hooks".into())
@@ -80,7 +81,7 @@ impl Node {
 
     /// Stops delivering events (the thread ends once its queue is empty).
     pub fn stop_hooks(&self) {
-        self.hooks_tx.lock().expect("hooks lock").take();
+        self.hooks_tx.locked().take();
     }
 }
 

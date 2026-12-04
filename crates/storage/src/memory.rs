@@ -1,3 +1,4 @@
+use amana_shared_kernel::LockExt;
 use std::{collections::HashMap, sync::Mutex};
 
 use crate::{ChunkId, ChunkStore, StorageError};
@@ -28,7 +29,7 @@ impl MemoryChunkStore {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<ChunkId, Vec<u8>>> {
-        self.chunks.lock().expect("storage lock poisoned")
+        self.chunks.locked()
     }
 }
 

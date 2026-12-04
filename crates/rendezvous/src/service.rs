@@ -3,6 +3,7 @@
 //! All the policy (authentication, replay, quotas, rate limiting, admission) lives here, with no
 //! network or disk: directly testable. The HTTP layer only transports.
 
+use amana_shared_kernel::LockExt;
 use std::{
     collections::HashSet,
     net::IpAddr,
@@ -118,7 +119,7 @@ impl Service {
     /// malformed requests count.
     pub fn check_ip(&self, ip: IpAddr) -> Result<(), ApiError> {
         let now = self.clock.now();
-        if self.by_ip.lock().expect("lock").allow(&ip, now.as_secs()) {
+        if self.by_ip.locked().allow(&ip, now.as_secs()) {
             Ok(())
         } else {
             Err(error(ErrorCode::RateLimited, "too many requests"))
@@ -143,8 +144,7 @@ impl Service {
         let member_bytes = *verified.member.verifying_key().as_bytes();
         if !self
             .nonces
-            .lock()
-            .expect("lock")
+            .locked()
             .insert(member_bytes, verified.nonce, now.as_secs())
         {
             return Err(error(
@@ -152,12 +152,7 @@ impl Service {
                 "request already received (replay)",
             ));
         }
-        if !self
-            .by_member
-            .lock()
-            .expect("lock")
-            .allow(&member_bytes, now.as_secs())
-        {
+        if !self.by_member.locked().allow(&member_bytes, now.as_secs()) {
             return Err(error(ErrorCode::RateLimited, "too many requests"));
         }
         Ok(verified)

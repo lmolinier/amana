@@ -9,6 +9,7 @@
 //! joins the swarm as one more device of this member and downloads chunks from every peer that
 //! has them, decrypting locally with the per-chunk keys of the file it asked for.
 
+use amana_shared_kernel::LockExt;
 use std::io::Read;
 
 use amana_net::{ControlHandler, ControlReply};
@@ -292,8 +293,7 @@ impl Node {
     pub(crate) fn remote_is_authorized(&self, device: &DeviceId) -> bool {
         let device = device.to_string();
         self.remote_clients
-            .lock()
-            .expect("remote clients lock")
+            .locked()
             .iter()
             .any(|c| c.device == device)
     }
@@ -301,8 +301,7 @@ impl Node {
     fn remote_label(&self, device: &DeviceId) -> Option<String> {
         let device = device.to_string();
         self.remote_clients
-            .lock()
-            .expect("remote clients lock")
+            .locked()
             .iter()
             .find(|c| c.device == device)
             .map(|c| c.label.clone())
@@ -334,7 +333,7 @@ impl Node {
             label: label.to_string(),
             added: self.clock.now().as_secs(),
         };
-        let mut clients = self.remote_clients.lock().expect("remote clients lock");
+        let mut clients = self.remote_clients.locked();
         let mut updated = clients.clone();
         updated.retain(|c| c.device != info.device);
         updated.push(info.clone());
@@ -352,7 +351,7 @@ impl Node {
                 "invalid identifier: at least 8 hexadecimal characters".into(),
             ));
         }
-        let mut clients = self.remote_clients.lock().expect("remote clients lock");
+        let mut clients = self.remote_clients.locked();
         let matching: Vec<String> = clients
             .iter()
             .filter(|c| c.device.starts_with(&prefix))
@@ -375,10 +374,7 @@ impl Node {
     }
 
     pub fn remote_clients(&self) -> Vec<RemoteClientInfo> {
-        self.remote_clients
-            .lock()
-            .expect("remote clients lock")
-            .clone()
+        self.remote_clients.locked().clone()
     }
 
     pub(crate) fn load_remote_clients(

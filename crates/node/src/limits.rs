@@ -1,5 +1,6 @@
 //! Rate limits and time windows of a node: persistence, live application.
 
+use amana_shared_kernel::LockExt;
 use std::{
     sync::{mpsc, Arc, Weak},
     time::Duration,
@@ -61,17 +62,17 @@ impl Node {
 
     /// Replaces the time source (tests plug in a simulated clock).
     pub fn set_time_source(&self, source: TimeSource) {
-        *self.time_source.lock().expect("time lock") = source;
+        *self.time_source.locked() = source;
         self.apply_limits();
     }
 
     fn now_local(&self) -> (u8, u16) {
-        let source = self.time_source.lock().expect("time lock").clone();
+        let source = self.time_source.locked().clone();
         source()
     }
 
     pub fn limits_info(&self) -> LimitsInfo {
-        let policy = self.policy.lock().expect("policy lock").clone();
+        let policy = self.policy.locked().clone();
         let (weekday, minute) = self.now_local();
         let (effective, rule) = policy.effective_at(weekday, minute);
         let (sent_bytes, received_bytes) = self
@@ -106,7 +107,7 @@ impl Node {
         change: impl FnOnce(&mut BandwidthPolicy) -> Result<(), NodeError>,
     ) -> Result<LimitsInfo, NodeError> {
         {
-            let mut guard = self.policy.lock().expect("policy lock");
+            let mut guard = self.policy.locked();
             let mut next = guard.clone();
             change(&mut next)?;
             next.validate()?;
@@ -181,20 +182,15 @@ impl Node {
 
     /// Computes the limits in force at the local time and applies them to the network.
     pub(crate) fn apply_limits(&self) {
-        let disk = Node::disk_rate_from(&self.policy.lock().expect("policy lock"));
+        let disk = Node::disk_rate_from(&self.policy.locked());
         self.budget.set(disk);
         // Wakes up maintenance: a lifted pause resumes right away, not at the next deadline.
-        if let Some(tx) = self.maint_tx.lock().expect("maintenance lock").as_ref() {
+        if let Some(tx) = self.maint_tx.locked().as_ref() {
             let _ = tx.send(());
         }
         let Some(net) = self.net() else { return };
         let (weekday, minute) = self.now_local();
-        let effective = self
-            .policy
-            .lock()
-            .expect("policy lock")
-            .effective_at(weekday, minute)
-            .0;
+        let effective = self.policy.locked().effective_at(weekday, minute).0;
         net.network.bandwidth().set(effective.into());
     }
 

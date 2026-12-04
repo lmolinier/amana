@@ -9,6 +9,7 @@
 //! - **pool** (shared by every account of a daemon): a ceiling for all the hosting together
 //!   and a free disk space that must always remain.
 
+use amana_shared_kernel::LockExt;
 use std::{
     collections::BTreeMap,
     io::{self, Read},
@@ -160,7 +161,7 @@ impl StoragePool {
     }
 
     pub(crate) fn register(&self, counter: &Arc<AtomicU64>) {
-        let mut counters = self.counters.lock().expect("pool lock");
+        let mut counters = self.counters.locked();
         counters.retain(|c| c.strong_count() > 0);
         if !counters
             .iter()
@@ -185,7 +186,7 @@ impl StoragePool {
 
     /// Bytes hosted by every node of the pool.
     pub(crate) fn hosted_total(&self) -> u64 {
-        let mut counters = self.counters.lock().expect("pool lock");
+        let mut counters = self.counters.locked();
         counters.retain(|c| c.strong_count() > 0);
         counters
             .iter()
@@ -279,7 +280,7 @@ impl Node {
 
     /// Pushes the quota policy to what enforces it.
     pub(crate) fn apply_quotas(&self) {
-        let policy = self.quotas.lock().expect("quota lock").clone();
+        let policy = self.quotas.locked().clone();
         self.hosting.set_quota(
             policy
                 .hosting_member
@@ -310,7 +311,7 @@ impl Node {
     }
 
     pub fn quota_policy(&self) -> QuotaPolicy {
-        let policy = self.quotas.lock().expect("quota lock").clone();
+        let policy = self.quotas.locked().clone();
         self.with_effective(policy)
     }
 
@@ -376,7 +377,7 @@ impl Node {
         change: impl FnOnce(&mut QuotaPolicy),
     ) -> Result<QuotaPolicy, NodeError> {
         let saved = {
-            let mut guard = self.quotas.lock().expect("quota lock");
+            let mut guard = self.quotas.locked();
             let mut next = guard.clone();
             change(&mut next);
             next.validate()?;
@@ -399,7 +400,7 @@ impl Node {
 
     /// Bytes this node stores for itself, measured at most every [`STORED_TTL`].
     pub(crate) fn stored_bytes(&self) -> u64 {
-        let mut cached = self.stored.lock().expect("stored lock");
+        let mut cached = self.stored.locked();
         if let Some((at, bytes)) = *cached {
             if at.elapsed() < STORED_TTL {
                 return bytes;
@@ -412,14 +413,14 @@ impl Node {
 
     /// Accounts for bytes just stored, without waiting for the next measure.
     pub(crate) fn note_stored(&self, bytes: u64) {
-        if let Some((_, total)) = self.stored.lock().expect("stored lock").as_mut() {
+        if let Some((_, total)) = self.stored.locked().as_mut() {
             *total += bytes;
         }
     }
 
     /// Wraps a source so that it cannot exceed the storage quota.
     pub(crate) fn storage_meter<R: Read>(&self, source: R) -> (Metered<R>, Meter) {
-        let quota = self.quotas.lock().expect("quota lock").storage;
+        let quota = self.quotas.locked().storage;
         let used = if quota.is_some() {
             self.stored_bytes()
         } else {
@@ -448,7 +449,7 @@ impl Node {
         let policy = self.quota_policy();
         let stats = self.local_chunks.stats().unwrap_or_default();
         let used = stats.loose_bytes + stats.packed_bytes;
-        *self.stored.lock().expect("stored lock") = Some((Instant::now(), used));
+        *self.stored.locked() = Some((Instant::now(), used));
         let pool = self.hosting.pool();
         let mut owners: Vec<HostedUsage> = self
             .hosting

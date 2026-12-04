@@ -1,6 +1,7 @@
 //! Sharing spaces with accounts and members, synchronization and audit.
 
 use super::*;
+use amana_shared_kernel::LockExt;
 
 // ----- Shares ----------------------------------------------------------------------------------
 
@@ -41,13 +42,7 @@ pub(crate) async fn shares(ctx: Ctx) -> ApiResult<SharesView> {
     let node = ctx.node.clone();
     let admin = ctx.app.admin.clone();
     let account = ctx.account.clone();
-    let last = ctx
-        .app
-        .audits
-        .lock()
-        .expect("audits lock")
-        .get(&account)
-        .cloned();
+    let last = ctx.app.audits.locked().get(&account).cloned();
     let view = on_thread(move || {
         let spaces = node
             .spaces()
@@ -167,8 +162,7 @@ pub(crate) async fn audit(ctx: Ctx) -> ApiResult<AuditReport> {
     let report = on_thread(move || node.audit_now(DEFAULT_AUDIT_SAMPLE)).await??;
     ctx.app
         .audits
-        .lock()
-        .expect("audits lock")
+        .locked()
         .insert(ctx.account, (now_secs(), report.clone()));
     Ok(Json(report))
 }

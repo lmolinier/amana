@@ -4,6 +4,7 @@
 //! the connection itself (QUIC, device key, community certificates) decides whether the peer
 //! is the right one and whether it is trusted. A service that lies or goes down only causes delays.
 
+use amana_shared_kernel::LockExt;
 use std::sync::Mutex;
 
 use amana_identity::MemberId;
@@ -110,7 +111,7 @@ impl Node {
                 .publish(&self.identity, vec![route], self.clock.now())
                 .map(|_| ())
                 .map_err(client_err);
-            let mut status = state.status.lock().expect("lock");
+            let mut status = state.status.locked();
             match &result {
                 Ok(()) => *status = (Some(self.clock.now().as_secs()), None),
                 Err(e) => status.1 = Some(e.to_string()),
@@ -135,7 +136,7 @@ impl Node {
     pub fn rendezvous_status(&self) -> Option<RendezvousStatus> {
         let net = self.net()?;
         let state = net.rendezvous.as_ref()?;
-        let (last_published, last_error) = state.status.lock().expect("lock").clone();
+        let (last_published, last_error) = state.status.locked().clone();
         Some(RendezvousStatus {
             url: state.url.clone(),
             last_published,

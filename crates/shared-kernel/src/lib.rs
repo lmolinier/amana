@@ -3,7 +3,11 @@
 //! This crate is deliberately tiny. Anything specific to a context
 //! (identity, community, library...) lives in that context's crate.
 
+mod sync;
+
 use std::sync::atomic::{AtomicU64, Ordering};
+
+pub use sync::{LockExt, RwLockExt};
 
 use serde::{Deserialize, Serialize};
 

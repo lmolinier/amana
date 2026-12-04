@@ -15,6 +15,7 @@ mod backend;
 mod download;
 mod key;
 
+use amana_shared_kernel::LockExt;
 use std::{
     io::{Read, Write},
     sync::{Arc, Mutex},
@@ -119,7 +120,7 @@ impl Client {
     }
 
     fn control(&self) -> Result<ControlClient, ClientError> {
-        let mut slot = self.control.lock().expect("control lock");
+        let mut slot = self.control.locked();
         if let Some(c) = slot.as_ref() {
             return Ok(c.clone());
         }
@@ -141,7 +142,7 @@ impl Client {
             Ok(r) => r,
             Err(e) => {
                 // The connection may be dead: reconnect at the next call.
-                *self.control.lock().expect("control lock") = None;
+                *self.control.locked() = None;
                 return Err(refine(e));
             }
         };

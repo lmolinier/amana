@@ -14,6 +14,7 @@
 //!   administrator can do nothing of the kind on a space that was not placed under their care.
 
 use amana_remote::{ManualGrant, ReaderInfo, ShareReport};
+use amana_shared_kernel::LockExt;
 
 use super::*;
 
@@ -32,8 +33,7 @@ impl Accounts {
         }
         if !self
             .registry
-            .lock()
-            .expect("registry lock")
+            .locked()
             .accounts
             .iter()
             .any(|e| e.name == name)
@@ -50,8 +50,7 @@ impl Accounts {
             return Ok(self.admin()?.status().member_id);
         }
         self.registry
-            .lock()
-            .expect("registry lock")
+            .locked()
             .accounts
             .iter()
             .find(|e| e.name == name)
@@ -65,8 +64,7 @@ impl Accounts {
             return Some("admin".into());
         }
         self.registry
-            .lock()
-            .expect("registry lock")
+            .locked()
             .accounts
             .iter()
             .find(|e| e.member_id == member_id)
@@ -75,8 +73,7 @@ impl Accounts {
 
     fn is_managed(&self, owner: &str, space: &str) -> bool {
         self.registry
-            .lock()
-            .expect("registry lock")
+            .locked()
             .managed
             .iter()
             .any(|m| m.account == owner && m.space == space)
@@ -108,8 +105,7 @@ impl Accounts {
             let mut names = vec!["admin".to_string()];
             names.extend(
                 self.registry
-                    .lock()
-                    .expect("registry lock")
+                    .locked()
                     .accounts
                     .iter()
                     .map(|e| e.name.clone()),
@@ -300,7 +296,7 @@ impl Accounts {
     }
 
     fn change_managed(&self, change: impl FnOnce(&mut Vec<Managed>)) -> Result<(), NodeError> {
-        let mut registry = self.registry.lock().expect("registry lock");
+        let mut registry = self.registry.locked();
         change(&mut registry.managed);
         self.save(&registry)
     }
@@ -308,8 +304,7 @@ impl Accounts {
     /// The spaces an account placed under management.
     pub(super) fn managed_of(&self, account: &str) -> Vec<String> {
         self.registry
-            .lock()
-            .expect("registry lock")
+            .locked()
             .managed
             .iter()
             .filter(|m| m.account == account)

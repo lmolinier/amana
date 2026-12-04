@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+amana-shared-kernel = { version = "0.6.1", path = "../shared-kernel" }
 amana-crypto = { version = "0.6.1", path = "../crypto" }
 amana-storage = { version = "0.6.1", path = "../storage" }
 hex = "0.4.3"

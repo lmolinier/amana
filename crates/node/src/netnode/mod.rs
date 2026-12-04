@@ -12,6 +12,7 @@
 //! - Nothing coming from a peer is taken at its word: chunks are verified by their hash,
 //!   versions by signature and chaining (`chain`).
 
+use amana_shared_kernel::{LockExt, RwLockExt};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -141,7 +142,7 @@ impl NetState {
     }
 
     fn cached(&self, device: &DeviceId) -> Option<Peer> {
-        let mut open = self.open.lock().expect("connections lock");
+        let mut open = self.open.locked();
         match open.get(device) {
             Some(peer) if peer.is_open() => Some(peer.clone()),
             Some(_) => {
@@ -153,30 +154,23 @@ impl NetState {
     }
 
     fn remember(&self, device: DeviceId, peer: Peer) {
-        self.open
-            .lock()
-            .expect("connections lock")
-            .insert(device, peer);
-        self.failures.lock().expect("failures lock").remove(&device);
+        self.open.locked().insert(device, peer);
+        self.failures.locked().remove(&device);
     }
 
     fn recently_failed(&self, device: &DeviceId) -> bool {
         self.failures
-            .lock()
-            .expect("failures lock")
+            .locked()
             .get(device)
             .is_some_and(|at| at.elapsed() < FAILURE_BACKOFF)
     }
 
     fn mark_failed(&self, device: DeviceId) {
-        self.failures
-            .lock()
-            .expect("failures lock")
-            .insert(device, Instant::now());
+        self.failures.locked().insert(device, Instant::now());
     }
 
     fn forget(&self, device: &DeviceId) {
-        if let Some(peer) = self.open.lock().expect("connections lock").remove(device) {
+        if let Some(peer) = self.open.locked().remove(device) {
             peer.close();
         }
     }
@@ -289,7 +283,7 @@ impl Node {
                 server.set_own_ticket(ticket);
             }
         }
-        *self.net.write().expect("network lock") = Some(state);
+        *self.net.writing() = Some(state);
         self.apply_limits();
         Node::spawn_limits_clock(Arc::downgrade(self), limits_wake).map_err(NodeError::Io)?;
         if let Some(wake) = rendezvous_wake {
@@ -358,14 +352,14 @@ impl Node {
     /// Stops the network (connections close cleanly).
     pub fn stop_network(&self) {
         self.net_store.set_fetcher(None);
-        let state = self.net.write().expect("network lock").take();
+        let state = self.net.writing().take();
         if let Some(state) = state {
             state.handle.block_on(state.network.shutdown());
         }
     }
 
     pub(crate) fn net(&self) -> Option<Arc<NetState>> {
-        self.net.read().expect("network lock").clone()
+        self.net.reading().clone()
     }
 
     fn net_required(&self) -> Result<Arc<NetState>, NodeError> {

@@ -3,6 +3,7 @@
 //! What is downloaded is verified (the hash is authoritative), kept locally, and therefore
 //! served again to other peers: this is the "torrent" side of sharing.
 
+use amana_shared_kernel::RwLockExt;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, RwLock,
@@ -35,7 +36,7 @@ impl NetChunkStore {
     }
 
     pub(crate) fn set_fetcher(&self, fetcher: Option<Arc<Fetcher>>) {
-        *self.fetcher.write().expect("fetcher lock") = fetcher;
+        *self.fetcher.writing() = fetcher;
     }
 }
 
@@ -54,7 +55,7 @@ impl ChunkStore for NetChunkStore {
                 return other;
             }
         }
-        let fetcher = self.fetcher.read().expect("fetcher lock").clone();
+        let fetcher = self.fetcher.reading().clone();
         match fetcher.and_then(|fetch| fetch(id)) {
             // Defense in depth: the network already verified, we verify again before storing.
             Some(bytes) if id.matches(&bytes) => {
