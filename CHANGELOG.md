@@ -4,6 +4,10 @@
 
 #### Added
 
+- **The web interface does the whole life of a space and a community**: it shows your identity and
+  accepts a grant (Receive a space), downloads a full copy of a shared space, adds a peer (ticket or
+  member), joins a community, admits someone (after checking their fingerprint), and exports or
+  imports the roster. Until now these were command-line only.
 - **The web interface creates communities** and invites to them (administrators).
 - **The web interface can remove**: a space shared with you (the owner keeps the data), a peer, a
   community (leave it), and, for an administrator, a member of a community (the update the other

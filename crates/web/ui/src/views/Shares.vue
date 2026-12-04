@@ -5,8 +5,23 @@ import { ask, toast } from '../store.js';
 import { short, when } from '../format.js';
 import Icon from '../components/Icon.vue';
 import ShareCard from '../components/ShareCard.vue';
+import Secret from '../components/Secret.vue';
 
 const view = ref(null);
+const me = ref(null);
+const grantText = ref('');
+const grantName = ref('');
+
+async function accept() {
+  const r = await act(() => api('POST', '/api/shares/accept', { grant: grantText.value, name: grantName.value }), 'Space received');
+  if (r) { grantText.value = ''; grantName.value = ''; await load(); }
+}
+
+async function pull(s) {
+  toast('Downloading a full copy…');
+  const r = await act(() => api('POST', '/api/shares/pull', { name: s.name }));
+  if (r) toast(`Copy done: ${r.chunks_fetched} new block(s), ${r.already_local} already here`);
+}
 const checking = ref(false);
 
 const load = async () => { view.value = await act(() => api('GET', '/api/shares')); };
@@ -39,7 +54,7 @@ function hostState(a) {
   return failing === 0 ? { cls: 'ok', text: 'healthy' } : { cls: 'bad', text: 'failing' };
 }
 
-onMounted(load);
+onMounted(async () => { await load(); me.value = await act(() => api('GET', '/api/identity')); });
 </script>
 
 <template>
@@ -82,6 +97,19 @@ onMounted(load);
     <div v-if="!owned.length" class="card empty"><h3>Nothing to share yet</h3><div>Create a space in Files first.</div></div>
     <ShareCard v-for="s in owned" :key="s.name" :space="s" :accounts="view.accounts" @changed="load" />
 
+    <div class="card">
+      <h2>Receive a space</h2>
+      <p class="muted">
+        Give your identity to whoever wants to share a space with you; they send back a grant, which you paste here.
+      </p>
+      <Secret v-if="me" title="Your identity (amana-member:…)" :value="me.member_token" />
+      <textarea v-model="grantText" placeholder="amana-grant:… (the grant received)"></textarea>
+      <div class="row">
+        <input v-model="grantName" class="grow" type="text" placeholder="local name (optional)">
+        <button class="btn primary" type="button" :disabled="!grantText.trim()" @click="accept">Accept the space</button>
+      </div>
+    </div>
+
     <div v-if="received.length" class="card">
       <h2>Shared with you</h2>
       <table>
@@ -90,7 +118,10 @@ onMounted(load);
             <td><span class="fname"><span class="glyph"><Icon name="lock" :size="18" /></span><span class="name">{{ s.name }}</span></span></td>
             <td class="mono muted">{{ short(s.id) }}</td>
             <td class="num"><span class="badge">read-only · epoch {{ s.epoch }}</span></td>
-            <td class="num"><button class="btn danger" type="button" @click="forget(s)">Remove</button></td>
+            <td class="num">
+              <button class="btn" type="button" title="Download a full local copy" @click="pull(s)">Download a copy</button>
+              <button class="btn danger" type="button" @click="forget(s)">Remove</button>
+            </td>
           </tr>
         </tbody>
       </table>

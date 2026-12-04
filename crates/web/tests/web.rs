@@ -758,3 +758,113 @@ fn the_administrator_invites_without_a_key_sets_quotas_and_deletes() {
     );
     assert_eq!(status, 400);
 }
+
+#[test]
+fn a_space_is_received_and_a_community_is_joined_and_left_from_the_page() {
+    let daemon = Daemon::start();
+    let mut admin = daemon.client();
+    assert_eq!(admin.login("admin", PASS), 200);
+    let (_, invite) = admin.call("POST", "/api/admin/accounts", Some(json!({"name": "bob"})));
+    let code = invite["token"].as_str().unwrap().split(':').nth(1).unwrap();
+    daemon.client().call(
+        "POST",
+        "/api/register",
+        Some(json!({"code": code, "passphrase": "bob passphrase"})),
+    );
+    let mut bob = daemon.client();
+    assert_eq!(bob.login("bob", "bob passphrase"), 200);
+
+    // A space: the recipient gives their identity, the owner answers with a grant.
+    let (status, me) = bob.call("GET", "/api/identity", None);
+    assert_eq!(status, 200, "{me}");
+    let member_token = me["member_token"].as_str().unwrap();
+    assert!(member_token.starts_with("amana-member:"));
+    admin.call("POST", "/api/spaces", Some(json!({"name": "docs"})));
+    let (status, grant) = admin.call(
+        "POST",
+        "/api/shares/member",
+        Some(json!({"space": "docs", "member_token": member_token})),
+    );
+    assert_eq!(status, 200, "{grant}");
+    let (status, space) = bob.call(
+        "POST",
+        "/api/shares/accept",
+        Some(json!({"grant": grant["token"], "name": "from-admin"})),
+    );
+    assert_eq!(status, 200, "{space}");
+    assert_eq!(space["owned"], false);
+    // One's own space is not forgotten; a received one is.
+    let (status, _) = admin.call("POST", "/api/shares/forget", Some(json!({"name": "docs"})));
+    assert_eq!(status, 400);
+    let (status, _) = bob.call(
+        "POST",
+        "/api/shares/forget",
+        Some(json!({"name": "from-admin"})),
+    );
+    assert_eq!(status, 200);
+
+    // A community: created, joined with the invitation, admitted after the fingerprint check.
+    let (status, _) = admin.call("POST", "/api/communities", Some(json!({"name": "Family"})));
+    assert_eq!(status, 200);
+    let (status, invitation) = admin.call(
+        "POST",
+        "/api/communities/invite",
+        Some(json!({"community": "Family"})),
+    );
+    assert_eq!(status, 200, "{invitation}");
+    let (status, started) = bob.call(
+        "POST",
+        "/api/communities/join",
+        Some(json!({"invitation": invitation["token"]})),
+    );
+    assert_eq!(status, 200, "{started}");
+    let request = started["token"].clone();
+    let (_, seen) = admin.call(
+        "POST",
+        "/api/communities/inspect",
+        Some(json!({"request": request})),
+    );
+    assert_eq!(seen["fingerprint"], started["fingerprint"]);
+    let (status, _) = admin.call(
+        "POST",
+        "/api/communities/admit",
+        Some(json!({"community": "Family", "request": request, "fingerprint": "0000 0000"})),
+    );
+    assert_eq!(status, 400, "a wrong fingerprint admits nobody");
+    let (status, welcome) = admin.call(
+        "POST",
+        "/api/communities/admit",
+        Some(json!({"community": "Family", "request": request, "fingerprint": started["fingerprint"]})),
+    );
+    assert_eq!(status, 200, "{welcome}");
+    let (status, joined) = bob.call(
+        "POST",
+        "/api/communities/accept",
+        Some(json!({"welcome": welcome["token"]})),
+    );
+    assert_eq!(status, 200, "{joined}");
+    let (_, roster) = admin.call(
+        "POST",
+        "/api/communities/export",
+        Some(json!({"community": "Family"})),
+    );
+    assert!(roster["token"]
+        .as_str()
+        .unwrap()
+        .starts_with("amana-roster:"));
+
+    let (status, _) = bob.call(
+        "POST",
+        "/api/communities/leave",
+        Some(json!({"community": "Family"})),
+    );
+    assert_eq!(status, 200);
+    let (_, overview) = bob.call("GET", "/api/overview", None);
+    let names: Vec<_> = overview["communities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap().to_string())
+        .collect();
+    assert!(!names.contains(&"Family".to_string()), "{names:?}");
+}

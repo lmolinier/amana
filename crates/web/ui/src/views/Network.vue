@@ -18,6 +18,51 @@ async function removePeer(p) {
   if (await act(() => api('POST', '/api/peers/remove', { device: p.device }), 'Peer removed')) await load();
 }
 
+// Adding a peer: the ticket of another node, or a member identifier.
+const peerTarget = ref('');
+async function addPeer() {
+  if (await act(() => api('POST', '/api/peers', { target: peerTarget.value }), 'Peer added')) { peerTarget.value = ''; await load(); }
+}
+
+// Joining a community: invitation -> request (to the administrator) -> welcome (from them).
+const invitationText = ref('');
+const joining = ref(null);
+const welcomeText = ref('');
+async function join() {
+  joining.value = await act(() => api('POST', '/api/communities/join', { invitation: invitationText.value }));
+  if (joining.value) invitationText.value = '';
+}
+async function acceptWelcome() {
+  if (await act(() => api('POST', '/api/communities/accept', { welcome: welcomeText.value }), 'Community joined')) {
+    welcomeText.value = ''; joining.value = null; await load();
+  }
+}
+
+// Admitting someone (administrators): they announce their fingerprint through another channel.
+const admitting = ref({}); // community name -> { request, fingerprint, seen }
+const adm = (c) => (admitting.value[c.name] ??= { request: '', fingerprint: '', seen: null });
+async function inspect(c) {
+  const a = adm(c);
+  const r = await act(() => api('POST', '/api/communities/inspect', { request: a.request }));
+  if (r) a.seen = r.fingerprint;
+}
+async function admit(c) {
+  const a = adm(c);
+  const r = await act(() => api('POST', '/api/communities/admit', { community: c.name, request: a.request, fingerprint: a.fingerprint }));
+  if (r) { update.value = { community: c.name, title: 'Welcome for a new member of', hint: 'welcome', ...r }; admitting.value[c.name] = { request: '', fingerprint: '', seen: null }; await load(); }
+}
+
+// The roster: synchronizes members that cannot reach each other.
+const rosterText = ref({});
+async function exportRoster(c) {
+  const r = await act(() => api('POST', '/api/communities/export', { community: c.name }));
+  if (r) update.value = { community: c.name, title: 'Roster of', hint: 'roster', ...r };
+}
+async function importRoster(c) {
+  const r = await act(() => api('POST', '/api/communities/import', { community: c.name, roster: rosterText.value[c.name] ?? '' }));
+  if (r) { toast(`${r.applied} update(s) applied, ${r.rejected} rejected`); rosterText.value[c.name] = ''; await load(); }
+}
+
 const newName = ref('');
 async function create() {
   if (await act(() => api('POST', '/api/communities', { name: newName.value }), 'Community created')) { newName.value = ''; await load(); }
@@ -114,6 +159,16 @@ const pathLabel = (p) => (!p.connected ? 'offline' : p.path || 'connected');
       <p v-else-if="o.net" class="muted">No peer yet. Share a space or join a community to see other nodes here.</p>
     </div>
 
+    <form class="card" @submit.prevent="addPeer">
+      <h2>Add a peer</h2>
+      <p class="muted">Paste the ticket of another node (<code>amana-peer:…</code>) or a member identifier.</p>
+      <Secret v-if="o.net?.ticket" title="This node's ticket, to give to others" :value="o.net.ticket" />
+      <div class="row">
+        <input v-model="peerTarget" class="grow" type="text" placeholder="amana-peer:… or member id">
+        <button class="btn primary" type="submit" :disabled="!peerTarget.trim()">Add</button>
+      </div>
+    </form>
+
     <div v-for="c in o.communities" :key="c.id" class="card">
       <div class="row spread">
         <h2>Community {{ c.name }}</h2>
@@ -137,12 +192,45 @@ const pathLabel = (p) => (!p.connected ? 'offline' : p.path || 'connected');
           </div>
         </div>
       </div>
+      <div v-if="c.my_role === 'admin'" class="admit">
+        <h3>Admit someone</h3>
+        <textarea v-model="adm(c).request" placeholder="amana-join:… (the request received)" @input="adm(c).seen = null"></textarea>
+        <div class="row">
+          <button class="btn" type="button" :disabled="!adm(c).request.trim()" @click="inspect(c)">Show the fingerprint</button>
+          <span v-if="adm(c).seen" class="mono">{{ adm(c).seen }}</span>
+        </div>
+        <p v-if="adm(c).seen" class="muted">Ask the person to read you their fingerprint (voice, message) and type it here: it must be the same.</p>
+        <div class="row">
+          <input v-model="adm(c).fingerprint" class="grow" type="text" placeholder="fingerprint announced by the person">
+          <button class="btn primary" type="button" :disabled="!adm(c).fingerprint.trim()" @click="admit(c)">Admit</button>
+        </div>
+      </div>
+      <div class="row end">
+        <button class="btn" type="button" @click="exportRoster(c)">Export the roster</button>
+      </div>
+      <div class="row">
+        <input v-model="rosterText[c.name]" class="grow" type="text" placeholder="amana-roster:… (to import)">
+        <button class="btn" type="button" :disabled="!(rosterText[c.name] ?? '').trim()" @click="importRoster(c)">Import</button>
+      </div>
     </div>
     <div v-if="update" class="card">
       <h2>{{ update.title || 'Update for the other members of' }} {{ update.community }}</h2>
       <p class="muted">{{ update.note }}</p>
-      <Secret :title="update.title ? 'Invitation (valid one day)' : 'Roster update'" :value="update.token" />
+      <Secret :title="{ welcome: 'Welcome (to send back to the person)', roster: 'Roster' }[update.hint] ?? (update.title ? 'Invitation (valid one day)' : 'Roster update')" :value="update.token" />
     </div>
+    <div class="card">
+      <h2>Join a community</h2>
+      <p class="muted">Paste an invitation (<code>amana-invite:…</code>). You get a request to hand to the administrator, and your fingerprint to read to them.</p>
+      <textarea v-model="invitationText" placeholder="amana-invite:…"></textarea>
+      <p><button class="btn" type="button" :disabled="!invitationText.trim()" @click="join">Create my request</button></p>
+      <div v-if="joining">
+        <p>Request for <strong>{{ joining.community }}</strong>. Your fingerprint: <span class="mono">{{ joining.fingerprint }}</span></p>
+        <Secret title="Request for the administrator" :value="joining.token" />
+      </div>
+      <textarea v-model="welcomeText" placeholder="amana-welcome:… (the answer of the administrator)"></textarea>
+      <p><button class="btn primary" type="button" :disabled="!welcomeText.trim()" @click="acceptWelcome">Finish joining</button></p>
+    </div>
+
     <form class="card" @submit.prevent="create">
       <h2>{{ o.communities.length ? 'Create another community' : 'Create a community' }}</h2>
       <p class="muted">A community lets several people host each other's encrypted data. You are its administrator.</p>

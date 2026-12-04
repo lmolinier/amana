@@ -168,6 +168,37 @@ pub(crate) async fn audit(ctx: Ctx) -> ApiResult<AuditReport> {
 }
 
 #[derive(Deserialize)]
+pub(crate) struct AcceptBody {
+    grant: String,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// Accepts a space shared with us (the grant handed over by its owner).
+pub(crate) async fn accept_grant(
+    ctx: Ctx,
+    Json(b): Json<AcceptBody>,
+) -> ApiResult<amana_node::SpaceSummary> {
+    let node = ctx.node.clone();
+    let name = b
+        .name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string);
+    node_call(move || node.accept_grant(b.grant.trim(), name.as_deref())).await
+}
+
+/// Downloads a complete local copy of a shared space.
+pub(crate) async fn pull_space(
+    ctx: Ctx,
+    Json(b): Json<NameBody>,
+) -> ApiResult<amana_node::PullReport> {
+    let node = ctx.node.clone();
+    node_call(move || node.pull_space(&b.name)).await
+}
+
+#[derive(Deserialize)]
 pub(crate) struct NameBody {
     name: String,
 }

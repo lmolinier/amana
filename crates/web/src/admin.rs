@@ -151,6 +151,109 @@ pub(crate) async fn invite_to_community(
     node_call(move || node.community_invite(&b.community, 24 * 3600)).await
 }
 
+pub(crate) async fn identity(ctx: Ctx) -> ApiResult<amana_node::IdentityInfo> {
+    let node = ctx.node.clone();
+    node_call(move || node.identity_info()).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct InvitationBody {
+    invitation: String,
+}
+
+/// First step of joining: the request to hand to the administrator, with the fingerprint to
+/// announce through another channel.
+pub(crate) async fn join_community(
+    ctx: Ctx,
+    Json(b): Json<InvitationBody>,
+) -> ApiResult<amana_node::JoinStarted> {
+    let node = ctx.node.clone();
+    node_call(move || node.community_join(b.invitation.trim())).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AdmitBody {
+    #[serde(default)]
+    community: String,
+    request: String,
+    #[serde(default)]
+    fingerprint: String,
+}
+
+/// What the administrator checks before admitting someone: the applicant's fingerprint.
+pub(crate) async fn inspect_join(
+    ctx: Ctx,
+    Json(b): Json<AdmitBody>,
+) -> ApiResult<amana_node::JoinInfo> {
+    let node = ctx.node.clone();
+    node_call(move || node.community_inspect_join(b.request.trim())).await
+}
+
+pub(crate) async fn admit_to_community(
+    ctx: Ctx,
+    Json(b): Json<AdmitBody>,
+) -> ApiResult<amana_node::TokenInfo> {
+    let node = ctx.node.clone();
+    node_call(move || node.community_admit(&b.community, b.request.trim(), &b.fingerprint)).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct WelcomeBody {
+    welcome: String,
+}
+
+pub(crate) async fn accept_welcome(
+    ctx: Ctx,
+    Json(b): Json<WelcomeBody>,
+) -> ApiResult<amana_node::CommunitySummary> {
+    let node = ctx.node.clone();
+    node_call(move || node.community_accept(b.welcome.trim())).await
+}
+
+pub(crate) async fn export_roster(
+    ctx: Ctx,
+    Json(b): Json<CommunityBody>,
+) -> ApiResult<amana_node::TokenInfo> {
+    let node = ctx.node.clone();
+    node_call(move || node.community_export(&b.community)).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RosterBody {
+    community: String,
+    roster: String,
+}
+
+pub(crate) async fn import_roster(
+    ctx: Ctx,
+    Json(b): Json<RosterBody>,
+) -> ApiResult<amana_node::ImportReport> {
+    let node = ctx.node.clone();
+    node_call(move || node.community_import(&b.community, b.roster.trim())).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct AddPeerBody {
+    /// An `amana-peer:` ticket, or a member identifier (looked up in the rendezvous service).
+    target: String,
+}
+
+pub(crate) async fn add_peer(
+    ctx: Ctx,
+    Json(b): Json<AddPeerBody>,
+) -> ApiResult<amana_node::PeerInfo> {
+    let node = ctx.node.clone();
+    let target = b.target.trim().to_string();
+    node_call(move || {
+        if target.starts_with("amana-peer:") {
+            node.peer_add(&target)
+        } else {
+            node.peer_add_member(&target)
+        }
+    })
+    .await
+}
+
 /// An administrator removes a member: the reply is the update the other members import.
 pub(crate) async fn remove_community_member(
     ctx: Ctx,
