@@ -91,14 +91,26 @@ async function load(quiet = false) {
 async function loadAlbums() {
   let files = [];
   try { files = await api('GET', '/api/files?' + query({ space: space.value, path: ALBUMS })); } catch { return []; }
-  const read = await Promise.all(files.filter((f) => f.name.endsWith('.json')).map(async (f) => {
-    try {
-      const res = await fetch('/api/files/download?' + query({ space: space.value, path: `${ALBUMS}/${f.name}` }), { credentials: 'same-origin' });
-      const a = await res.json();
-      return { id: f.name.slice(0, -5), name: String(a.name || 'Untitled'), created: a.created || 0, cover: a.cover || null, items: Array.isArray(a.items) ? a.items : [] };
-    } catch { return null; }
-  }));
+  const read = await Promise.all(files.filter((f) => f.name.endsWith('.json')).map((f) => readAlbum(f.name.slice(0, -5)).catch(() => null)));
   return read.filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function readAlbum(id) {
+  const res = await fetch('/api/files/download?' + query({ space: space.value, path: `${ALBUMS}/${id}.json` }), { credentials: 'same-origin' });
+  if (!res.ok) throw new Error(`album ${id}: ${res.status}`);
+  const a = await res.json();
+  return { id, name: String(a.name || 'Untitled'), created: a.created || 0, cover: a.cover || null, items: Array.isArray(a.items) ? a.items.filter((h) => typeof h === 'string') : [] };
+}
+
+// Changes an album from what the node has now, not from what this page showed: the phone or another
+// browser may have changed it since, and writing back a stale copy would undo their change.
+async function updateAlbum(local, change) {
+  let fresh;
+  try { fresh = await readAlbum(local.id); } catch { fresh = { ...local, items: [...local.items] }; }
+  change(fresh);
+  if (!await saveAlbum(fresh)) return false;
+  Object.assign(local, fresh);
+  return true;
 }
 
 async function saveAlbum(a) {
@@ -130,7 +142,7 @@ async function createAlbum(items = []) {
 async function renameAlbum() {
   const a = album.value;
   const name = await askText('Rename the album', a.name, 'Save');
-  if (name?.trim() && name.trim() !== a.name) { a.name = name.trim(); await saveAlbum(a); }
+  if (name?.trim() && name.trim() !== a.name) await updateAlbum(a, (x) => { x.name = name.trim(); });
 }
 
 async function deleteAlbum() {
@@ -146,10 +158,12 @@ async function addToAlbum(target) {
   const hashes = [...selected.value];
   const a = target ?? await createAlbum(hashes);
   if (!a) return;
-  const before = a.items.length;
-  a.items = [...a.items, ...hashes.filter((h) => !a.items.includes(h))];
-  if (!a.cover) a.cover = a.items[0] ?? null;
-  if (a.items.length !== before) await saveAlbum(a);
+  if (hashes.some((h) => !a.items.includes(h))) {
+    await updateAlbum(a, (x) => {
+      x.items = [...x.items, ...hashes.filter((h) => !x.items.includes(h))];
+      if (!x.cover) x.cover = x.items[0] ?? null;
+    });
+  }
   picking.value = false;
   selected.value = new Set();
 }
@@ -157,16 +171,15 @@ async function addToAlbum(target) {
 async function removeFromAlbum() {
   const a = album.value;
   const gone = selected.value;
-  a.items = a.items.filter((h) => !gone.has(h));
-  if (gone.has(a.cover)) a.cover = a.items[0] ?? null;
   selected.value = new Set();
-  await saveAlbum(a);
+  await updateAlbum(a, (x) => {
+    x.items = x.items.filter((h) => !gone.has(h));
+    if (gone.has(x.cover)) x.cover = x.items[0] ?? null;
+  });
 }
 
 async function makeCover(p) {
-  const a = album.value;
-  a.cover = p.content_hash;
-  await saveAlbum(a);
+  await updateAlbum(album.value, (x) => { x.cover = p.content_hash; });
 }
 
 // ----- Selection and viewer -----

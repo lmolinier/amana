@@ -4,6 +4,9 @@
 
 #### Fixed
 
+- **Web albums no longer undo another device's change**: renaming, adding, removing or choosing a
+  cover now starts from the album as the node holds it, like the Android app, instead of writing back
+  the copy the page loaded earlier.
 - **Chunks and packs survive a power cut**: the directory is now flushed after a chunk or a pack is
   renamed into place (a chunk acknowledged to the owner could vanish with its directory entry), and
   a failed compaction no longer leaves chunks unreadable until the next restart.
