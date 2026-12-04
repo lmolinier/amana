@@ -10,6 +10,13 @@
   (once, the first time it runs) or the `replay` request (whenever it wants). Only current files
   are replayed.
 
+- **Web: accounts are managed from the page.** The administrator sets an account's quotas
+  (storage, offered to each member, hosted in total), deletes an account (its name typed again) or
+  cancels an unused invitation. An invitation is a QR code and a link: opening it fills in the
+  sign-up form (the code is in the link's fragment, never sent to the server), and the key of a
+  first device is now optional there: without it the person signs in on the web page and
+  connects their phone afterwards.
+
 #### Fixed
 
 - Pairing: the QR code leaves the page once a device used it, and the scanner of the Android app

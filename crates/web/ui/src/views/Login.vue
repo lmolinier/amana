@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { act, api } from '../api.js';
 import Secret from '../components/Secret.vue';
 
@@ -18,6 +18,16 @@ const newPassphrase = ref('');
 const deviceKey = ref('');
 const label = ref('');
 const enrolled = ref(null);
+
+// An invitation link (or QR code) opens the sign-up form with its code filled in. The code is in
+// the fragment, which the browser never sends; it is taken out of the address at once.
+onMounted(() => {
+  const invite = new URLSearchParams(location.hash.slice(1)).get('invite');
+  if (!invite) return;
+  code.value = invite;
+  mode.value = 'register';
+  history.replaceState(null, '', location.pathname + location.search);
+});
 async function register() {
   enrolled.value = await act(() => api('POST', '/api/register', {
     code: code.value, passphrase: newPassphrase.value, device_key: deviceKey.value, label: label.value,
@@ -47,18 +57,20 @@ async function register() {
 
     <form v-else @submit.prevent="register">
       <p class="muted">
-        The administrator gives you an enrollment code (the part of the <code>amana-enroll:</code>
-        token before the second colon).
+        The administrator gives you an invitation (a QR code or a link), or an enrollment code.
       </p>
       <label>Enrollment code</label>
       <input v-model="code" type="text" autocomplete="off">
       <label>Choose a passphrase</label>
       <input v-model="newPassphrase" type="password" autocomplete="new-password">
-      <label>Key of your first device</label>
-      <input v-model="deviceKey" type="text" autocomplete="off" placeholder="64 hexadecimal characters">
-      <div class="muted">Run <code>amana remote init</code> on the device (CLI), or open the Android app.</div>
-      <label>Device name</label>
-      <input v-model="label" type="text" placeholder="e.g. my laptop (CLI)">
+      <details>
+        <summary class="muted">I already have a device key (optional)</summary>
+        <label>Key of your first device</label>
+        <input v-model="deviceKey" type="text" autocomplete="off" placeholder="64 hexadecimal characters">
+        <div class="muted">Run <code>amana remote init</code> on the device (CLI). Without it, you sign in here and connect your phone afterwards.</div>
+        <label>Device name</label>
+        <input v-model="label" type="text" placeholder="e.g. my laptop (CLI)">
+      </details>
       <p><button class="btn primary" type="submit">Create my account</button></p>
       <div v-if="enrolled">
         <p>Account <strong>{{ enrolled.account }}</strong> created. You can sign in now.</p>

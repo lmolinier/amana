@@ -655,3 +655,106 @@ fn a_stranger_guessing_enrollment_codes_does_not_stop_a_real_enrollment() {
     let (status, enrolled) = alice.call("POST", "/api/register", Some(register));
     assert_eq!(status, 200, "{enrolled}");
 }
+
+#[test]
+fn the_administrator_invites_without_a_key_sets_quotas_and_deletes() {
+    let daemon = Daemon::start();
+    let mut admin = daemon.client();
+    assert_eq!(admin.login("admin", PASS), 200);
+
+    // An invitation, used on the sign-up page with no device key at all.
+    let (status, invite) = admin.call("POST", "/api/admin/accounts", Some(json!({"name": "bob"})));
+    assert_eq!(status, 200, "{invite}");
+    let code = invite["token"].as_str().unwrap().split(':').nth(1).unwrap();
+    let (status, enrolled) = daemon.client().call(
+        "POST",
+        "/api/register",
+        Some(json!({"code": code, "passphrase": "bob passphrase"})),
+    );
+    assert_eq!(status, 200, "{enrolled}");
+    let mut bob = daemon.client();
+    assert_eq!(bob.login("bob", "bob passphrase"), 200);
+    let (_, devices) = bob.call("GET", "/api/devices", None);
+    assert_eq!(devices.as_array().unwrap().len(), 0, "no device yet");
+
+    // Quotas: read, change two, clear one; a field left out keeps its value.
+    let (status, policy) = admin.call("GET", "/api/admin/accounts/quota?name=bob", None);
+    assert_eq!(status, 200, "{policy}");
+    assert!(policy["storage"].is_null());
+    let (status, policy) = admin.call(
+        "POST",
+        "/api/admin/accounts/quota",
+        Some(json!({"name": "bob", "storage": 5_000_000_000u64, "hosting_member": 1_000_000u64})),
+    );
+    assert_eq!(status, 200, "{policy}");
+    assert_eq!(policy["storage"], 5_000_000_000u64);
+    let (_, policy) = admin.call(
+        "POST",
+        "/api/admin/accounts/quota",
+        Some(json!({"name": "bob", "hosting_member": null})),
+    );
+    assert_eq!(policy["storage"], 5_000_000_000u64, "left out: kept");
+    assert!(policy["hosting_member"].is_null(), "null: no limit");
+    // Only the administrator.
+    assert_eq!(
+        bob.call("GET", "/api/admin/accounts/quota?name=bob", None)
+            .0,
+        403
+    );
+    assert_eq!(
+        bob.call(
+            "POST",
+            "/api/admin/accounts/remove",
+            Some(json!({"name": "bob", "confirm": "bob"}))
+        )
+        .0,
+        403
+    );
+
+    // Deleting needs the name again, and never touches the administrator.
+    let (status, _) = admin.call(
+        "POST",
+        "/api/admin/accounts/remove",
+        Some(json!({"name": "bob", "confirm": "nobody"})),
+    );
+    assert_eq!(status, 400);
+    let (status, _) = admin.call(
+        "POST",
+        "/api/admin/accounts/remove",
+        Some(json!({"name": "admin", "confirm": "admin"})),
+    );
+    assert_eq!(status, 400);
+    let (status, body) = admin.call(
+        "POST",
+        "/api/admin/accounts/remove",
+        Some(json!({"name": "bob", "confirm": "bob"})),
+    );
+    assert_eq!(status, 200, "{body}");
+    let (_, accounts) = admin.call("GET", "/api/admin/accounts", None);
+    assert!(!accounts
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|a| a["name"] == "bob"));
+    assert_eq!(daemon.client().login("bob", "bob passphrase"), 401);
+
+    // An invitation that was not used can be cancelled: its code stops working.
+    let (_, invite) = admin.call(
+        "POST",
+        "/api/admin/accounts",
+        Some(json!({"name": "carol"})),
+    );
+    let code = invite["token"].as_str().unwrap().split(':').nth(1).unwrap();
+    let (status, _) = admin.call(
+        "POST",
+        "/api/admin/accounts/remove",
+        Some(json!({"name": "carol", "confirm": "carol"})),
+    );
+    assert_eq!(status, 200);
+    let (status, _) = daemon.client().call(
+        "POST",
+        "/api/register",
+        Some(json!({"code": code, "passphrase": "carol passphrase"})),
+    );
+    assert_eq!(status, 400);
+}

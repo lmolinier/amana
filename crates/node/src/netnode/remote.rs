@@ -97,7 +97,7 @@ fn route(
         return Err(NodeError::NotAuthorized);
     };
     if let RemoteRequest::Enroll { code, passphrase } = request {
-        return on_plain_thread(|| accounts.enroll(device, &code, &passphrase))
+        return on_plain_thread(|| accounts.enroll(Some(device), &code, &passphrase))
             .map(RemoteReply::Enrolled);
     }
     let Some(name) = accounts.account_of(device) else {

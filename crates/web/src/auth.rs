@@ -203,13 +203,16 @@ pub(crate) async fn logout(
 pub(crate) struct RegisterBody {
     code: String,
     passphrase: String,
+    /// The key of a first device, if the person has one: without it they sign in here and
+    /// connect devices afterwards (Devices, Connect a phone).
+    #[serde(default)]
     device_key: String,
     #[serde(default)]
     label: String,
 }
 
 /// First contact of a new person: the single-use code the administrator gave them, the
-/// passphrase they choose, and the key of their first device.
+/// passphrase they choose, and, optionally, the key of their first device.
 pub(crate) async fn register(
     State(app): State<Shared>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -230,11 +233,12 @@ pub(crate) async fn register(
     let admin = app.admin.clone();
     let label = body.label.trim().to_string();
     let info = on_thread(move || {
-        let info = admin.account_enroll(&body.device_key, &body.code, &body.passphrase)?;
+        let device = Some(body.device_key.trim()).filter(|k| !k.is_empty());
+        let info = admin.account_enroll(device, &body.code, &body.passphrase)?;
         // The enrollment authorized the key under the account's name: give it its label.
-        if !label.is_empty() {
+        if let (Some(device), false) = (device, label.is_empty()) {
             if let Some(node) = admin.account_node(&info.account) {
-                node.remote_authorize(&body.device_key, &label)?;
+                node.remote_authorize(device, &label)?;
             }
         }
         Ok::<_, NodeError>(info)

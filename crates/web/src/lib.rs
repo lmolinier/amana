@@ -208,6 +208,11 @@ fn router(app: Shared) -> Router {
             "/api/admin/accounts",
             get(admin_accounts).post(admin_create_account),
         )
+        .route("/api/admin/accounts/remove", post(admin_remove_account))
+        .route(
+            "/api/admin/accounts/quota",
+            get(admin_account_quota).post(admin_set_account_quota),
+        )
         .with_state(app)
 }
 

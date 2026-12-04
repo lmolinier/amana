@@ -352,16 +352,18 @@ impl Accounts {
     /// passphrase and authorizes their client key.
     pub(crate) fn enroll(
         &self,
-        client: &DeviceId,
+        client: Option<&DeviceId>,
         code: &str,
         passphrase: &str,
     ) -> Result<EnrollInfo, NodeError> {
         // One limit per client key, not one for everybody: the code has 80 bits, which no number of
         // guesses reaches, while a single limit shared by all would let any stranger stop everyone
-        // from enrolling just by sending wrong codes.
-        let key = format!("enrollment:{client}");
-        let key = key.as_str();
-        self.throttle(key)?;
+        // from enrolling just by sending wrong codes. Without a client key (the web page), the
+        // caller limits by address.
+        let key = client.map(|client| format!("enrollment:{client}"));
+        if let Some(key) = &key {
+            self.throttle(key)?;
+        }
         let admin = self.admin()?;
         let now = admin.clock.now().as_secs();
         let hash = code_hash(code);
@@ -373,7 +375,9 @@ impl Accounts {
             .find(|p| p.code_hash == hash && p.expires > now)
             .cloned();
         let Some(pending) = pending else {
-            self.failed(key);
+            if let Some(key) = &key {
+                self.failed(key);
+            }
             return Err(NodeError::Invalid(
                 "unknown or expired enrollment code: ask for a new one".into(),
             ));
@@ -381,7 +385,7 @@ impl Accounts {
         // Checked before anything is created, so that a typo does not use up the code.
         vault::validate_passphrase(passphrase)?;
         // One client key belongs to one account: refuse a key already in use anywhere.
-        if admin.remote_is_authorized(client) || self.account_of(client).is_some() {
+        if client.is_some_and(|c| admin.remote_is_authorized(c) || self.account_of(c).is_some()) {
             return Err(NodeError::Invalid(
                 "this client key already belongs to an account: enroll with another one \
                  (`--client-key`)"
@@ -403,7 +407,9 @@ impl Accounts {
                 return Err(e);
             }
         };
-        node.remote_authorize(&client.to_string(), &pending.name)?;
+        if let Some(client) = client {
+            node.remote_authorize(&client.to_string(), &pending.name)?;
+        }
         {
             let mut registry = self.registry.locked();
             registry.pending.retain(|p| p.name != pending.name);
@@ -893,15 +899,17 @@ impl Node {
         self.accounts()?.account_of(&device)
     }
 
-    /// A new person enrolls with a code, a passphrase and the key of their first device.
+    /// A new person enrolls with a code, a passphrase and, if they have one, the key of their
+    /// first device (without it they sign in on the web page and connect devices later).
     pub fn account_enroll(
         &self,
-        device: &str,
+        device: Option<&str>,
         code: &str,
         passphrase: &str,
     ) -> Result<EnrollInfo, NodeError> {
-        let device = crate::netnode::parse_device(device)?;
-        self.accounts_required()?.enroll(&device, code, passphrase)
+        let device = device.map(crate::netnode::parse_device).transpose()?;
+        self.accounts_required()?
+            .enroll(device.as_ref(), code, passphrase)
     }
 
     /// Shares one of `owner`'s own spaces with accounts of this daemon, on their behalf.

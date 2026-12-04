@@ -126,3 +126,77 @@ pub(crate) async fn admin_create_account(
     let node = ctx.node.clone();
     node_call(move || node.account_create(b.name.trim(), None, None)).await
 }
+
+#[derive(Deserialize)]
+pub(crate) struct RemoveAccount {
+    name: String,
+    /// The name again: this deletes the account and all its data.
+    confirm: String,
+}
+
+pub(crate) async fn admin_remove_account(
+    ctx: Ctx,
+    Json(b): Json<RemoveAccount>,
+) -> ApiResult<serde_json::Value> {
+    ctx.require_admin()?;
+    if b.name == amana_node::ADMIN_ACCOUNT {
+        return Err(
+            NodeError::Invalid("the administrator's account cannot be deleted".into()).into(),
+        );
+    }
+    let node = ctx.node.clone();
+    node_call(move || node.account_remove(&b.name, &b.confirm).map(|()| json!({}))).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct QuotaQuery {
+    name: String,
+}
+
+pub(crate) async fn admin_account_quota(
+    ctx: Ctx,
+    axum::extract::Query(q): axum::extract::Query<QuotaQuery>,
+) -> ApiResult<amana_node::QuotaPolicy> {
+    ctx.require_admin()?;
+    let node = ctx.node.clone();
+    node_call(move || node.account_quota(&q.name, None)).await
+}
+
+/// `null` clears a limit; a field left out keeps its value.
+fn change<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Option<u64>>, D::Error> {
+    Option::<u64>::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct QuotaChange {
+    name: String,
+    /// Most the account stores for its own member (bytes).
+    #[serde(default, deserialize_with = "change")]
+    storage: Option<Option<u64>>,
+    /// Quota it offers to each other member (bytes).
+    #[serde(default, deserialize_with = "change")]
+    hosting_member: Option<Option<u64>>,
+    /// Most it hosts for other members together (bytes).
+    #[serde(default, deserialize_with = "change")]
+    hosting_total: Option<Option<u64>>,
+}
+
+pub(crate) async fn admin_set_account_quota(
+    ctx: Ctx,
+    Json(b): Json<QuotaChange>,
+) -> ApiResult<amana_node::QuotaPolicy> {
+    ctx.require_admin()?;
+    let as_change = |v: Option<Option<u64>>| match v {
+        None => amana_node::Change::Keep,
+        Some(None) => amana_node::Change::Clear,
+        Some(Some(n)) => amana_node::Change::Set(n),
+    };
+    let update = amana_node::QuotaUpdate {
+        storage: as_change(b.storage),
+        hosting_member: as_change(b.hosting_member),
+        hosting_total: as_change(b.hosting_total),
+        ..Default::default()
+    };
+    let node = ctx.node.clone();
+    node_call(move || node.account_quota(&b.name, Some(update))).await
+}
