@@ -20,6 +20,11 @@
 
 #### Fixed
 
+- **A file whose data cannot be reached says so**: instead of `chunk not found: <hash>` (and an
+  "internal error" on the web), the message is "the data of this file is not available right now:
+  the devices that hold it cannot be reached, or their copy is damaged. Try again later" (HTTP 503,
+  code `unavailable`). The web page shows it when a photo does not open, and a download link first
+  checks that the file can be read, then shows the message instead of the browser's bare "failed".
 - Pairing: the QR code leaves the page once a device used it, and the scanner of the Android app
   follows the phone's orientation instead of staying in landscape.
 

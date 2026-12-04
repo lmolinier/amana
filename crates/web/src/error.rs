@@ -39,6 +39,7 @@ impl From<NodeError> for ApiError {
             "quota" => StatusCode::INSUFFICIENT_STORAGE,
             "account_locked" => StatusCode::LOCKED,
             "network" => StatusCode::BAD_GATEWAY,
+            "unavailable" => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self::new(status, error.code(), error.to_string())

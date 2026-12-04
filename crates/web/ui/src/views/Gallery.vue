@@ -1,8 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { act, api, query, upload as putFile } from '../api.js';
+import { act, api, download, query, upload as putFile } from '../api.js';
 import { size } from '../format.js';
-import { ask, askText } from '../store.js';
+import { ask, askText, toast } from '../store.js';
 import Icon from '../components/Icon.vue';
 import Thumb from '../components/Thumb.vue';
 
@@ -203,11 +203,17 @@ async function show(i) {
   full.value = '';
   try {
     const res = await fetch(urlOf(list.value[i]), { credentials: 'same-origin' });
-    if (!res.ok) throw new Error(res.statusText);
+    if (!res.ok) {
+      let message = res.statusText;
+      try { message = (await res.json()).message || message; } catch { /* not JSON */ }
+      throw new Error(message);
+    }
     const url = URL.createObjectURL(await res.blob());
     if (mine === fullToken && shown.value === i) full.value = url;
     else URL.revokeObjectURL(url);
-  } catch { /* the stage stays empty: the download link still works */ }
+  } catch (e) {
+    if (mine === fullToken) toast(e.message, true);
+  }
 }
 
 function close() {
@@ -327,7 +333,7 @@ onBeforeUnmount(() => { token++; clearTimeout(timer); window.removeEventListener
       <span class="muted">{{ shown + 1 }} / {{ list.length }}</span>
       <button v-if="album && writable" class="iconbtn" title="Use as the cover" @click="makeCover(current)"><Icon name="image" :size="20" /></button>
       <button class="iconbtn" :class="{ on: info }" title="Details" @click="info = !info"><Icon name="info" :size="20" /></button>
-      <a class="iconbtn" :href="urlOf(current)" title="Download" download><Icon name="download" :size="20" /></a>
+      <a class="iconbtn" :href="urlOf(current)" title="Download" download @click.prevent="download(urlOf(current))"><Icon name="download" :size="20" /></a>
       <button class="iconbtn" title="Close (Esc)" @click="close"><Icon name="x" :size="22" /></button>
     </div>
     <div class="lbody">

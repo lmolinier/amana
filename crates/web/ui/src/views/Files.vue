@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import { act, api, query, upload as putFile } from '../api.js';
+import { act, api, download, query, upload as putFile } from '../api.js';
 import { ago, joinPath, kindOf, size, when } from '../format.js';
 import { ask, askText, toast } from '../store.js';
 import Icon from '../components/Icon.vue';
@@ -218,7 +218,7 @@ onBeforeUnmount(() => {
             <td class="num muted">{{ e.kind === 'file' ? size(e.size) : '—' }}</td>
             <td class="num muted">{{ ago(e.modified) }}</td>
             <td class="actions">
-              <a v-if="e.kind === 'file'" class="iconbtn" :href="downloadUrl(e.name)" title="Download" download><Icon name="download" :size="18" /></a>
+              <a v-if="e.kind === 'file'" class="iconbtn" :href="downloadUrl(e.name)" title="Download" download @click.prevent="download(downloadUrl(e.name))"><Icon name="download" :size="18" /></a>
               <template v-if="writable">
                 <button class="iconbtn" title="Rename or move" @click="move(e.name)"><Icon name="edit" :size="18" /></button>
                 <button class="iconbtn danger" title="Delete" @click="remove([e.name])"><Icon name="trash" :size="18" /></button>
@@ -261,7 +261,7 @@ onBeforeUnmount(() => {
         <dt>Folder</dt><dd>{{ path || '/' }}</dd>
       </dl>
       <div class="row">
-        <a class="btn primary" :href="downloadUrl(detail.name)" download><Icon name="download" :size="18" /> Download</a>
+        <a class="btn primary" :href="downloadUrl(detail.name)" download @click.prevent="download(downloadUrl(detail.name))"><Icon name="download" :size="18" /> Download</a>
         <template v-if="writable">
           <button class="btn" @click="move(detail.name)"><Icon name="edit" :size="16" /> Rename</button>
           <button class="btn danger" @click="remove([detail.name])"><Icon name="trash" :size="16" /></button>

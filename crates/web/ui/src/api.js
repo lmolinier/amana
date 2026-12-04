@@ -23,6 +23,31 @@ export async function api(method, url, body, raw) {
   return data;
 }
 
+// Starts a download, after checking that the file can be read: a link alone would only give the
+// browser's "failed" when the data is not available, with no word of why. Only the beginning of
+// the file is fetched for the check, then the real download is the browser's.
+export async function download(url) {
+  const stop = new AbortController();
+  try {
+    const res = await fetch(url, { credentials: 'same-origin', signal: stop.signal });
+    if (!res.ok) {
+      let message = res.statusText;
+      try { message = (await res.json()).message || message; } catch { /* not JSON */ }
+      toast(message, true);
+      return;
+    }
+  } catch (e) {
+    toast(e.message, true);
+    return;
+  } finally { stop.abort(); }
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+}
+
 // Runs an action; a failure is shown to the person and gives `undefined`.
 export async function act(work, done) {
   try {

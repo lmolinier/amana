@@ -1,6 +1,7 @@
 use amana_community::CommunityError;
 use amana_identity::IdentityError;
 use amana_library::LibraryError;
+use amana_storage::StorageError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum NodeError {
@@ -34,7 +35,7 @@ pub enum NodeError {
     Corrupted(String),
     #[error("network: {0}")]
     Network(String),
-    #[error(transparent)]
+    #[error("{}", library_message(.0))]
     Library(#[from] LibraryError),
     #[error(transparent)]
     Community(#[from] CommunityError),
@@ -42,6 +43,19 @@ pub enum NodeError {
     Identity(#[from] IdentityError),
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// What a library error says to a person. The data of a file that cannot be read is the case that
+/// comes up in practice (the device that holds it is off, or unreachable): it gets a sentence.
+fn library_message(error: &LibraryError) -> String {
+    match error {
+        LibraryError::Storage(StorageError::NotFound(_) | StorageError::Corrupted(_)) => {
+            "the data of this file is not available right now: the devices that hold it cannot \
+             be reached, or their copy is damaged. Try again later."
+                .to_string()
+        }
+        other => other.to_string(),
+    }
 }
 
 impl NodeError {
@@ -70,6 +84,9 @@ impl NodeError {
                 LibraryError::MoveIntoItself(_) | LibraryError::NotADirectory(_),
             ) => "invalid",
             NodeError::Library(LibraryError::Conflict) => "conflict",
+            NodeError::Library(LibraryError::Storage(
+                StorageError::NotFound(_) | StorageError::Corrupted(_),
+            )) => "unavailable",
             _ => "internal",
         }
     }
@@ -100,6 +117,12 @@ mod tests {
             (NodeError::Corrupted("x".into()), "internal"),
             (NodeError::Library(LibraryError::NotOwner), "forbidden"),
             (
+                NodeError::Library(LibraryError::Storage(StorageError::NotFound(
+                    "00".repeat(32).parse().unwrap(),
+                ))),
+                "unavailable",
+            ),
+            (
                 NodeError::Library(LibraryError::AlreadyExists("x".into())),
                 "exists",
             ),
@@ -118,5 +141,24 @@ mod tests {
             assert_eq!(error.code(), code, "{error}");
             assert!(!error.to_string().is_empty());
         }
+    }
+}
+
+#[cfg(test)]
+mod unavailable_tests {
+    use super::*;
+
+    #[test]
+    fn missing_data_is_explained_in_a_sentence_without_the_chunk_identifier() {
+        let id = "ab".repeat(32);
+        let error = NodeError::Library(LibraryError::Storage(StorageError::NotFound(
+            id.parse().unwrap(),
+        )));
+        let message = error.to_string();
+        assert!(
+            message.starts_with("the data of this file is not available"),
+            "{message}"
+        );
+        assert!(!message.contains(&id));
     }
 }
