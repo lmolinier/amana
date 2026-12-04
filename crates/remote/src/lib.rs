@@ -194,6 +194,48 @@ impl EnrollToken {
     }
 }
 
+impl EnrollToken {
+    /// The token behind what a person scanned or pasted: a raw `amana-enroll:` token, or the
+    /// invitation link of the web page, which carries the code and the node's ticket in its
+    /// fragment (`https://host/#invite=<code>&node=<ticket>`).
+    pub fn from_invitation(text: &str) -> Option<Self> {
+        let text = text.trim();
+        if let Some(token) = Self::parse(text) {
+            return Some(token);
+        }
+        let fragment = text.split_once('#')?.1;
+        let (mut code, mut ticket) = (None, None);
+        for part in fragment.split('&') {
+            let (key, value) = part.split_once('=')?;
+            match key {
+                "invite" => code = Some(percent_decode(value)),
+                "node" => ticket = Some(percent_decode(value)),
+                _ => {}
+            }
+        }
+        Self::parse(&format!("{ENROLL_PREFIX}{}:{}", code?, ticket?))
+    }
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| (b as char).to_digit(16);
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 const PAIR_PREFIX: &str = "amana-pair:";
 
 /// What an account's owner hands to one of their own devices to connect it: a single-use code
@@ -411,6 +453,31 @@ mod tests {
             "amana-enroll:code:not-a-ticket",
         ] {
             assert_eq!(EnrollToken::parse(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_invitation_is_a_token_or_the_link_of_the_web_page() {
+        let token = "amana-enroll:ab12-cd34:amana-peer:AAAA";
+        let expected = EnrollToken::parse(token);
+        assert!(expected.is_some());
+        assert_eq!(EnrollToken::from_invitation(token), expected);
+        // The ticket is percent-encoded in the link (its colon becomes %3A).
+        let link = "https://amana.example.org/#invite=ab12-cd34&node=amana-peer%3AAAAA";
+        assert_eq!(EnrollToken::from_invitation(link), expected);
+        assert_eq!(
+            EnrollToken::from_invitation(&format!(" {link}\n")),
+            expected
+        );
+        for bad in [
+            "",
+            "https://amana.example.org/",
+            "https://amana.example.org/#invite=ab12-cd34",
+            "https://amana.example.org/#node=amana-peer%3AAAAA",
+            "https://amana.example.org/#invite=a&node=not-a-ticket",
+            "amana-pair:ab12-cd34:amana-peer:AAAA",
+        ] {
+            assert_eq!(EnrollToken::from_invitation(bad), None, "{bad:?}");
         }
     }
 

@@ -5,7 +5,7 @@
 
 use std::{fs::File, path::Path, sync::Arc};
 
-use amana_client::{Client, ClientError, ClientKey, ClientOptions, PairToken};
+use amana_client::{Client, ClientError, ClientKey, ClientOptions, EnrollToken, PairToken};
 
 uniffi::setup_scaffolding!();
 
@@ -135,6 +135,38 @@ pub fn pair(token: String, key_path: String, label: String) -> Result<Paired, Am
     Ok(Paired {
         ticket: token.ticket,
         account,
+    })
+}
+
+/// The `amana-enroll:` token behind what was scanned or pasted: that token itself, or the
+/// invitation link of the web page. `None` when it is neither.
+#[uniffi::export]
+pub fn invitation_token(text: String) -> Option<String> {
+    EnrollToken::from_invitation(&text).map(|t| t.encode())
+}
+
+/// What a new account's owner is given, once.
+#[derive(uniffi::Record)]
+pub struct Enrolled {
+    pub ticket: String,
+    pub account: String,
+    /// The 24 words that recover the account: shown once, the node keeps no copy.
+    pub recovery_phrase: String,
+}
+
+/// Creates the account the invitation (`amana-enroll:` token) was issued for, with the passphrase
+/// the person chose, and authorizes this device's key for it.
+#[uniffi::export]
+pub fn enroll(token: String, key_path: String, passphrase: String) -> Result<Enrolled, AmanaError> {
+    let token = EnrollToken::parse(&token)
+        .ok_or_else(|| AmanaError::Other("this is not an invitation".into()))?;
+    let key = ClientKey::load_or_create(Path::new(&key_path))?;
+    let client = Client::new(&token.ticket, &key, ClientOptions::default())?;
+    let info = client.enroll(&token.code, &passphrase)?;
+    Ok(Enrolled {
+        ticket: token.ticket,
+        account: info.account,
+        recovery_phrase: info.recovery_phrase,
     })
 }
 

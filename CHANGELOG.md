@@ -15,7 +15,8 @@
   cancels an unused invitation. An invitation is a QR code and a link: opening it fills in the
   sign-up form (the code is in the link's fragment, never sent to the server), and the key of a
   first device is now optional there: without it the person signs in on the web page and
-  connects their phone afterwards.
+  connects their phone afterwards. The Android app can create the account itself from the same
+  QR code: it asks for a passphrase, shows the recovery phrase once and connects the phone.
 
 #### Fixed
 

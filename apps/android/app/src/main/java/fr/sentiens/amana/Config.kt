@@ -5,6 +5,9 @@ import android.os.Build
 import java.io.File
 import uniffi.amana_ffi.AmanaClient
 import uniffi.amana_ffi.devicePublicKey
+import uniffi.amana_ffi.Enrolled
+import uniffi.amana_ffi.enroll
+import uniffi.amana_ffi.invitationToken
 import uniffi.amana_ffi.pair
 
 /** The node's ticket and this device's key, in the app's private storage. */
@@ -26,6 +29,16 @@ object Config {
         val paired = pair(token.trim(), keyPath(c), label)
         saveTicket(c, paired.ticket)
         return paired.account
+    }
+
+    /** The invitation behind a scanned or pasted text (the token itself, or the web page's link). */
+    fun invitation(text: String): String? = invitationToken(text)
+
+    /** Creates the account the invitation was issued for; the node's address is kept. */
+    fun enrollWith(c: Context, invitation: String, passphrase: String): Enrolled {
+        val enrolled = enroll(invitation, keyPath(c), passphrase)
+        saveTicket(c, enrolled.ticket)
+        return enrolled
     }
 
     /** To authorize on the node: `amana remote authorize <key> --label phone`. */

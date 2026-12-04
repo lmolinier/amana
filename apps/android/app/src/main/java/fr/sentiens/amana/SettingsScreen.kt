@@ -57,12 +57,36 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
                 }
             }
         }
-        pairFromScan = { text -> code.setText(text); pairWith(text) }
+        // What was scanned or pasted is an invitation to create an account, or a code to connect
+        // this phone to an existing one.
+        fun connectWith(text: String) {
+            val invitation = Config.invitation(text)
+            if (invitation == null) { pairWith(text); return }
+            ctx.askNewPassphrase("Create your account", "Create") { passphrase ->
+                pairStatus.text = "Creating the account…"
+                thread {
+                    val r = runCatching { val e = Config.enrollWith(ctx, invitation, passphrase); Node.reset(); e }
+                    ctx.runOnUiThread {
+                        r.onSuccess { e ->
+                            code.setText("")
+                            ticket.setText(Config.loadTicket(ctx) ?: "")
+                            pairStatus.text = "Account “${e.account}” created."
+                            ctx.showSecretOnce(
+                                "Recovery phrase",
+                                "Write these 24 words down and keep them safe: they recover your account if you forget your passphrase. They are shown only once.",
+                                e.recoveryPhrase,
+                            ) { ctx.show(0) }
+                        }.onFailure { pairStatus.text = "Failed: ${Node.message(it)}" }
+                    }
+                }
+            }
+        }
+        pairFromScan = { text -> code.setText(text); connectWith(text) }
         val scan = ctx.pill("Scan the code", true) {
             IntentIntegrator(ctx).setPrompt("Scan the pairing code shown on the web page").setBeepEnabled(false)
                 .setOrientationLocked(false).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).initiateScan()
         }
-        val pairNow = ctx.pill("Connect") { pairWith(code.text.toString()) }
+        val pairNow = ctx.pill("Connect") { connectWith(code.text.toString()) }
         val unlock = ctx.pill("Unlock") {
             val pass = passphrase.text.toString()
             pairStatus.text = "Unlocking…"
@@ -76,7 +100,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         }
         column.addView(ctx.card(
             title("Connect this phone"),
-            note("On the web page, open Devices and choose “Connect a phone” (or run amana remote pair on the node), then scan the QR code, or paste the text. It works once."),
+            note("Scan an invitation to create your account, or the code of “Connect a phone” (web page, Devices; or amana remote pair on the node) to connect to your account. Both work once. You can also paste the text."),
             code,
             LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(scan); addView(pairNow, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = ctx.dp(8) }) },
             ctx.text("After the node restarted", 13f, R.color.muted).apply { setPadding(0, ctx.dp(14), 0, ctx.dp(4)) },

@@ -46,6 +46,9 @@ It needs the Android SDK and NDK (Android Studio installs both); `local.properti
    the node's address and key: the app talks to that node only. After the node restarts, give
    your passphrase in the same card to unlock the account.
    (By hand, still possible under "Advanced": paste the node's ticket and authorize the key.)
+   **New person:** the administrator's invitation (web page, Accounts, "Invite a person") is also
+   a QR code: scanning it in the same place creates your account (you choose a passphrase and are
+   shown your 24-word recovery phrase, once), and connects the phone to it.
 3. Switch on "Back up photos automatically" and allow access to photos. Choose the space first.
 
 ## Tested

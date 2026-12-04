@@ -17,8 +17,10 @@ async function invite() {
   const r = await act(() => api('POST', '/api/admin/accounts', { name: name.value }));
   if (!r) return;
   const code = r.token.split(':')[1];
-  // The link carries the code in its fragment: it is not sent to the server, nor to a proxy's logs.
-  invitation.value = { ...r, code, link: `${location.origin}/#invite=${code}` };
+  // The link carries the code (and the node's address, for the phone app) in its fragment: it is
+  // not sent to the server, nor to a proxy's logs.
+  const node = r.token.split(':').slice(2).join(':');
+  invitation.value = { ...r, code, link: `${location.origin}/#invite=${code}&node=${encodeURIComponent(node)}` };
   name.value = '';
   await load();
 }
@@ -107,8 +109,8 @@ onMounted(load);
   <form class="card" @submit.prevent="invite">
     <h2>Invite a person</h2>
     <p class="muted">
-      Reserves an account and gives a single-use invitation: the person scans the QR code (or opens
-      the link), chooses a passphrase and the account is created. It works once.
+      Reserves an account and gives a single-use invitation: the person scans the QR code with the Amana app
+      (or opens the link in a browser), chooses a passphrase and the account is created. It works once.
     </p>
     <div class="row">
       <input v-model="name" class="grow" type="text" placeholder="account name (lowercase letters, digits, dashes)">

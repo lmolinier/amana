@@ -137,6 +137,49 @@ fun Context.askText(title: String, initial: String = "", ok: String = "OK", then
         .show()
 }
 
+/** Asks for a new passphrase, typed twice. */
+fun Context.askNewPassphrase(title: String, ok: String, then: (String) -> Unit) {
+    fun secret(hint: String) = field(hint).apply {
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+    }
+    val first = secret("Passphrase")
+    val again = secret("Passphrase again")
+    val box = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(20), dp(8), dp(20), 0)
+        addView(first)
+        addView(again, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+    }
+    val dialog = AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
+        .setTitle(title).setView(box).setNegativeButton("Cancel", null)
+        .setPositiveButton(ok, null).show()
+    // Kept open when the two do not match: what was typed is not lost.
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        val a = first.text.toString()
+        when {
+            a.isEmpty() -> first.error = "Choose a passphrase"
+            a != again.text.toString() -> again.error = "The two are different"
+            else -> { dialog.dismiss(); then(a) }
+        }
+    }
+}
+
+/** Shows what is given only once (a recovery phrase), until the person says it is kept. */
+fun Context.showSecretOnce(title: String, message: String, secret: String, then: () -> Unit) {
+    val phrase = text(secret, 16f).apply { setTextIsSelectable(true); setPadding(dp(20), dp(8), dp(20), 0) }
+    AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
+        .setTitle(title).setMessage(message).setView(phrase).setCancelable(false)
+        .setNeutralButton("Copy", null)
+        .setPositiveButton("I wrote it down") { _, _ -> then() }
+        .show().also { d ->
+            d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("recovery phrase", secret))
+                toast("Copied")
+            }
+        }
+}
+
 fun Context.confirm(title: String, message: String, action: String, then: () -> Unit) {
     AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
         .setTitle(title).setMessage(message).setNegativeButton("Cancel", null)
