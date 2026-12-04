@@ -4,6 +4,8 @@
 
 #### Fixed
 
+- **Android documents provider no longer loses a save silently**: when the app closes a file, the
+  upload is tried up to three times, and a message tells the user if the change could not be kept.
 - **Web albums no longer undo another device's change**: renaming, adding, removing or choosing a
   cover now starts from the album as the node holds it, like the Android app, instead of writing back
   the copy the page loaded earlier.
@@ -38,6 +40,10 @@
 
 ### Security
 
+- **Dependencies with known vulnerabilities updated**: `ed25519-dalek` 3 and `hpke` 0.15 (which drop
+  the vulnerable `curve25519-dalek` 4.1 and `crypto-bigint` 0.5), `curve25519-dalek` 5.1. The sealed
+  envelope format is unchanged (opened both ways with the old and the new `hpke`). CI now runs
+  `cargo audit` on every push and every week.
 - **Directory nodes**: the limit per address now applies (the address of the caller was not
   passed on), and a member that has been silent for an hour is forgotten instead of thirty days: a
   flood of keys made for the occasion no longer keeps the table full.

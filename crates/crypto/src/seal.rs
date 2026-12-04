@@ -83,14 +83,12 @@ pub fn seal_to(
 ) -> Result<Vec<u8>, CryptoError> {
     let pk = <Kem as KemTrait>::PublicKey::from_bytes(&recipient.0)
         .map_err(|_| CryptoError::InvalidFormat("public exchange key"))?;
-    let mut rng = rand::rng();
-    let (enc, ciphertext) = hpke::single_shot_seal::<Aead, Kdf, Kem, _>(
+    let (enc, ciphertext) = hpke::single_shot_seal::<Aead, Kdf, Kem>(
         &OpModeS::Base,
         &pk,
         info,
         plaintext,
         aad,
-        &mut rng,
     )
     .map_err(|_| CryptoError::Seal)?;
     let mut out = Vec::with_capacity(ENC_LEN + ciphertext.len());

@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # New advisories appear without any change of ours.
+    - cron: "17 5 * * 1"
 
 permissions:
   contents: read
@@ -52,6 +55,15 @@ jobs:
           key: msrv-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: msrv-${{ runner.os }}-
       - run: cargo +1.91 check --workspace --locked
+
+  audit:
+    name: No known vulnerability in the dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo install cargo-audit --locked --version 0.23.0
+      # Fails on vulnerabilities; unmaintained or yanked crates are only reported.
+      - run: cargo audit
 
   web-ui:
     name: Web interface (Vue) is built

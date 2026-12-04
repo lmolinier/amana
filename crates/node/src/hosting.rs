@@ -41,7 +41,10 @@ pub(crate) struct Hosted {
     pub heads: FsHeadStore,
     /// In-progress uploads: `<id>.<total size>.part`, the next byte being the file size.
     partial_dir: PathBuf,
-    /// Bytes used. Held during any upload: quota check and write are atomic.
+    /// Bytes used. Held during any upload of this member, disk writes included, on purpose: the quota
+    /// check, the reservation of the partial file, the offset test + append and the accounting must
+    /// not interleave. The cost is bounded (one member's uploads queue up, chunks are small, other
+    /// members are not affected); releasing it would need a lock per chunk.
     used: Mutex<u64>,
     /// Sum of the bytes used by every hosted member of this node (shared counter).
     total: Arc<AtomicU64>,

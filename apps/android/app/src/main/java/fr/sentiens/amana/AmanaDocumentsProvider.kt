@@ -6,12 +6,14 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -201,14 +203,29 @@ class AmanaDocumentsProvider : DocumentsProvider() {
 
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode), Handler(writers.looper)) { error ->
             try {
-                if (error == null) {
-                    call { it.upload(id.space, id.path, file.path) }
-                    changed(Id(id.space, id.parentPath).documentId)
+                if (error != null) {
+                    // The writing app broke off: what is in the file is not what it meant to save.
+                    return@open
                 }
-            } catch (_: Exception) {
-                // The writer is already gone: the next listing shows the file as it is on the node.
+                if (uploadWithRetries(id, file)) changed(Id(id.space, id.parentPath).documentId)
+                else tell("Amana could not save ${id.path.substringAfterLast('/')}: the change is lost")
             } finally { file.delete() }
         }
+    }
+
+    /** The node may be briefly out of reach when the app closes its file: try again a little later. */
+    private fun uploadWithRetries(id: Id, file: File): Boolean {
+        for (attempt in 0 until 3) {
+            if (attempt > 0) Thread.sleep(attempt * 2000L)
+            try { call { it.upload(id.space, id.path, file.path) }; return true }
+            catch (_: IOException) {}
+            catch (_: AmanaException) {}
+        }
+        return false
+    }
+
+    private fun tell(message: String) {
+        Handler(Looper.getMainLooper()).post { Toast.makeText(context!!, message, Toast.LENGTH_LONG).show() }
     }
 
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
