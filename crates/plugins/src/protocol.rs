@@ -34,6 +34,9 @@ pub(crate) enum Op {
         path: String,
         req: Option<u64>,
     },
+    /// Asks to be told about every file that already exists in the space: they come as `added`
+    /// events, in batches, once the current batch is done. The reply says how many there are.
+    Replay { space: String, req: Option<u64> },
     /// The plugin has finished with the batch `id`.
     Done { id: u64 },
 }

@@ -688,6 +688,9 @@ impl Node {
                         Step::Finished => {
                             plan = None;
                             node.scrub_finish();
+                            // The hooks look at everything again: what a failure or a crash
+                            // left undone (a thumbnail) is made up for, without a restart.
+                            node.emit(crate::hooks::FileEvent::Changed);
                             // Grouping of small chunks (once the pass is finished).
                             if let Err(e) = node.pack_now(false) {
                                 tracing::debug!("pack grouping: {e}");

@@ -203,6 +203,9 @@ pub(crate) enum Command {
         #[arg(long)]
         now: bool,
     },
+    /// Ask the thumbnails and the plugins to look at every file again: missing thumbnails are made,
+    /// plugins are told `changed`. The daemon also does it after each integrity check.
+    Rescan,
     /// Delete orphan chunks (no longer referenced by any version of your spaces).
     Gc {
         /// Count what would be deleted, without deleting anything.

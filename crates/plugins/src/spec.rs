@@ -21,6 +21,11 @@ pub struct PluginSpec {
     /// decision of that owner's, so the administrator has to say so explicitly.
     #[serde(default)]
     pub family_accounts: bool,
+    /// Tell the plugin about every file that already exists in its spaces, once, the first time
+    /// it runs on a node (`added` events, in batches). For a plugin installed on a space that has a
+    /// history. A plugin can also ask for it itself with the `replay` request.
+    #[serde(default)]
+    pub replay: bool,
     /// Seconds a plugin may take over one batch of events before it is stopped (default 600).
     #[serde(default = "default_timeout")]
     pub timeout_secs: u64,
@@ -124,6 +129,15 @@ mod tests {
         };
         assert!(!parse(&toml("")).unwrap()[0].family_accounts);
         assert!(parse(&toml("family_accounts = true")).unwrap()[0].family_accounts);
+    }
+
+    #[test]
+    fn a_plugin_may_ask_to_be_told_about_the_files_that_already_exist() {
+        let toml = |extra: &str| {
+            format!("[[plugin]]\nname = \"a\"\ncommand = [\"x\"]\nspaces = [\"s\"]\n{extra}")
+        };
+        assert!(!parse(&toml("")).unwrap()[0].replay);
+        assert!(parse(&toml("replay = true")).unwrap()[0].replay);
     }
 
     #[test]

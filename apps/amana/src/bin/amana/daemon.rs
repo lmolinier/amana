@@ -384,6 +384,7 @@ pub(crate) fn to_request(command: &Command) -> Request {
         Command::Usage => Request::Usage,
         Command::Pack { stats } => Request::Pack { stats_only: *stats },
         Command::Verify { now } => Request::Verify { now: *now },
+        Command::Rescan => Request::Rescan,
         Command::Gc {
             dry_run,
             hosted,

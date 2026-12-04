@@ -179,6 +179,8 @@ pub enum Request {
         #[serde(default)]
         now: bool,
     },
+    /// Asks the hooks (thumbnails, plugins) to look at every file again.
+    Rescan,
     /// Deletes orphan chunks (local, and on hosts if `hosted`).
     Gc {
         #[serde(default)]
@@ -499,6 +501,10 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
                 node.scrub_now()?;
             }
             Reply::Maintenance(node.maintenance_status())
+        }
+        Request::Rescan => {
+            node.rescan()?;
+            Reply::Done
         }
         Request::Gc {
             dry_run,

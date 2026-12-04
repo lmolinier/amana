@@ -258,7 +258,7 @@ impl Accounts {
         self.open.locked().get(name).cloned()
     }
 
-    fn open_nodes(&self) -> Vec<(String, Arc<Node>)> {
+    pub(crate) fn open_nodes(&self) -> Vec<(String, Arc<Node>)> {
         self.open
             .locked()
             .iter()

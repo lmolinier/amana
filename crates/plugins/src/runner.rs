@@ -1,6 +1,6 @@
 use amana_shared_kernel::LockExt;
 use std::{
-    collections::HashSet,
+    collections::{HashSet, VecDeque},
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -22,6 +22,10 @@ use crate::{
 
 /// Least time between two starts of a plugin that keeps failing.
 const RESTART_AFTER: Duration = Duration::from_secs(5);
+/// Files told to a plugin in one batch when it is told about the files that already exist.
+const REPLAY_BATCH: usize = 200;
+/// Folders the daemon keeps for itself in a space: not part of a plugin's files.
+const DAEMON_FOLDERS: [&str; 2] = [".thumbnails", ".albums"];
 static SCRATCH: AtomicU64 = AtomicU64::new(0);
 
 /// A plugin, as a node [`Hook`]. Its program runs on a thread of its own: a slow plugin does not
@@ -78,7 +82,8 @@ impl Hook for ExternalPlugin {
             .filter(|e| self.relevant(e))
             .cloned()
             .collect();
-        if batch.is_empty() {
+        // A plugin that wants its past is started even when nothing it listens to happened yet.
+        if batch.is_empty() && !(self.spec.replay && self.queue.get().is_none()) {
             return;
         }
         let queue = self.queue.get_or_init(|| {
@@ -91,6 +96,9 @@ impl Hook for ExternalPlugin {
                 process: None,
                 last_start: None,
                 next_id: 0,
+                replay: VecDeque::new(),
+                first_replay_planned: false,
+                replay_marker: None,
             };
             let name = format!("amana-plugin-{}", self.spec.name);
             if let Err(e) = std::thread::Builder::new()
@@ -126,6 +134,11 @@ struct Worker {
     process: Option<Process>,
     last_start: Option<Instant>,
     next_id: u64,
+    /// Files still to be told to the plugin as `added` (it asked for its past).
+    replay: VecDeque<FileEvent>,
+    first_replay_planned: bool,
+    /// Written once a replay requested by the settings went through to the end.
+    replay_marker: Option<PathBuf>,
 }
 
 impl Worker {
@@ -138,11 +151,67 @@ impl Worker {
             let Some(node) = self.node.upgrade() else {
                 return;
             };
-            if let Err(e) = self.batch(&node, &batch) {
+            self.plan_first_replay(&node);
+            if !batch.is_empty() {
+                self.run_batch(&node, &batch);
+            }
+            self.tell_the_past(&node);
+        }
+    }
+
+    fn run_batch(&mut self, node: &Arc<Node>, events: &[FileEvent]) -> bool {
+        let ok = match self.batch(node, events) {
+            Ok(()) => true,
+            Err(e) => {
                 tracing::warn!("plugin {}: {e}", self.spec.name);
                 self.process = None;
+                false
             }
-            self.clean();
+        };
+        self.clean();
+        ok
+    }
+
+    /// With `replay = true`: the first time the plugin runs on this node, it is told about every
+    /// file that exists. A marker in the node's state remembers that it was done.
+    fn plan_first_replay(&mut self, node: &Arc<Node>) {
+        if self.first_replay_planned || !self.spec.replay {
+            return;
+        }
+        self.first_replay_planned = true;
+        let marker = node
+            .dir()
+            .join("state")
+            .join(format!("plugin-replay-{}", self.spec.name));
+        if marker.exists() {
+            return;
+        }
+        for space in self.spec.spaces.clone() {
+            if self.allowed(node, &space, false).is_ok() {
+                self.replay.extend(existing_files(node, &space));
+            }
+        }
+        self.replay_marker = Some(marker);
+    }
+
+    /// Tells the plugin about the files it asked for, a batch at a time, then notes it if the
+    /// settings asked for it. A failure drops the rest: it will be asked again at the next start
+    /// (a replay by settings), or by the plugin itself.
+    fn tell_the_past(&mut self, node: &Arc<Node>) {
+        while !self.replay.is_empty() {
+            let n = self.replay.len().min(REPLAY_BATCH);
+            let chunk: Vec<FileEvent> = self.replay.drain(..n).collect();
+            if !self.run_batch(node, &chunk) {
+                self.replay.clear();
+                self.replay_marker = None;
+                return;
+            }
+        }
+        if let Some(marker) = self.replay_marker.take() {
+            if let Some(dir) = marker.parent() {
+                let _ = fs::create_dir_all(dir);
+            }
+            let _ = fs::write(&marker, b"done\n");
         }
     }
 
@@ -237,6 +306,24 @@ impl Worker {
                 }
                 continue;
             }
+            if let Op::Replay { space, req } = op {
+                let result = self.allowed(node, &space, false).map(|()| {
+                    let files = existing_files(node, &space);
+                    let count = files.len();
+                    self.replay.extend(files);
+                    json!({"files": count})
+                });
+                if let Some(req) = req {
+                    let reply = match result {
+                        Ok(body) => Reply::ok(req, body),
+                        Err(e) => Reply::err(req, e),
+                    };
+                    let process = self.process.as_mut().expect("started");
+                    writeln!(process.stdin, "{}", reply.line())
+                        .map_err(|e| format!("the plugin is gone: {e}"))?;
+                }
+                continue;
+            }
             if let Some((req, reply)) = self.serve(node, op) {
                 let process = self.process.as_mut().expect("started");
                 let text = reply.line();
@@ -262,7 +349,7 @@ impl Worker {
     /// Runs one request. Gives the request number and the reply, if one was asked for.
     fn serve(&self, node: &Arc<Node>, op: Op) -> Option<(u64, Reply)> {
         match op {
-            Op::Done { .. } => None,
+            Op::Done { .. } | Op::Replay { .. } => None,
             Op::List { space, path, req } => {
                 let result = self
                     .allowed(node, &space, false)
@@ -378,6 +465,35 @@ fn read_line(reader: &mut impl std::io::BufRead, max: usize) -> Option<String> {
         line.pop();
     }
     Some(String::from_utf8_lossy(&line).into_owned())
+}
+
+/// Every file now in the space, as `added` events (the daemon's own folders left out).
+fn existing_files(node: &Node, space: &str) -> Vec<FileEvent> {
+    fn walk(node: &Node, space: &str, dir: &str, out: &mut Vec<FileEvent>) {
+        let Ok(entries) = node.list_detailed(space, dir) else {
+            return;
+        };
+        for entry in entries {
+            let path = if dir.is_empty() {
+                entry.name.clone()
+            } else {
+                format!("{dir}/{}", entry.name)
+            };
+            if entry.is_dir {
+                if !(dir.is_empty() && DAEMON_FOLDERS.contains(&entry.name.as_str())) {
+                    walk(node, space, &path, out);
+                }
+            } else {
+                out.push(FileEvent::Added {
+                    space: space.to_string(),
+                    path,
+                });
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(node, space, "", &mut out);
+    out
 }
 
 #[cfg(test)]

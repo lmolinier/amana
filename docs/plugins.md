@@ -22,6 +22,7 @@ spaces = ["documents"]                         # required: a plugin sees nothing
 events = ["added", "moved"]                    # optional; all by default
 timeout_secs = 600                             # optional: time allowed per batch
 family_accounts = false                        # optional: also work on the family accounts' spaces
+replay = false                                 # optional: tell it about the files that already exist
 ```
 
 A mistake in the file (unknown key, no `spaces`, unknown event) stops the daemon at start with the
@@ -40,6 +41,15 @@ writes their files, which are their owners' (so say so to them).
 - Delivery is *at least once*: after a restart, or when versions arrive from another device, the
   plugin gets a `changed` event and must check what it looks after. Handle events idempotently.
 - Its own writes are not reported back to it.
+- **The past.** A plugin only hears about what happens while it is declared. To catch up on the
+  files that already exist: put `replay = true` in its settings (it is told about every file of its
+  spaces, once, the first time it runs on a node: a marker `state/plugin-replay-<name>` in the
+  node's directory remembers it; delete the marker to do it again), or let the plugin ask for it
+  with the `replay` request when it wants (see below). The files come as `added` events, 200 at a
+  time, after the current batch. The folders the daemon keeps for itself (`.thumbnails`,
+  `.albums`) are left out. Only the **current** files are replayed, not their older versions.
+- `amana rescan` asks every hook to look at everything again: plugins are told `changed`, and
+  missing thumbnails are made. The daemon does it by itself after each integrity check.
 
 ## Protocol `file-events/1`
 
@@ -85,6 +95,7 @@ Requests (`req` is optional: without it there is no reply):
 | `{"op":"read","space":"s","path":"a/b.png","req":2}` | copies the file into the scratch directory; the reply gives its path |
 | `{"op":"write","space":"s","path":"out/a.txt","from":"/scratch/file","req":3}` | writes a file of the scratch directory into the space (the folders are created) |
 | `{"op":"remove","space":"s","path":"out/a.txt","req":4}` | deletes a file |
+| `{"op":"replay","space":"s","req":5}` | asks to be told about every file that exists in the space, as `added` events in batches, after this one; the reply is `{"reply":5,"files":N}` |
 | `{"op":"done","id":7}` | **ends the batch 7**: send it when everything is handled |
 
 Rules:

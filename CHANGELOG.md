@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+#### Added
+
+- **Catching up on the past**: `amana rescan` makes the thumbnails and the plugins look at every
+  file again (missing thumbnails are made), and the daemon does it by itself after each integrity
+  check. A plugin can be told about the files that already exist: `replay = true` in its settings
+  (once, the first time it runs) or the `replay` request (whenever it wants). Only current files
+  are replayed.
+
+#### Fixed
+
+- Pairing: the QR code leaves the page once a device used it, and the scanner of the Android app
+  follows the phone's orientation instead of staying in landscape.
+
 ## 0.7.0 — 2026-12-04
 
 #### Added

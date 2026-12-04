@@ -177,3 +177,92 @@ done
         "size=11;the content"
     );
 }
+
+/// Remembers, in a file of the space, every batch it was told about.
+const REMEMBER: &str = r#"
+all=""
+asked=""
+while IFS= read -r line; do
+  case "$line" in
+    *'"batch"'*)
+      id=$(printf '%s' "$line" | sed 's/.*"batch":\([0-9]*\).*/\1/')
+      if [ -n "$ASK" ] && [ -z "$asked" ]; then
+        asked=1
+        printf '{"op":"replay","space":"docs","req":7}\n'
+        read -r reply
+        all="$all$reply"
+      fi
+      all="$all$line"
+      printf '%s' "$all" > out.txt
+      printf '{"op":"write","space":"docs","path":"seen.txt","from":"%s/out.txt","req":1}\n' "$PWD"
+      read -r reply
+      printf '{"op":"done","id":%s}\n' "$id"
+      ;;
+  esac
+done
+"#;
+
+fn history(node: &Node) {
+    node.add_file("docs", "a.txt", &b"a"[..]).unwrap();
+    node.add_file("docs", "sub/deeper/b.txt", &b"b"[..])
+        .unwrap();
+    // The daemon's own folders are none of a plugin's business.
+    node.add_file("docs", ".thumbnails/x.jpg", &b"t"[..])
+        .unwrap();
+}
+
+#[test]
+fn a_plugin_can_ask_to_be_told_about_the_files_that_already_exist() {
+    let (node, dir) = node();
+    history(&node);
+    let program = script(dir.path(), &format!("ASK=1\n{REMEMBER}"));
+    // Only `added` events: the plugin gets nothing by itself, so it starts when asked.
+    start(
+        &node,
+        &dir.path().join("scratch"),
+        &program,
+        "events = [\"changed\", \"added\"]\n",
+    );
+    wait_for("the history", || {
+        read(&node, "docs", "seen.txt")
+            .is_some_and(|s| s.contains("\"path\":\"a.txt\"") && s.contains("sub/deeper/b.txt"))
+    });
+    let seen = read(&node, "docs", "seen.txt").unwrap();
+    assert!(seen.contains("\"files\":2"), "{seen}");
+    assert!(!seen.contains(".thumbnails"), "{seen}");
+}
+
+#[test]
+fn a_plugin_declared_with_replay_is_told_the_past_once() {
+    let (node, dir) = node();
+    history(&node);
+    let program = script(dir.path(), REMEMBER);
+    let scratch = dir.path().join("scratch");
+    // It listens to `added` only, and nothing is added: the past is what starts it.
+    start(
+        &node,
+        &scratch,
+        &program,
+        "events = [\"added\"]\nreplay = true\n",
+    );
+    wait_for("the history", || {
+        read(&node, "docs", "seen.txt")
+            .is_some_and(|s| s.contains("\"path\":\"a.txt\"") && s.contains("sub/deeper/b.txt"))
+    });
+    assert!(!read(&node, "docs", "seen.txt")
+        .unwrap()
+        .contains(".thumbnails"));
+    let marker = node.dir().join("state").join("plugin-replay-test");
+    wait_for("the marker", || marker.exists());
+
+    // Started again, it is not told again.
+    node.remove("docs", "seen.txt").unwrap();
+    start(
+        &node,
+        &scratch,
+        &program,
+        "events = [\"added\"]\nreplay = true\n",
+    );
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(read(&node, "docs", "seen.txt").is_none());
+}

@@ -114,3 +114,41 @@ fn pictures_added_before_the_hook_started_are_found_at_the_start() {
     let name = jpg.rsplit_once('/').unwrap().1.to_string();
     wait_for("catch-up", || names(&node, "old").contains(&name));
 }
+
+#[test]
+fn a_rescan_makes_the_thumbnails_that_went_missing() {
+    let (node, _dir) = node();
+    node.create_space("photos").unwrap();
+    let summary = node
+        .add_file("photos", "a.png", png(300, 200, 5).as_slice())
+        .unwrap();
+    let jpg = thumbnail_path(&summary.content_hash);
+    let name = jpg.rsplit_once('/').unwrap().1.to_string();
+    wait_for("first thumbnail", || names(&node, "photos").contains(&name));
+
+    // Lost by something else than the hook (a failure, a manual deletion): nothing tells it.
+    node.remove("photos", &jpg).unwrap();
+    wait_for("removal seen", || !names(&node, "photos").contains(&name));
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        !names(&node, "photos").contains(&name),
+        "it is not remade by itself"
+    );
+
+    node.rescan().unwrap();
+    wait_for("remade by the rescan", || {
+        names(&node, "photos").contains(&name)
+    });
+}
+
+#[test]
+fn a_rescan_needs_a_hook_to_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let (node, _) = Node::init(
+        dir.path(),
+        "correct horse battery",
+        KdfParams::INSECURE_FAST,
+    )
+    .unwrap();
+    assert!(node.rescan().is_err());
+}

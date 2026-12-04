@@ -79,6 +79,36 @@ impl Node {
             .map(|_| ())
     }
 
+    /// Asks the hooks to look at everything again, on this node and on the accounts' nodes: the
+    /// thumbnails that are missing are made, the plugins are told [`FileEvent::Changed`]. What is
+    /// already in order costs a listing. Fails when no hook is running.
+    pub fn rescan(&self) -> Result<(), crate::NodeError> {
+        let mut asked = self
+            .hooks_tx
+            .locked()
+            .as_ref()
+            .map(|tx| tx.send(FileEvent::Changed).is_ok());
+        if let Some(accounts) = self.accounts() {
+            for (_, node) in accounts.open_nodes() {
+                if node
+                    .hooks_tx
+                    .locked()
+                    .as_ref()
+                    .is_some_and(|tx| tx.send(FileEvent::Changed).is_ok())
+                {
+                    asked = Some(true);
+                }
+            }
+        }
+        match asked {
+            Some(true) => Ok(()),
+            _ => Err(crate::NodeError::Invalid(
+                "no hook is running on this daemon (thumbnails are off and no plugin is declared)"
+                    .into(),
+            )),
+        }
+    }
+
     /// Stops delivering events (the thread ends once its queue is empty).
     pub fn stop_hooks(&self) {
         self.hooks_tx.locked().take();
