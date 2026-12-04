@@ -38,8 +38,9 @@ pub(crate) const OBSERVE_REQUEST: &[u8] = b"observe-address";
 /// What the node does with directory requests.
 pub trait DirectoryHandler: Send + Sync {
     /// Answers one request. Blocking (called on a blocking thread). The reply is an opaque
-    /// message: errors are part of it.
-    fn handle(&self, peer: &DeviceId, request: &[u8]) -> Vec<u8>;
+    /// message: errors are part of it. `ip` is the address the peer is seen from, when the link is
+    /// direct (none through a relay): it is what a limit per address needs.
+    fn handle(&self, peer: &DeviceId, ip: Option<std::net::IpAddr>, request: &[u8]) -> Vec<u8>;
 }
 
 /// The handler as stored in the network configuration (with a `Debug` that hides it).
@@ -73,7 +74,8 @@ pub(crate) async fn serve_directory(
                     .unwrap_or_default()
             } else {
                 let handler = hook.clone();
-                tokio::task::spawn_blocking(move || handler.handle(&peer, &request))
+                let ip = observed_address(&conn).map(|a| a.ip());
+                tokio::task::spawn_blocking(move || handler.handle(&peer, ip, &request))
                     .await
                     .unwrap_or_default()
             };

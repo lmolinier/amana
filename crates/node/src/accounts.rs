@@ -62,6 +62,8 @@ pub const ADMIN_ACCOUNT: &str = "admin";
 const MAX_EVENTS: usize = 200;
 /// Failed attempts tolerated per account (or for enrollments) within the window.
 const MAX_ATTEMPTS: usize = 8;
+/// Most keys whose failed attempts are remembered at once.
+const MAX_TRACKED_KEYS: usize = 10_000;
 const ATTEMPT_WINDOW: Duration = Duration::from_secs(600);
 
 /// Starts what makes a freshly opened account node work like the administrator's (maintenance,
@@ -210,9 +212,15 @@ impl Accounts {
 
     fn throttle(&self, key: &str) -> Result<(), NodeError> {
         let mut attempts = self.attempts.lock().expect("attempts lock");
-        let list = attempts.entry(key.to_string()).or_default();
+        let Some(list) = attempts.get_mut(key) else {
+            return Ok(());
+        };
         list.retain(|at| at.elapsed() < ATTEMPT_WINDOW);
-        if list.len() >= MAX_ATTEMPTS {
+        let blocked = list.len() >= MAX_ATTEMPTS;
+        if list.is_empty() {
+            attempts.remove(key);
+        }
+        if blocked {
             return Err(NodeError::Invalid(
                 "too many failed attempts: wait a few minutes".into(),
             ));
@@ -221,9 +229,21 @@ impl Accounts {
     }
 
     fn failed(&self, key: &str) {
-        self.attempts
-            .lock()
-            .expect("attempts lock")
+        let mut attempts = self.attempts.lock().expect("attempts lock");
+        // The keys are partly chosen by whoever sends the requests: the table has a ceiling.
+        if attempts.len() >= MAX_TRACKED_KEYS && !attempts.contains_key(key) {
+            attempts.retain(|_, list| list.iter().any(|at| at.elapsed() < ATTEMPT_WINDOW));
+            if attempts.len() >= MAX_TRACKED_KEYS {
+                if let Some(oldest) = attempts
+                    .iter()
+                    .min_by_key(|(_, list)| list.last().copied())
+                    .map(|(k, _)| k.clone())
+                {
+                    attempts.remove(&oldest);
+                }
+            }
+        }
+        attempts
             .entry(key.to_string())
             .or_default()
             .push(Instant::now());
@@ -381,8 +401,12 @@ impl Accounts {
         code: &str,
         passphrase: &str,
     ) -> Result<EnrollInfo, NodeError> {
-        const KEY: &str = "*enrollment";
-        self.throttle(KEY)?;
+        // One limit per client key, not one for everybody: the code has 80 bits, which no number of
+        // guesses reaches, while a single limit shared by all would let any stranger stop everyone
+        // from enrolling just by sending wrong codes.
+        let key = format!("enrollment:{client}");
+        let key = key.as_str();
+        self.throttle(key)?;
         let admin = self.admin()?;
         let now = admin.clock.now().as_secs();
         let hash = code_hash(code);
@@ -395,7 +419,7 @@ impl Accounts {
             .find(|p| p.code_hash == hash && p.expires > now)
             .cloned();
         let Some(pending) = pending else {
-            self.failed(KEY);
+            self.failed(key);
             return Err(NodeError::Invalid(
                 "unknown or expired enrollment code: ask for a new one".into(),
             ));

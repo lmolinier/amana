@@ -17,6 +17,14 @@
 
 ### Security
 
+- **Directory nodes**: the limit per address now applies (the address of the caller was not
+  passed on), and a member that has been silent for an hour is forgotten instead of thirty days: a
+  flood of keys made for the occasion no longer keeps the table full.
+- **Enrollment**: wrong codes are counted per client key (node) and per address (web), no longer
+  in one counter for everybody, which let any stranger stop all enrollments for ten minutes.
+- **Web behind a reverse proxy**: the limits on failed sign-ins and codes use the client address the
+  proxy gives in `X-Forwarded-For` (read only from a proxy on the same machine) instead of the
+  proxy's own, which made eight failures from anyone lock everybody out.
 - **External plugins work on the administrator's spaces only.** They used to be attached to every
   family account too, and read the files of any account having a space of the same name. A plugin
   now needs `family_accounts = true` to do that (see `docs/plugins.md`).

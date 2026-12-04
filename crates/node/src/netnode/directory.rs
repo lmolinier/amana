@@ -16,6 +16,7 @@
 
 use std::{
     collections::HashSet,
+    net::IpAddr,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -44,6 +45,9 @@ const MAX_FAILURES: u32 = 5;
 const GOSSIP_NODES: usize = 16;
 /// Requests per minute and per endpoint served.
 const DEVICE_RATE_PER_MINUTE: usize = 30;
+/// Requests per minute from one address, whatever the keys: a household shares one, and makes a few
+/// requests every few minutes.
+const IP_RATE_PER_MINUTE: usize = 60;
 const DIRECTORY_FILE: &str = "directory-nodes.json";
 
 #[derive(Serialize, Deserialize)]
@@ -273,6 +277,11 @@ impl DirectoryServer {
         let config = Config {
             max_members: 5_000,
             require_known: false,
+            // Anyone can publish here with a key made for the occasion: what is made up must not
+            // stay long enough to fill the table. A real member republishes every few minutes
+            // (routes last 15), so an hour of silence is a member that has gone.
+            forget_after: Duration::from_secs(3600),
+            ip_rate_per_minute: IP_RATE_PER_MINUTE,
             ..Config::default()
         };
         Self {
@@ -296,7 +305,7 @@ impl DirectoryServer {
         self.service.purge();
     }
 
-    fn answer(&self, peer: &DeviceId, request: &[u8]) -> DirResponse {
+    fn answer(&self, peer: &DeviceId, ip: Option<IpAddr>, request: &[u8]) -> DirResponse {
         let allowed = self
             .by_device
             .lock()
@@ -315,11 +324,11 @@ impl DirectoryServer {
             });
         };
         match request {
-            DirRequest::Publish(envelope) => match self.service.publish(&envelope, None) {
+            DirRequest::Publish(envelope) => match self.service.publish(&envelope, ip) {
                 Ok(done) => DirResponse::Published(done),
                 Err(e) => DirResponse::Err(e),
             },
-            DirRequest::Lookup(envelope) => match self.service.lookup(&envelope, None) {
+            DirRequest::Lookup(envelope) => match self.service.lookup(&envelope, ip) {
                 Ok(found) => DirResponse::Routes(found),
                 Err(e) => DirResponse::Err(e),
             },
@@ -336,8 +345,8 @@ impl DirectoryServer {
 }
 
 impl DirectoryHandler for DirectoryServer {
-    fn handle(&self, peer: &DeviceId, request: &[u8]) -> Vec<u8> {
-        amana_remote::encode(&self.answer(peer, request))
+    fn handle(&self, peer: &DeviceId, ip: Option<IpAddr>, request: &[u8]) -> Vec<u8> {
+        amana_remote::encode(&self.answer(peer, ip, request))
     }
 }
 
@@ -528,5 +537,57 @@ impl NetState {
             }
             out
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use amana_identity::{DeviceIdentity, MemberSeed};
+    use amana_shared_kernel::SystemClock;
+
+    use super::*;
+
+    fn server() -> (DirectoryServer, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let me = DeviceIdentity::generate().id();
+        let book = Arc::new(DirectoryBook::load(dir.path(), me));
+        (DirectoryServer::new(Arc::new(SystemClock), book), dir)
+    }
+
+    /// A request from a member and a device made for the occasion, which costs an attacker nothing.
+    fn from_a_stranger(server: &DirectoryServer, ip: IpAddr) -> DirResponse {
+        let stranger = MemberSeed::generate().identity();
+        let device = DeviceIdentity::generate().id();
+        let envelope = seal(
+            &stranger,
+            Op::Lookup,
+            &LookupRequest {
+                member: member_to_hex(&stranger.id()),
+            },
+            SystemClock.now(),
+            amana_crypto::random_bytes::<16>(),
+        );
+        let request = amana_remote::encode(&DirRequest::Lookup(envelope));
+        server.answer(&device, Some(ip), &request)
+    }
+
+    fn limited(response: &DirResponse) -> bool {
+        matches!(response, DirResponse::Err(e) if e.code == ErrorCode::RateLimited)
+    }
+
+    /// Keys cost nothing, addresses do: one address cannot make the directory work without end
+    /// by presenting a new key each time, and the others are not affected.
+    #[test]
+    fn one_address_cannot_use_the_directory_without_end_with_keys_made_for_the_occasion() {
+        let (server, _dir) = server();
+        let noisy = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
+        let other = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 8));
+        for _ in 0..IP_RATE_PER_MINUTE {
+            assert!(!limited(&from_a_stranger(&server, noisy)));
+        }
+        assert!(limited(&from_a_stranger(&server, noisy)));
+        assert!(!limited(&from_a_stranger(&server, other)));
     }
 }

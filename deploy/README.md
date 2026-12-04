@@ -76,7 +76,11 @@ forwarded for the directory. Clients use `https://amana.example.org` as the rela
 `--relay-ca`, no `--relay-quic-port`.
 
 With nginx, keep `proxy_set_header Host $host` on the web interface (it refuses a request whose
-`Origin` differs from `Host`) and `X-Forwarded-Proto` (the session cookie is `Secure`). The relay
+`Origin` differs from `Host`), `X-Forwarded-Proto` (the session cookie is `Secure`) and
+`X-Forwarded-For $proxy_add_x_forwarded_for` (the limits on failed sign-ins and enrollment codes
+are per client address: without it they would apply to the proxy's address, that is to everybody;
+the web interface reads the header only from a proxy on the same machine, and takes the last
+address, the one the proxy added). The relay
 and `--web` ports (8081, 7680) must not be reachable from the Internet. Check with
 `curl -i https://amana.example.org/ping` (200).
 

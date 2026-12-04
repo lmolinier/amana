@@ -78,6 +78,7 @@ impl Daemon {
                 .into(),
             cookie: None,
             csrf: String::new(),
+            via: None,
         }
     }
 }
@@ -102,6 +103,8 @@ struct Client {
     agent: ureq::Agent,
     cookie: Option<String>,
     csrf: String,
+    /// The address a reverse proxy would say the request comes from (`X-Forwarded-For`).
+    via: Option<String>,
 }
 
 impl Client {
@@ -117,6 +120,9 @@ impl Client {
         let mut request = ureq::http::Request::builder().method(method).uri(url);
         if let Some(cookie) = &self.cookie {
             request = request.header("Cookie", cookie);
+        }
+        if let Some(address) = &self.via {
+            request = request.header("X-Forwarded-For", address);
         }
         if csrf {
             request = request.header("X-CSRF-Token", &self.csrf);
@@ -573,4 +579,43 @@ fn spaces_are_shared_between_accounts_and_the_state_is_shown() {
     assert_eq!(status, 200);
     assert_eq!(overview["communities"][0]["name"], "family");
     assert!(overview["net"]["device"].is_string());
+}
+
+/// Wrong enrollment codes are limited per address, not for everybody: a stranger who keeps trying
+/// is stopped, and the person who has the real code still gets in.
+#[test]
+fn a_stranger_guessing_enrollment_codes_does_not_stop_a_real_enrollment() {
+    let daemon = Daemon::start();
+    let mut admin = daemon.client();
+    assert_eq!(admin.login("admin", PASS), 200);
+    let (_, invite) = admin.call(
+        "POST",
+        "/api/admin/accounts",
+        Some(json!({"name": "alice"})),
+    );
+    let code = invite["token"]
+        .as_str()
+        .unwrap()
+        .split(':')
+        .nth(1)
+        .unwrap()
+        .to_string();
+
+    let mut stranger = daemon.client();
+    stranger.via = Some("198.51.100.66".into());
+    let guess = |i: usize| {
+        let key = format!("{i:02x}").repeat(32);
+        json!({"code": "0000-0000-0000", "passphrase": "x passphrase", "device_key": key, "label": ""})
+    };
+    let mut last = 0;
+    for i in 0..12 {
+        last = stranger.call("POST", "/api/register", Some(guess(i))).0;
+    }
+    assert_eq!(last, 429, "the stranger's address is stopped");
+
+    let mut alice = daemon.client();
+    alice.via = Some("203.0.113.5".into());
+    let register = json!({"code": code, "passphrase": "alice passphrase", "device_key": DEVICE_C, "label": "laptop"});
+    let (status, enrolled) = alice.call("POST", "/api/register", Some(register));
+    assert_eq!(status, 200, "{enrolled}");
 }

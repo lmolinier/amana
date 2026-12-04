@@ -143,6 +143,22 @@ pub fn serve(admin: Arc<Node>, listener: TcpListener, shutdown: Arc<AtomicBool>)
 
 // ----- State -----------------------------------------------------------------------------------
 
+/// The address a request comes from. Behind the reverse proxy of the documentation (on the same
+/// machine), every connection comes from the proxy: the address it appends to `X-Forwarded-For` is
+/// then the client's, and the last one is the proxy's own entry (what a client sent before it is
+/// not to be believed). From anywhere else the header is ignored.
+fn client_ip(headers: &HeaderMap, peer: SocketAddr) -> std::net::IpAddr {
+    if !peer.ip().is_loopback() {
+        return peer.ip();
+    }
+    headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit(',').next())
+        .and_then(|last| last.trim().parse().ok())
+        .unwrap_or(peer.ip())
+}
+
 /// Failed logins by key (account name, address), over a sliding window.
 #[derive(Default)]
 struct Attempts(Mutex<HashMap<String, Vec<Instant>>>);
@@ -557,7 +573,10 @@ async fn login(
         ));
     }
     let account = body.account.trim().to_lowercase();
-    let keys = [format!("account:{account}"), format!("addr:{}", peer.ip())];
+    let keys = [
+        format!("account:{account}"),
+        format!("addr:{}", client_ip(&headers, peer)),
+    ];
     for key in &keys {
         app.throttle(key)?;
     }
@@ -613,6 +632,7 @@ struct RegisterBody {
 /// passphrase they choose, and the key of their first device.
 async fn register(
     State(app): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Json(body): Json<RegisterBody>,
 ) -> ApiResult<EnrollInfo> {
@@ -623,6 +643,10 @@ async fn register(
             "request from another origin",
         ));
     }
+    // Guessing a code is limited per address: the key sent in the request is the guesser's to
+    // choose, and a limit shared by everybody would let one visitor stop everyone from enrolling.
+    let key = format!("register:{}", client_ip(&headers, peer));
+    app.throttle(&key)?;
     let admin = app.admin.clone();
     let label = body.label.trim().to_string();
     let info = on_thread(move || {
@@ -635,7 +659,8 @@ async fn register(
         }
         Ok::<_, NodeError>(info)
     })
-    .await??;
+    .await?;
+    let info = info.inspect_err(|_| app.failed(&key))?;
     Ok(Json(info))
 }
 
@@ -1134,6 +1159,39 @@ async fn admin_create_account(ctx: Ctx, Json(b): Json<NewAccount>) -> ApiResult<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn behind_the_local_proxy_the_client_is_the_address_the_proxy_added() {
+        let peer = |ip: &str| SocketAddr::new(ip.parse().unwrap(), 5000);
+        let with = |xff: &str| {
+            let mut h = HeaderMap::new();
+            h.insert("x-forwarded-for", xff.parse().unwrap());
+            h
+        };
+        let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+        // From the proxy on this machine: the last entry is the proxy's.
+        assert_eq!(
+            client_ip(&with("198.51.100.4"), peer("127.0.0.1")),
+            ip("198.51.100.4")
+        );
+        assert_eq!(
+            client_ip(&with("6.6.6.6, 198.51.100.4"), peer("127.0.0.1")),
+            ip("198.51.100.4")
+        );
+        // Not a proxy of ours, or nothing usable: the connection's own address.
+        assert_eq!(
+            client_ip(&with("6.6.6.6"), peer("203.0.113.9")),
+            ip("203.0.113.9")
+        );
+        assert_eq!(
+            client_ip(&HeaderMap::new(), peer("127.0.0.1")),
+            ip("127.0.0.1")
+        );
+        assert_eq!(
+            client_ip(&with("not an address"), peer("127.0.0.1")),
+            ip("127.0.0.1")
+        );
+    }
 
     #[test]
     fn eight_failures_block_a_key_and_only_that_key() {

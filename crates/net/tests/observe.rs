@@ -10,7 +10,7 @@ use common::FakeNode;
 
 struct Silent;
 impl DirectoryHandler for Silent {
-    fn handle(&self, _peer: &DeviceId, _request: &[u8]) -> Vec<u8> {
+    fn handle(&self, _peer: &DeviceId, _ip: Option<std::net::IpAddr>, _request: &[u8]) -> Vec<u8> {
         b"unused".to_vec()
     }
 }
