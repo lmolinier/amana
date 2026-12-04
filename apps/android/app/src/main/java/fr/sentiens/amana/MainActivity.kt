@@ -16,6 +16,8 @@ class MainActivity : Activity() {
     private lateinit var tabs: List<LinearLayout>
     private val content by lazy { FrameLayout(this) }
     private var current = -1
+    /** The full-screen viewer, if open: closed with the activity, or its window would leak. */
+    var viewer: android.app.Dialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,6 +66,11 @@ class MainActivity : Activity() {
             view.findViewById<android.widget.TextView>(2).setTextColor(col(if (on) R.color.accent else R.color.muted))
         }
         screens[i].onShow()
+    }
+
+    override fun onDestroy() {
+        viewer?.dismiss()
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putInt("tab", current) }

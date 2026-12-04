@@ -37,6 +37,15 @@ pub fn create_new_private(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
+/// Makes the renames and creations in a directory durable (`fsync` of the directory itself): without
+/// it, a power cut can lose a file that was written and renamed. Best effort: no effect on systems
+/// that do not support it.
+pub fn sync_dir(dir: &Path) {
+    if let Ok(d) = File::open(dir) {
+        let _ = d.sync_all();
+    }
+}
+
 /// Writes `bytes` atomically: temporary file, `fsync`, rename, directory `fsync`.
 ///
 /// A reader sees either the old content or the new one, never a truncated file.
@@ -48,10 +57,7 @@ pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&tmp, path)?;
-        // Makes the rename durable. No effect on systems that do not support it.
-        if let Ok(d) = File::open(dir) {
-            let _ = d.sync_all();
-        }
+        sync_dir(dir);
         Ok(())
     })();
     if result.is_err() {

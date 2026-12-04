@@ -443,7 +443,13 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
         let data_dir = data_dir.to_path_buf();
         Arc::new(move |account: &Arc<Node>| {
             account.apply_limits_now();
-            start_hooks(account, no_thumbnails, &plugins, &data_dir)
+            // A plugin reads the files of the accounts it works for: only those that asked.
+            let for_accounts: Vec<_> = plugins
+                .iter()
+                .filter(|p| p.family_accounts)
+                .cloned()
+                .collect();
+            start_hooks(account, no_thumbnails, &for_accounts, &data_dir)
                 .map_err(amana_node::NodeError::Corrupted)?;
             account
                 .start_maintenance(amana_node::MaintenanceOptions { scrub_interval })

@@ -2,7 +2,27 @@
 
 ## Unreleased
 
-### Added
+#### Fixed
+
+- **Chunks and packs survive a power cut**: the directory is now flushed after a chunk or a pack is
+  renamed into place (a chunk acknowledged to the owner could vanish with its directory entry), and
+  a failed compaction no longer leaves chunks unreadable until the next restart.
+- Errors reaching the apps are classified by the start of the node's message, not by words found
+  anywhere in it (a file called `locked.txt` was reported as "not authorized").
+- Android: a thumbnail asked for twice at once could be stored damaged; a slow answer could replace
+  the screen of a newer request; temporary files of the Files app were left behind; turning the
+  phone no longer rebuilds the screen; a photo folder named with a leading dot can no longer land in
+  the hidden folders of a space; saving into a read-only space is refused instead of silently lost.
+- The web login throttle no longer remembers every account name it is ever given.
+
+### Security
+
+- **External plugins work on the administrator's spaces only.** They used to be attached to every
+  family account too, and read the files of any account having a space of the same name. A plugin
+  now needs `family_accounts = true` to do that (see `docs/plugins.md`).
+- A plugin's output is read with a limit on the size of a line and a bounded queue.
+
+## Added
 
 - **Hooks**: a node reports every change in its files (added, removed, moved, versions arriving
   from another device) to registered hooks, on a thread of its own and never on the path of the

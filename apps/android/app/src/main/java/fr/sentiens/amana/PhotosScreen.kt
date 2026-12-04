@@ -24,6 +24,8 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     private var albums: List<Album> = emptyList()
     private var error: String? = null
     private var loaded = false
+    /** Each load gets a number: one that is not the latest when it ends is out of date and dropped. */
+    private var generation = 0
     /** `null`: the library; "albums": the list of albums; else the id of the open album. */
     private var view: String? = null
     private val selected = linkedSetOf<String>()
@@ -59,6 +61,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     private fun load(force: Boolean = false) {
         if (Config.loadTicket(ctx) == null) { draw(); return }
         val wanted = space ?: PhotoSettings(ctx).space
+        val mine = ++generation
         Node.async(ctx, { c ->
             val all = c.spaces().map { it.name }
             val use = wanted.takeIf { it in all } ?: all.firstOrNull()
@@ -66,6 +69,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             val albs = if (use != null) Library.albums(ctx, c, use) else emptyList()
             Triple(all to use, pics, albs)
         }) { r ->
+            if (mine != generation) return@async
             r.onSuccess { (s, pics, albs) ->
                 spaces = s.first; space = s.second; photos = pics; albums = albs; error = null; loaded = true
                 selected.retainAll(pics.map { it.hash }.toSet())
@@ -171,6 +175,8 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 val by = byHash
                 val cover = by[a.cover] ?: a.items.firstNotNullOfOrNull { by[it] }
                 val img = v.findViewById<ImageView>(1)
+                img.scaleType = ImageView.ScaleType.CENTER_CROP
+                img.clearColorFilter()
                 if (cover != null) Thumbs.load(ctx, s, cover.stem, img, ctx.getDrawable(R.drawable.ic_image)?.also { it.setTint(ctx.col(R.color.muted)) })
                 else { img.tag = null; img.setImageResource(R.drawable.ic_album); img.scaleType = ImageView.ScaleType.CENTER; img.setColorFilter(ctx.col(R.color.muted)) }
                 v.findViewById<android.widget.TextView>(2).text = a.name

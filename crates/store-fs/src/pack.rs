@@ -27,7 +27,7 @@ use std::{
 
 use amana_crypto::random_bytes;
 
-use crate::private::{create_new_private, create_private_dir};
+use crate::private::{create_new_private, create_private_dir, sync_dir};
 
 use amana_storage::ChunkId;
 
@@ -244,6 +244,7 @@ pub(crate) fn write_pack(
         }
         file.sync_all()?;
         fs::rename(&tmp_path, dir.join(format!("{name}.pack")))?;
+        sync_dir(dir);
         Ok((name.clone(), offset, placed))
     })();
     if result.is_err() {
@@ -266,7 +267,9 @@ pub(crate) fn write_idx(dir: &Path, name: &str, records: &[(ChunkId, u64, u32)])
     let mut file = create_new_private(&tmp)?;
     file.write_all(&out)?;
     file.sync_all()?;
-    fs::rename(&tmp, dir.join(format!("{name}.idx")))
+    fs::rename(&tmp, dir.join(format!("{name}.idx")))?;
+    sync_dir(dir);
+    Ok(())
 }
 
 /// Re-reads an index; `None` if it is missing, unreadable or extends beyond the pack.

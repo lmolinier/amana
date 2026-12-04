@@ -21,10 +21,13 @@ command = ["/usr/local/bin/ocr-plugin", "--lang", "fra"]   # no shell
 spaces = ["documents"]                         # required: a plugin sees nothing by default
 events = ["added", "moved"]                    # optional; all by default
 timeout_secs = 600                             # optional: time allowed per batch
+family_accounts = false                        # optional: also work on the family accounts' spaces
 ```
 
 A mistake in the file (unknown key, no `spaces`, unknown event) stops the daemon at start with the
-reason. The plugin applies to every account of the daemon that has a space with that name.
+reason. A plugin works on the administrator's spaces only. With `family_accounts = true` it also
+works on the spaces of the same name of every family account of the daemon: it then reads and
+writes their files, which are their owners' (so say so to them).
 
 ## How it runs
 

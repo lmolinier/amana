@@ -49,7 +49,10 @@ const CSRF_HEADER: &str = "x-csrf-token";
 /// A session ends after this much inactivity.
 const SESSION_IDLE: Duration = Duration::from_secs(8 * 3600);
 /// Failed sign-ins tolerated, per account and per address, within the window.
+/// Most keys (account names, addresses) whose failed logins are remembered at once.
+const MAX_TRACKED_KEYS: usize = 10_000;
 const MAX_ATTEMPTS: usize = 8;
+
 const ATTEMPT_WINDOW: Duration = Duration::from_secs(600);
 const MAX_SESSIONS: usize = 256;
 
@@ -140,10 +143,49 @@ pub fn serve(admin: Arc<Node>, listener: TcpListener, shutdown: Arc<AtomicBool>)
 
 // ----- State -----------------------------------------------------------------------------------
 
+/// Failed logins by key (account name, address), over a sliding window.
+#[derive(Default)]
+struct Attempts(Mutex<HashMap<String, Vec<Instant>>>);
+
+impl Attempts {
+    fn blocked(&self, key: &str) -> bool {
+        let mut map = self.0.lock().expect("attempts lock");
+        let Some(list) = map.get_mut(key) else {
+            return false;
+        };
+        list.retain(|at| at.elapsed() < ATTEMPT_WINDOW);
+        let blocked = list.len() >= MAX_ATTEMPTS;
+        // Nothing is kept for a key that has no recent failure.
+        if list.is_empty() {
+            map.remove(key);
+        }
+        blocked
+    }
+
+    fn fail(&self, key: &str) {
+        let mut map = self.0.lock().expect("attempts lock");
+        if map.len() >= MAX_TRACKED_KEYS && !map.contains_key(key) {
+            // Names made up by a client cannot make the table grow without end: forget the keys
+            // whose failures are all old, and if it is still full, the oldest.
+            map.retain(|_, list| list.iter().any(|at| at.elapsed() < ATTEMPT_WINDOW));
+            if map.len() >= MAX_TRACKED_KEYS {
+                let oldest = map
+                    .iter()
+                    .min_by_key(|(_, list)| list.last().copied())
+                    .map(|(k, _)| k.clone());
+                if let Some(oldest) = oldest {
+                    map.remove(&oldest);
+                }
+            }
+        }
+        map.entry(key.to_string()).or_default().push(Instant::now());
+    }
+}
+
 struct App {
     admin: Arc<Node>,
     sessions: Mutex<HashMap<String, Session>>,
-    attempts: Mutex<HashMap<String, Vec<Instant>>>,
+    attempts: Attempts,
     /// Last audit of each account, to show the state of replication without redoing it.
     audits: Mutex<HashMap<String, (u64, AuditReport)>>,
 }
@@ -159,16 +201,13 @@ impl App {
         Self {
             admin,
             sessions: Mutex::default(),
-            attempts: Mutex::default(),
+            attempts: Attempts::default(),
             audits: Mutex::default(),
         }
     }
 
     fn throttle(&self, key: &str) -> Result<(), ApiError> {
-        let mut attempts = self.attempts.lock().expect("attempts lock");
-        let list = attempts.entry(key.to_string()).or_default();
-        list.retain(|at| at.elapsed() < ATTEMPT_WINDOW);
-        if list.len() >= MAX_ATTEMPTS {
+        if self.attempts.blocked(key) {
             return Err(ApiError::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "too_many_attempts",
@@ -179,12 +218,7 @@ impl App {
     }
 
     fn failed(&self, key: &str) {
-        self.attempts
-            .lock()
-            .expect("attempts lock")
-            .entry(key.to_string())
-            .or_default()
-            .push(Instant::now());
+        self.attempts.fail(key);
     }
 
     fn open_session(&self, account: &str) -> (String, String) {
@@ -1095,4 +1129,33 @@ async fn admin_create_account(ctx: Ctx, Json(b): Json<NewAccount>) -> ApiResult<
     ctx.require_admin()?;
     let node = ctx.node.clone();
     node_call(move || node.account_create(b.name.trim(), None, None)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn eight_failures_block_a_key_and_only_that_key() {
+        let attempts = Attempts::default();
+        for _ in 0..MAX_ATTEMPTS {
+            assert!(!attempts.blocked("account:alice"));
+            attempts.fail("account:alice");
+        }
+        assert!(attempts.blocked("account:alice"));
+        assert!(!attempts.blocked("account:bob"));
+    }
+
+    /// Names made up by a client must not make the table grow without end.
+    #[test]
+    fn invented_names_cannot_grow_the_table_without_end() {
+        let attempts = Attempts::default();
+        for i in 0..MAX_TRACKED_KEYS + 500 {
+            attempts.fail(&format!("account:{i}"));
+        }
+        assert_eq!(attempts.0.lock().unwrap().len(), MAX_TRACKED_KEYS);
+        // A key that was never seen leaves nothing behind when asked about.
+        assert!(!attempts.blocked("account:nobody"));
+        assert!(!attempts.0.lock().unwrap().contains_key("account:nobody"));
+    }
 }

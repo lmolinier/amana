@@ -14,7 +14,9 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.Amana">
 
-        <activity android:name=".MainActivity" android:exported="true">
+        <!-- Turning the phone keeps the screen as it is (folder, album, selection) instead of rebuilding it. -->
+        <activity android:name=".MainActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

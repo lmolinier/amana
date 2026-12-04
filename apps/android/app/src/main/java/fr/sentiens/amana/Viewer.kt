@@ -51,6 +51,8 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         })
         root.setOnTouchListener { _, e -> gestures.onTouchEvent(e) }
         dialog.setContentView(root)
+        ctx.viewer = dialog
+        dialog.setOnDismissListener { if (ctx.viewer === dialog) ctx.viewer = null }
         dialog.show()
         open()
     }

@@ -24,6 +24,7 @@ class FilesScreen(act: MainActivity) : Screen(act) {
     private var entries: List<EntryInfo> = emptyList()
     private var error: String? = null
     private var loading = false
+    private var generation = 0
 
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private val list = RecyclerView(ctx).apply { layoutManager = LinearLayoutManager(ctx); clipToPadding = false; setPadding(ctx.dp(16), 0, ctx.dp(16), ctx.dp(24)) }
@@ -46,11 +47,13 @@ class FilesScreen(act: MainActivity) : Screen(act) {
         loading = true
         val wanted = space
         val where = path
+        val mine = ++generation
         Node.async(ctx, { c ->
             val all = if (refreshSpaces || spaces.isEmpty()) c.spaces().map { it.name } else spaces
             val use = wanted?.takeIf { it in all } ?: all.firstOrNull()
             Triple(all, use, if (use != null) c.list(use, where) else emptyList())
         }) { r ->
+            if (mine != generation) return@async // a newer listing was asked for meanwhile
             loading = false
             r.onSuccess { (all, use, list) ->
                 spaces = all; if (use != space) path = ""; space = use; error = null

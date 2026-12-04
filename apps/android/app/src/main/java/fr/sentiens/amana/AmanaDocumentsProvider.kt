@@ -169,7 +169,8 @@ class AmanaDocumentsProvider : DocumentsProvider() {
     }
 
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
-        if (parentDocumentId == ROOT_DOC) return true
+        // The children of the root are the spaces: `<name>/`.
+        if (parentDocumentId == ROOT_DOC) return documentId.indexOf('/') == documentId.length - 1 && documentId.length > 1
         val parent = parentDocumentId.trimEnd('/')
         return documentId.startsWith("$parent/") && documentId != parentDocumentId
     }
@@ -182,13 +183,21 @@ class AmanaDocumentsProvider : DocumentsProvider() {
 
     override fun openDocument(documentId: String, mode: String, signal: CancellationSignal?): ParcelFileDescriptor {
         val id = Id.parse(documentId)
-        val file = cacheFile()
         val writing = mode.contains('w') || mode.contains('a')
+        // A space that is only shared with this account is read-only: refuse at once, instead of
+        // letting the app believe its save worked.
+        if (writing && call { n -> n.spaces().firstOrNull { it.name == id.space }?.owned } != true) {
+            throw SecurityException("${id.space} is read-only here")
+        }
+        val file = cacheFile()
         if (!writing || mode.contains('r') && !mode.contains('t')) {
             try { call { it.download(id.space, id.path, file.path) } }
             catch (e: FileNotFoundException) { if (!writing) { file.delete(); throw e } }
         }
-        if (!writing) return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        if (!writing) {
+            // The open descriptor keeps the content readable: nothing is left in the cache after.
+            return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).also { file.delete() }
+        }
 
         return ParcelFileDescriptor.open(file, ParcelFileDescriptor.parseMode(mode), Handler(writers.looper)) { error ->
             try {

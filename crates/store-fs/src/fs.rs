@@ -16,7 +16,7 @@ use amana_storage::{ChunkId, ChunkStore, StorageError};
 
 use crate::{
     pack::{self, Loc, Packs, RECORD_HEADER},
-    private::{create_new_private, create_private_dir},
+    private::{create_new_private, create_private_dir, sync_dir},
 };
 
 /// Default granularity of the last-use timestamp.
@@ -477,9 +477,8 @@ impl FsChunkStore {
             // A tiny pack is not worth it (unless it ends a full batch).
             let worthwhile = batch.len() >= 16 || batch_bytes >= 1024 * 1024;
             if worthwhile {
-                let committed = self.commit_batch(std::mem::take(&mut batch), &mut report)?;
+                self.commit_batch(std::mem::take(&mut batch), &mut report)?;
                 batch_bytes = 0;
-                let _ = committed;
             } else {
                 batch.clear();
                 batch_bytes = 0;
@@ -500,7 +499,7 @@ impl FsChunkStore {
         &self,
         batch: Vec<(ChunkId, Vec<u8>)>,
         report: &mut PackReport,
-    ) -> Result<usize, StorageError> {
+    ) -> Result<(), StorageError> {
         let pack_dir = self.root.join("packs");
         let (name, file_len, placed) = pack::write_pack(&pack_dir, &self.root.join("tmp"), &batch)?;
         // Under the lock: a chunk deleted during the write must not come back.
@@ -511,7 +510,7 @@ impl FsChunkStore {
             .collect();
         if keep.is_empty() {
             let _ = fs::remove_file(pack_dir.join(format!("{name}.pack")));
-            return Ok(0);
+            return Ok(());
         }
         packs.add_pack(name, file_len, &keep)?;
         for (id, _, len) in &keep {
@@ -521,7 +520,7 @@ impl FsChunkStore {
         }
         drop(packs);
         report.packs_written += 1;
-        Ok(keep.len())
+        Ok(())
     }
 
     /// Rewrites the packs whose live fraction is too low.
@@ -587,13 +586,20 @@ impl FsChunkStore {
                 .into_iter()
                 .filter(|(id, _, _)| packs.entries.get(id).is_some_and(|l| l.pack == pack_id))
                 .collect();
-            for (id, _, _) in &keep {
-                packs.entries.remove(id);
-            }
             if keep.is_empty() {
                 let _ = fs::remove_file(pack_dir.join(format!("{name}.pack")));
             } else {
-                packs.add_pack(name, file_len, &keep)?;
+                // `add_pack` does not replace entries: lift them, and put them back if it fails,
+                // so that the chunks do not read as missing while the old pack is still there.
+                let lifted: Vec<(ChunkId, Loc)> = keep
+                    .iter()
+                    .filter_map(|(id, _, _)| packs.entries.remove(id).map(|l| (*id, l)))
+                    .collect();
+                if let Err(e) = packs.add_pack(name.clone(), file_len, &keep) {
+                    packs.entries.extend(lifted);
+                    let _ = fs::remove_file(pack_dir.join(format!("{name}.pack")));
+                    return Err(e.into());
+                }
             }
             packs.drop_pack(pack_id);
             report.packs_compacted += 1;
@@ -625,8 +631,18 @@ impl ChunkStore for FsChunkStore {
             let mut file = create_new_private(&tmp)?;
             file.write_all(bytes)?;
             file.sync_all()?;
-            create_private_dir(target.parent().expect("a chunk path has a parent"))?;
-            fs::rename(&tmp, &target)
+            let shard = target.parent().expect("a chunk path has a parent");
+            let new_shard = !shard.exists();
+            create_private_dir(shard)?;
+            fs::rename(&tmp, &target)?;
+            // The chunk is acknowledged: its name must survive a power cut.
+            sync_dir(shard);
+            if new_shard {
+                if let Some(parent) = shard.parent() {
+                    sync_dir(parent);
+                }
+            }
+            Ok(())
         };
         if let Err(e) = write() {
             let _ = fs::remove_file(&tmp);

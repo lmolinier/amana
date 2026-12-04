@@ -16,6 +16,11 @@ pub struct PluginSpec {
     /// The events it wants (`added`, `removed`, `moved`, `changed`); all by default.
     #[serde(default)]
     pub events: Vec<String>,
+    /// Also works on the spaces of the daemon's family accounts, not only on the administrator's.
+    /// Off by default: an account's files are its owner's, and a plugin that reads them is a
+    /// decision of that owner's, so the administrator has to say so explicitly.
+    #[serde(default)]
+    pub family_accounts: bool,
     /// Seconds a plugin may take over one batch of events before it is stopped (default 600).
     #[serde(default = "default_timeout")]
     pub timeout_secs: u64,
@@ -109,6 +114,16 @@ mod tests {
         assert!(specs[0].wants("added") && !specs[0].wants("removed"));
         assert_eq!(specs[0].timeout_secs, 600);
         assert!(parse("").unwrap().is_empty());
+    }
+
+    /// A plugin reads the files of the accounts it works for: the family's only on request.
+    #[test]
+    fn a_plugin_works_for_the_administrator_unless_it_says_more() {
+        let toml = |extra: &str| {
+            format!("[[plugin]]\nname = \"a\"\ncommand = [\"x\"]\nspaces = [\"s\"]\n{extra}")
+        };
+        assert!(!parse(&toml("")).unwrap()[0].family_accounts);
+        assert!(parse(&toml("family_accounts = true")).unwrap()[0].family_accounts);
     }
 
     #[test]

@@ -27,18 +27,35 @@ pub enum AmanaError {
 impl From<ClientError> for AmanaError {
     fn from(e: ClientError) -> Self {
         let text = e.to_string();
-        let lower = text.to_lowercase();
-        if lower.contains("authorized") || lower.contains("locked") {
-            Self::NotAuthorized(text)
-        } else if lower.contains("already exists") {
-            Self::AlreadyExists(text)
-        } else if lower.contains("not found") || lower.contains("no such") {
-            Self::NotFound(text)
-        } else if matches!(e, ClientError::Net(_)) {
-            Self::Network(text)
-        } else {
-            Self::Other(text)
+        match e {
+            ClientError::Refused => Self::NotAuthorized(text),
+            ClientError::Net(_) => Self::Network(text),
+            // The node's errors travel as text. Their wording is fixed, with what varies (a
+            // name, a path) at the end: only the *start* of the message is looked at, so that a
+            // file called `locked.txt` is not mistaken for a refusal.
+            ClientError::Remote(_) => classify(&text),
+            ClientError::Invalid(_) | ClientError::Io(_) => Self::Other(text),
         }
+    }
+}
+
+fn classify(text: &str) -> AmanaError {
+    let lower = text.to_lowercase();
+    let starts = |prefixes: &[&str]| prefixes.iter().any(|p| lower.starts_with(p));
+    let owner_must_unlock =
+        lower.starts_with("the account ") && lower.contains(" is locked: its owner");
+    if lower.starts_with("not authorized") || owner_must_unlock {
+        AmanaError::NotAuthorized(text.into())
+    } else if starts(&[
+        "already exists:",
+        "a space with this name already exists:",
+        "a directory already exists",
+    ]) {
+        AmanaError::AlreadyExists(text.into())
+    } else if starts(&["not found:", "unknown space:", "unknown account:"]) {
+        AmanaError::NotFound(text.into())
+    } else {
+        AmanaError::Other(text.into())
     }
 }
 
@@ -232,5 +249,54 @@ impl AmanaClient {
 
     pub fn delete(&self, space: String, path: String) -> Result<(), AmanaError> {
         Ok(self.inner.rm(&space, &path)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kind(e: ClientError) -> &'static str {
+        match AmanaError::from(e) {
+            AmanaError::NotAuthorized(_) => "not_authorized",
+            AmanaError::NotFound(_) => "not_found",
+            AmanaError::AlreadyExists(_) => "already_exists",
+            AmanaError::Network(_) => "network",
+            AmanaError::Other(_) => "other",
+        }
+    }
+
+    fn remote(text: &str) -> &'static str {
+        kind(ClientError::Remote(text.into()))
+    }
+
+    /// The apps branch on these kinds: the node's wording must keep landing on the same one.
+    #[test]
+    fn the_nodes_messages_keep_their_kind() {
+        assert_eq!(kind(ClientError::Refused), "not_authorized");
+        assert_eq!(remote("not authorized"), "not_authorized");
+        assert_eq!(
+            remote("the account alice is locked: its owner must unlock it (`amana remote unlock`)"),
+            "not_authorized"
+        );
+        assert_eq!(remote("not found: docs/a.txt"), "not_found");
+        assert_eq!(remote("unknown space: photos"), "not_found");
+        assert_eq!(remote("already exists: docs/a.txt"), "already_exists");
+        assert_eq!(
+            remote("a space with this name already exists: docs"),
+            "already_exists"
+        );
+        assert_eq!(
+            remote("storage quota exceeded (1 bytes used out of 1)"),
+            "other"
+        );
+    }
+
+    /// A name in the message must not change its meaning.
+    #[test]
+    fn a_name_in_the_message_does_not_change_its_kind() {
+        assert_eq!(remote("not found: locked.txt"), "not_found");
+        assert_eq!(remote("invalid path: not found/authorized"), "other");
+        assert_eq!(remote("already exists: not found"), "already_exists");
     }
 }

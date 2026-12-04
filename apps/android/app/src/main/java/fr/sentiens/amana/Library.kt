@@ -34,7 +34,7 @@ fun isReserved(path: String) = path.substringBefore('/') in setOf(THUMBNAILS, AL
 data class Photo(val path: String, val size: Long, val modified: Long, val hash: String) {
     val name get() = path.substringAfterLast('/')
     /** The hash as it is written in file names. */
-    val stem get() = hash.filter { it.isLetterOrDigit() }
+    val stem get() = hash.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
 
     /** Year and month it belongs to: the folders of the photo backup (`album/2026/05/…`), else the file date. */
     val month: Int
@@ -70,12 +70,15 @@ object Library {
                 val json = JSONObject(String(read(ctx, c, space, "$ALBUMS/${f.name}")))
                 val items = json.optJSONArray("items") ?: JSONArray()
                 Album(
-                    f.name.removeSuffix(".json"), json.optString("name", "Untitled"), json.optLong("created"),
+                    f.name.removeSuffix(".json"),
+                    json.optString("name", "").ifEmpty { "Untitled" }.takeUnless { json.isNull("name") } ?: "Untitled",
+                    json.optLong("created"),
                     json.optString("cover").takeIf { it.isNotEmpty() && !json.isNull("cover") },
-                    List(items.length()) { items.getString(it) },
+                    // As the web does: what is not a string is ignored, the album is kept.
+                    (0 until items.length()).mapNotNull { items.optString(it, "").takeIf { s -> s.isNotEmpty() } },
                 )
             }.getOrNull()
-        }.sortedBy { it.created }
+        }.sortedBy { it.name.lowercase() }
     }
 
     fun save(ctx: Context, c: AmanaClient, space: String, album: Album) {
@@ -131,17 +134,21 @@ object Thumbs {
         val file = File(ctx.cacheDir, "thumbs/${space.replace('/', '_')}/$stem.jpg")
         if (!file.exists()) {
             file.parentFile?.mkdirs()
-            val part = File(file.path + ".part")
+            // The same thumbnail can be asked for by the grid, an album and the viewer at once:
+            // each download has its own file, and the first to finish wins.
+            val part = File.createTempFile(".$stem", ".part", file.parentFile)
             try {
                 Node.client(ctx).download(space, "$THUMBNAILS/$stem.jpg", part.path)
-                part.renameTo(file)
+                if (!part.renameTo(file)) part.delete()
             } catch (e: AmanaException.NotFound) {
-                missing.add(key); return null
+                part.delete(); missing.add(key); return null
             } catch (e: Exception) {
                 part.delete(); return null
             }
         }
-        return BitmapFactory.decodeFile(file.path)?.also { mem.put(key, it) }
+        val bitmap = BitmapFactory.decodeFile(file.path)
+        if (bitmap == null) file.delete() // damaged: fetched again next time
+        return bitmap?.also { mem.put(key, it) }
     }
 
     /** A picture at screen size, from the original, turned the way the camera meant. */
@@ -149,8 +156,8 @@ object Thumbs {
         val file = File(ctx.cacheDir, "orig/${photo.stem}")
         if (!file.exists()) {
             file.parentFile?.mkdirs()
-            val part = File(file.path + ".part")
-            try { c.download(space, photo.path, part.path); part.renameTo(file) } finally { part.delete() }
+            val part = File.createTempFile(".${photo.stem}", ".part", file.parentFile)
+            try { c.download(space, photo.path, part.path); if (!part.renameTo(file)) part.delete() } finally { part.delete() }
             trimOriginals(file.parentFile!!)
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -166,7 +173,7 @@ object Thumbs {
 
     /** Keeps the cache of full-size pictures to about 200 MB. */
     private fun trimOriginals(dir: File) {
-        val files = dir.listFiles()?.sortedByDescending { it.lastModified() } ?: return
+        val files = dir.listFiles()?.filter { !it.name.endsWith(".part") }?.sortedByDescending { it.lastModified() } ?: return
         var total = 0L
         files.forEach { total += it.length(); if (total > 200L * 1024 * 1024) it.delete() }
     }

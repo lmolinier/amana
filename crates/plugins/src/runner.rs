@@ -177,9 +177,11 @@ impl Worker {
             .map_err(|e| format!("cannot start {program}: {e}"))?;
         let stdout = child.stdout.take().expect("piped");
         let mut stdin = child.stdin.take().expect("piped");
-        let (tx, lines) = mpsc::channel();
+        // Bounded both ways: a plugin that floods or sends a line without end only stops itself.
+        let (tx, lines) = mpsc::sync_channel(64);
         std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            let mut stdout = BufReader::new(stdout);
+            while let Some(line) = read_line(&mut stdout, MAX_LINE) {
                 if tx.send(line).is_err() {
                     break;
                 }
@@ -357,4 +359,45 @@ fn answer(req: Option<u64>, result: Result<serde_json::Value, String>) -> Option
             Err(message) => Reply::err(req, message),
         },
     ))
+}
+
+/// The longest line a plugin may send (the reply to a read carries a whole file, in base64).
+const MAX_LINE: usize = 64 * 1024 * 1024;
+
+/// The next line, `None` at the end of the output, on a read error, or when the line is longer
+/// than `max` bytes (the plugin is then cut off: its channel closes like a plugin that exited).
+fn read_line(reader: &mut impl std::io::BufRead, max: usize) -> Option<String> {
+    use std::io::Read;
+    let mut line = Vec::new();
+    let n = reader
+        .take(max as u64 + 1)
+        .read_until(b'\n', &mut line)
+        .ok()?;
+    if n == 0 || (line.len() > max && line.last() != Some(&b'\n')) {
+        return None;
+    }
+    while matches!(line.last(), Some(b'\n' | b'\r')) {
+        line.pop();
+    }
+    Some(String::from_utf8_lossy(&line).into_owned())
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::read_line;
+
+    #[test]
+    fn lines_are_read_one_by_one_and_a_line_without_end_is_refused() {
+        let mut ok = std::io::Cursor::new(b"one\r\ntwo\nlast".to_vec());
+        assert_eq!(read_line(&mut ok, 16).as_deref(), Some("one"));
+        assert_eq!(read_line(&mut ok, 16).as_deref(), Some("two"));
+        assert_eq!(read_line(&mut ok, 16).as_deref(), Some("last"));
+        assert_eq!(read_line(&mut ok, 16), None);
+        let mut long = std::io::Cursor::new(vec![b'x'; 100]);
+        assert_eq!(
+            read_line(&mut long, 16),
+            None,
+            "no newline within the limit"
+        );
+    }
 }

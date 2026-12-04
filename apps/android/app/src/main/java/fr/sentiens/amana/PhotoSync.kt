@@ -198,6 +198,9 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         catch (_: AmanaException.NotFound) { emptyMap() }
         catch (_: AmanaException.Other) { emptyMap() } // a folder that does not exist yet
 
-    /** A name that is safe as one path component. */
-    private fun clean(name: String) = name.replace('/', '_').ifBlank { "_" }
+    /**
+     * A name that is safe as one path component: no `/`, and no leading dot, which would be `..` or
+     * one of the hidden folders the applications keep in a space (`.thumbnails`, `.albums`).
+     */
+    private fun clean(name: String) = name.replace('/', '_').trimStart('.').ifBlank { "_" }
 }
