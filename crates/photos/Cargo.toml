@@ -1,13 +1,13 @@
 [package]
 name = "amana-photos"
-version = "0.6.1"
+version = "0.7.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 description = "Thumbnails and metadata of the pictures of a space, kept up to date by a node hook"
 
 [dependencies]
-amana-node = { version = "0.6.1", path = "../node" }
+amana-node = { version = "0.7.0", path = "../node" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 kamadak-exif = "0.6"
 serde = { version = "1.0.229", features = ["derive"] }
