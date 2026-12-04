@@ -6,6 +6,13 @@
 # `AMANAD_RELAY_TOKEN_FILE`. Precedence: command line, then environment, then this file, then the
 # default. An unknown key is an error. No secret goes here: passphrases and tokens are files.
 
+# --- Where the data lives ----------------------------------------------------------------------
+# Everything the daemon stores (identity, chunks, hosted data, state, accounts) is under this
+# directory. Default: $AMANA_DATA_DIR, else ~/.amana. In this file, an absolute path. For the file
+# to be found it must be in ~/.config/amana/ or /etc/amana/ (or given with --config): the command
+# line `amana` reads it from there too, so it finds the daemon's socket.
+# data_dir = "/var/lib/amana"
+
 # --- Node -------------------------------------------------------------------------------------
 # passphrase_file = "/etc/amana/passphrase"      # first line is the node's passphrase
 # socket = "/run/amana/amanad.sock"              # control socket (default: <data>/run/amanad.sock)

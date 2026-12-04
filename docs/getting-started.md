@@ -409,6 +409,12 @@ and the options from the configuration file the installer wrote (`~/.config/aman
 `/etc/amana/amanad.toml` for a system service). It is a TOML file whose keys are the `amanad run`
 options with underscores (`relay = "..."`, `hosting_quota_gib = 120`); `packaging/amanad.example.toml`
 lists them. An `AMANAD_*` variable overrides the file, and the service unit sets `AMANA_DATA_DIR`.
+**Where the data lives.** Everything the daemon stores (identity, chunks, hosted data, state,
+accounts) is under one directory: `$AMANA_DATA_DIR`, or the `data_dir = "/var/lib/amana"` of the
+configuration file when it is in `~/.config/amana/` or `/etc/amana/` (an absolute path), or
+`~/.amana`. The command line `amana` reads the same file, so it finds the daemon's socket without
+an environment variable. `--data-dir` and `$AMANA_DATA_DIR` win over the file.
+
 Services installed before this release keep working with their `amanad.env`. Edit it, then restart the service. With a system service, run the CLI as its user:
 `sudo -u amana env AMANA_DATA_DIR=/var/lib/amana amana status`.
 

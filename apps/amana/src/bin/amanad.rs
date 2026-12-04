@@ -19,7 +19,8 @@ use clap::{Parser, Subcommand};
 #[derive(Parser)]
 #[command(name = "amanad", version, about = "Amana node daemon")]
 struct Cli {
-    /// Data directory (default: $AMANA_DATA_DIR or ~/.amana).
+    /// Data directory (default: $AMANA_DATA_DIR, then `data_dir` of the configuration file, then
+    /// ~/.amana).
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
 

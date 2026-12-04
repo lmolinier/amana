@@ -21,10 +21,15 @@ pub fn print_completions(shell: clap_complete::Shell, command: &mut clap::Comman
     let _ = io::stdout().write_all(&script);
 }
 
-/// Data directory: `$AMANA_DATA_DIR`, otherwise `~/.amana`.
+/// Data directory: `$AMANA_DATA_DIR`, then the `data_dir` of the configuration file (in
+/// `~/.config/amana/amanad.toml` or `/etc/amana/amanad.toml`, or at `$AMANAD_CONFIG`), otherwise
+/// `~/.amana`.
 pub fn default_data_dir() -> PathBuf {
-    if let Some(dir) = env::var_os("AMANA_DATA_DIR") {
+    if let Some(dir) = env::var_os(daemon_config::DATA_DIR_ENV) {
         return PathBuf::from(dir);
+    }
+    if let Some(dir) = daemon_config::configured_data_dir() {
+        return dir;
     }
     env::var_os("HOME")
         .map(|h| PathBuf::from(h).join(".amana"))

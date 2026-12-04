@@ -22,6 +22,37 @@ use std::{
 pub const ENV_PREFIX: &str = "AMANAD_";
 /// Name of the file looked for in the data directory when `--config` is not given.
 pub const DEFAULT_FILE: &str = "amanad.toml";
+/// The environment variable that holds the data directory (also the `data_dir` key of the file).
+pub const DATA_DIR_ENV: &str = "AMANA_DATA_DIR";
+
+/// Where the file is looked for besides the data directory (which cannot say where it is itself):
+/// the user's configuration directory, then `/etc/amana`.
+pub fn standard_places() -> Vec<PathBuf> {
+    let mut places = Vec::new();
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
+    if let Some(dir) = config_home {
+        places.push(dir.join("amana").join(DEFAULT_FILE));
+    }
+    places.push(PathBuf::from("/etc/amana").join(DEFAULT_FILE));
+    places
+}
+
+/// The `data_dir` of the configuration file, if there is one in a standard place (or at
+/// `$AMANAD_CONFIG`) and it sets it. Used by every program that has to find the data directory
+/// (the command line included), so a mistake is not reported here: the daemon reads the whole file
+/// strictly when it starts.
+pub fn configured_data_dir() -> Option<PathBuf> {
+    let asked = std::env::var_os("AMANAD_CONFIG").map(PathBuf::from);
+    let file = match asked {
+        Some(path) => path,
+        None => standard_places().into_iter().find(|p| p.is_file())?,
+    };
+    let table: toml::Table = std::fs::read_to_string(file).ok()?.parse().ok()?;
+    let dir = PathBuf::from(table.get("data_dir")?.as_str()?);
+    dir.is_absolute().then_some(dir)
+}
 
 /// The settings, as `(key, environment variable)` pairs, from the daemon's environment variables.
 pub fn keys_of(env_names: impl IntoIterator<Item = String>) -> BTreeSet<String> {
@@ -39,7 +70,16 @@ pub fn to_env(text: &str, allowed: &BTreeSet<String>) -> Result<Vec<(String, Str
     let table: toml::Table = text.parse().map_err(|e: toml::de::Error| e.to_string())?;
     let mut out = Vec::new();
     for (key, value) in table {
-        // `config` and `data_dir` are not settings of the daemon proper.
+        // The data directory is not a setting of `amanad run` but of every program: it is the
+        // variable they all read.
+        if key == "data_dir" {
+            let dir = scalar(&key, &value)?;
+            if !Path::new(&dir).is_absolute() {
+                return Err("`data_dir` must be an absolute path".to_string());
+            }
+            out.push((DATA_DIR_ENV.to_string(), dir));
+            continue;
+        }
         if !allowed.contains(&key) {
             let mut known: Vec<&str> = allowed.iter().map(String::as_str).collect();
             known.sort_unstable();
@@ -76,14 +116,25 @@ fn scalar(key: &str, value: &toml::Value) -> Result<String, String> {
 }
 
 /// Which file to read: the one asked for (it must exist), else `<data dir>/amanad.toml` if there
-/// is one.
+/// is one, else the first one of the standard places.
 pub fn locate(asked: Option<&Path>, data_dir: &Path) -> Result<Option<PathBuf>, String> {
+    locate_among(asked, data_dir, &standard_places())
+}
+
+fn locate_among(
+    asked: Option<&Path>,
+    data_dir: &Path,
+    places: &[PathBuf],
+) -> Result<Option<PathBuf>, String> {
     match asked {
         Some(path) if path.is_file() => Ok(Some(path.to_path_buf())),
         Some(path) => Err(format!("configuration file {} not found", path.display())),
         None => {
             let default = data_dir.join(DEFAULT_FILE);
-            Ok(default.is_file().then_some(default))
+            if default.is_file() {
+                return Ok(Some(default));
+            }
+            Ok(places.iter().find(|p| p.is_file()).cloned())
         }
     }
 }
@@ -186,5 +237,41 @@ mod tests {
         std::fs::write(&default, "").unwrap();
         assert_eq!(locate(None, dir.path()).unwrap(), Some(default));
         assert!(locate(Some(&dir.path().join("missing.toml")), dir.path()).is_err());
+    }
+
+    #[test]
+    fn the_standard_places_come_after_the_data_directory() {
+        let data = tempfile::tempdir().unwrap();
+        let etc = tempfile::tempdir().unwrap();
+        let places = [etc.path().join(DEFAULT_FILE)];
+        assert_eq!(locate_among(None, data.path(), &places).unwrap(), None);
+        std::fs::write(&places[0], "").unwrap();
+        assert_eq!(
+            locate_among(None, data.path(), &places).unwrap(),
+            Some(places[0].clone())
+        );
+        let inside = data.path().join(DEFAULT_FILE);
+        std::fs::write(&inside, "").unwrap();
+        assert_eq!(
+            locate_among(None, data.path(), &places).unwrap(),
+            Some(inside)
+        );
+    }
+
+    #[test]
+    fn the_data_directory_is_a_key_of_the_file_and_must_be_absolute() {
+        let env: std::collections::BTreeMap<_, _> = to_env(
+            "data_dir = \"/var/lib/amana\"\nweb = \"127.0.0.1:1\"",
+            &allowed(),
+        )
+        .unwrap()
+        .into_iter()
+        .collect();
+        assert_eq!(env[DATA_DIR_ENV], "/var/lib/amana");
+        assert_eq!(env["AMANAD_WEB"], "127.0.0.1:1");
+        assert!(to_env("data_dir = \"relative/dir\"", &allowed())
+            .unwrap_err()
+            .contains("absolute"));
+        assert!(to_env("data_dir = 3", &allowed()).is_err());
     }
 }

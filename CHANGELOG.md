@@ -4,6 +4,10 @@
 
 #### Added
 
+- **The data directory is a setting**: `data_dir = "/var/lib/amana"` in the configuration file
+  (`~/.config/amana/amanad.toml` or `/etc/amana/amanad.toml`; the file is now also looked for
+  there when it is not in the data directory). `amana` reads it too, so it finds the daemon
+  without `AMANA_DATA_DIR`. The flag and the variable still win.
 - **Catching up on the past**: `amana rescan` makes the thumbnails and the plugins look at every
   file again (missing thumbnails are made), and the daemon does it by itself after each integrity
   check. A plugin can be told about the files that already exist: `replay = true` in its settings
