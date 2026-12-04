@@ -502,6 +502,8 @@ pub(crate) enum SpaceCommand {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Forget a space shared with you (its owner keeps the data; never one of your own).
+    Forget { space: String },
     /// Download a full local copy of a shared space (and serve it to others again).
     Pull { space: String },
     /// List the readers of a space.
@@ -580,6 +582,9 @@ pub(crate) enum CommunityCommand {
     Members { community: String },
     /// Remove a member (start of its id: at least 8 characters).
     Remove { community: String, member: String },
+    /// Leave a community: it disappears from this node (an administrator removes you from it
+    /// with `remove`, an invitation brings you back).
+    Leave { community: String },
     /// Export the roster to synchronize another member.
     Export { community: String },
     /// Import the roster received from another member (`amana-roster:…` token).

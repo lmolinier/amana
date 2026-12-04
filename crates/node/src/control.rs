@@ -109,6 +109,10 @@ pub enum Request {
         community: String,
         member: String,
     },
+    /// Leaves a community: it disappears from this node.
+    CommunityLeave {
+        community: String,
+    },
     CommunityExport {
         community: String,
     },
@@ -133,6 +137,10 @@ pub enum Request {
     SpaceRevoke {
         space: String,
         member: String,
+    },
+    /// Forgets a space shared with us (never one of our own).
+    SpaceForget {
+        space: String,
     },
     /// Downloads a complete local copy of a shared space.
     SpacePull {
@@ -451,6 +459,14 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
         },
         Request::CommunityRemove { community, member } => {
             Reply::Token(node.community_remove(&community, &member)?)
+        }
+        Request::CommunityLeave { community } => {
+            node.community_leave(&community)?;
+            Reply::Done
+        }
+        Request::SpaceForget { space } => {
+            node.forget_shared_space(&space)?;
+            Reply::Done
         }
         Request::CommunityExport { community } => Reply::Token(node.community_export(&community)?),
         Request::CommunityImport { community, roster } => {
