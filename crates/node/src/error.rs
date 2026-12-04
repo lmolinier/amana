@@ -87,6 +87,17 @@ impl NodeError {
             NodeError::Library(LibraryError::Storage(
                 StorageError::NotFound(_) | StorageError::Corrupted(_),
             )) => "unavailable",
+            NodeError::Community(error) => match error {
+                CommunityError::NotAdmin
+                | CommunityError::NotFounder
+                | CommunityError::IssuerNotAuthorized
+                | CommunityError::NotTheInviter => "forbidden",
+                CommunityError::UnknownMember => "not_found",
+                CommunityError::AlreadyMember => "exists",
+                CommunityError::Encoding => "internal",
+                // A bad name, a wrong or used invitation, a certificate that is not for us...
+                _ => "invalid",
+            },
             _ => "internal",
         }
     }
@@ -160,5 +171,17 @@ mod unavailable_tests {
             "{message}"
         );
         assert!(!message.contains(&id));
+    }
+
+    #[test]
+    fn community_errors_have_a_meaningful_code_not_internal() {
+        let code = |e: CommunityError| NodeError::Community(e).code();
+        assert_eq!(code(CommunityError::NotAdmin), "forbidden");
+        assert_eq!(code(CommunityError::NotTheInviter), "forbidden");
+        assert_eq!(code(CommunityError::UnknownMember), "not_found");
+        assert_eq!(code(CommunityError::AlreadyMember), "exists");
+        assert_eq!(code(CommunityError::UnknownInvitation), "invalid");
+        assert_eq!(code(CommunityError::InvitationExpired), "invalid");
+        assert_eq!(code(CommunityError::Encoding), "internal");
     }
 }

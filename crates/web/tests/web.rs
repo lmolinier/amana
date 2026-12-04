@@ -928,6 +928,20 @@ fn the_maintenance_runs_from_the_page_and_a_space_is_deleted_with_its_data() {
         400
     );
 
+    // A time window that does not exist cannot be removed; a bad rate is refused.
+    let (status, _) = admin.call(
+        "POST",
+        "/api/maintenance/limits/remove",
+        Some(json!({"name": "night"})),
+    );
+    assert!(status == 400 || status == 404, "{status}");
+    let (status, _) = admin.call(
+        "POST",
+        "/api/maintenance/limits",
+        Some(json!({"up": {"mode": "limited", "bytes_per_sec": 0}, "down": null, "disk": null})),
+    );
+    assert_eq!(status, 400);
+
     // The check runs in the background and finishes.
     let (status, _) = admin.call("POST", "/api/maintenance/verify", Some(json!({})));
     assert_eq!(status, 200);
@@ -964,4 +978,138 @@ fn the_maintenance_runs_from_the_page_and_a_space_is_deleted_with_its_data() {
             .0,
         404
     );
+}
+
+#[test]
+fn peers_rosters_copies_and_readers_answer_from_the_page() {
+    let daemon = Daemon::start();
+    let mut admin = daemon.client();
+    assert_eq!(admin.login("admin", PASS), 200);
+    let (_, invite) = admin.call("POST", "/api/admin/accounts", Some(json!({"name": "bob"})));
+    let code = invite["token"].as_str().unwrap().split(':').nth(1).unwrap();
+    daemon.client().call(
+        "POST",
+        "/api/register",
+        Some(json!({"code": code, "passphrase": "bob passphrase"})),
+    );
+    let mut bob = daemon.client();
+    assert_eq!(bob.login("bob", "bob passphrase"), 200);
+
+    // Peers: garbage is refused whatever its shape, and so is an unknown device.
+    for target in ["amana-peer:garbage", "not-a-member", ""] {
+        let (status, _) = admin.call("POST", "/api/peers", Some(json!({"target": target})));
+        assert_eq!(status, 400, "{target}");
+    }
+    let (status, _) = admin.call("POST", "/api/peers/remove", Some(json!({"device": "abcd"})));
+    assert_eq!(status, 400);
+    let (status, _) = admin.call(
+        "POST",
+        "/api/peers/remove",
+        Some(json!({"device": "0123456789abcdef"})),
+    );
+    assert_eq!(status, 400, "no such peer");
+
+    // A member of the daemon's own family community can be added as a peer by its ticket.
+    let (_, net) = bob.call("GET", "/api/overview", None);
+    let ticket = net["net"]["ticket"].as_str().unwrap().to_string();
+    let (status, peer) = admin.call("POST", "/api/peers", Some(json!({"target": ticket})));
+    assert_eq!(status, 200, "{peer}");
+    let device = peer["device"].as_str().unwrap().to_string();
+    let (status, _) = admin.call("POST", "/api/peers/remove", Some(json!({"device": device})));
+    assert_eq!(status, 200);
+
+    // A community: admit bob, then remove him; the update imports on his side.
+    admin.call("POST", "/api/communities", Some(json!({"name": "Club"})));
+    let (_, invitation) = admin.call(
+        "POST",
+        "/api/communities/invite",
+        Some(json!({"community": "Club"})),
+    );
+    let (_, started) = bob.call(
+        "POST",
+        "/api/communities/join",
+        Some(json!({"invitation": invitation["token"]})),
+    );
+    let (_, welcome) = admin.call(
+        "POST",
+        "/api/communities/admit",
+        Some(json!({"community": "Club", "request": started["token"], "fingerprint": started["fingerprint"]})),
+    );
+    bob.call(
+        "POST",
+        "/api/communities/accept",
+        Some(json!({"welcome": welcome["token"]})),
+    );
+    let (_, overview) = admin.call("GET", "/api/overview", None);
+    let club = overview["communities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "Club")
+        .unwrap();
+    let bob_id = club["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["is_me"] == false)
+        .unwrap()["member_id"]
+        .clone();
+    // Not an administrator: bob cannot remove anybody.
+    let (status, _) = bob.call(
+        "POST",
+        "/api/communities/members/remove",
+        Some(json!({"community": "Club", "member": bob_id})),
+    );
+    assert_eq!(status, 403);
+    let (status, update) = admin.call(
+        "POST",
+        "/api/communities/members/remove",
+        Some(json!({"community": "Club", "member": bob_id})),
+    );
+    assert_eq!(status, 200, "{update}");
+    let (status, report) = bob.call(
+        "POST",
+        "/api/communities/import",
+        Some(json!({"community": "Club", "roster": update["token"]})),
+    );
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["applied"], 1);
+    let (status, _) = bob.call(
+        "POST",
+        "/api/communities/import",
+        Some(json!({"community": "Club", "roster": "amana-roster:garbage"})),
+    );
+    assert_eq!(status, 400);
+
+    // Readers and copies of a shared space.
+    admin.call("POST", "/api/spaces", Some(json!({"name": "docs"})));
+    let (_, me) = bob.call("GET", "/api/identity", None);
+    let (_, grant) = admin.call(
+        "POST",
+        "/api/shares/member",
+        Some(json!({"space": "docs", "member_token": me["member_token"]})),
+    );
+    bob.call(
+        "POST",
+        "/api/shares/accept",
+        Some(json!({"grant": grant["token"], "name": "docs-admin"})),
+    );
+    let (status, _) = bob.call(
+        "POST",
+        "/api/shares/pull",
+        Some(json!({"name": "docs-admin"})),
+    );
+    assert!(status == 200 || status == 400, "a copy answers: {status}");
+    let (status, _) = bob.call("POST", "/api/shares/pull", Some(json!({"name": "nope"})));
+    assert_eq!(status, 404);
+    let (status, _) = admin.call("POST", "/api/sync", Some(json!({})));
+    assert_eq!(status, 200);
+    let (status, _) = admin.call("POST", "/api/audit", Some(json!({})));
+    assert_eq!(status, 200);
+    let (status, _) = admin.call(
+        "POST",
+        "/api/shares/revoke",
+        Some(json!({"space": "docs", "member": "00000000"})),
+    );
+    assert_eq!(status, 400);
 }

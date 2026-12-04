@@ -2260,3 +2260,110 @@ fn a_system_service_asks_for_root_by_itself_instead_of_asking_for_sudo() {
         assert!(!log.exists());
     }
 }
+
+#[test]
+fn spaces_and_communities_are_deleted_forgotten_and_left_from_the_cli() {
+    let env = Env::new();
+    env.init();
+    let _daemon = env.start_daemon_net(&env.file("pass"));
+    env.json(&["space", "create", "docs"]);
+    let file = env.file("note.txt");
+    fs::write(&file, b"hello").unwrap();
+    env.json(&["files", "add", "docs", file.to_str().unwrap()]);
+
+    // The name must be repeated, and a space of our own is not "forgotten".
+    let out = env.amana(&["space", "delete", "docs"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("repeat"), "{}", stderr(&out));
+    let out = env.amana(&["space", "forget", "docs"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        env.json(&["space", "list"])["spaces"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    let report = env.json(&["space", "delete", "docs", "--confirm", "docs"]);
+    assert_eq!(report["space"], "docs");
+    assert!(report["local_chunks"].as_u64().unwrap() >= 1, "{report}");
+    assert_eq!(
+        env.json(&["space", "list"])["spaces"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    let out = env.amana(&["space", "delete", "docs", "--confirm", "docs"]);
+    assert_eq!(out.status.code(), Some(1), "already gone");
+
+    // The human output names what was done.
+    env.json(&["space", "create", "more"]);
+    let out = env.amana(&["space", "delete", "more", "--confirm", "more"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("deleted"), "{}", stdout(&out));
+
+    env.json(&["community", "create", "Family"]);
+    assert!(env
+        .amana(&["community", "leave", "Family"])
+        .status
+        .success());
+    assert_eq!(
+        env.json(&["community", "list"])["communities"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        env.amana(&["community", "leave", "Family"]).status.code(),
+        Some(1)
+    );
+
+    // The daemon runs the thumbnailer: the rescan is accepted.
+    let out = env.amana(&["rescan"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+fn a_pairing_code_is_printed_and_the_socket_can_be_chosen() {
+    let env = Env::new();
+    env.init();
+    let _daemon = env.start_daemon_net(&env.file("pass"));
+    let pairing = env.json(&["remote", "pair"]);
+    assert!(
+        pairing["token"]
+            .as_str()
+            .unwrap()
+            .starts_with("amana-pair:"),
+        "{pairing}"
+    );
+    let human = env.amana(&["remote", "pair"]);
+    assert!(human.status.success(), "{}", stderr(&human));
+    assert!(stdout(&human).contains("amana-pair:"), "{}", stdout(&human));
+
+    // The socket named explicitly (flag or variable) reaches the same daemon.
+    let socket = env.data().join("run").join("amanad.sock");
+    let out = Command::new(env!("CARGO_BIN_EXE_amana"))
+        .arg("--socket")
+        .arg(&socket)
+        .arg("status")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let out = Command::new(env!("CARGO_BIN_EXE_amana"))
+        .env("AMANAD_SOCKET", &socket)
+        .arg("status")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let out = Command::new(env!("CARGO_BIN_EXE_amana"))
+        .env("AMANAD_SOCKET", env.file("nowhere.sock"))
+        .arg("--data-dir")
+        .arg(env.data())
+        .arg("status")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3), "a wrong socket is not guessed");
+}

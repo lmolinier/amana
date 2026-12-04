@@ -164,3 +164,34 @@ async fn hosted_chunks_can_be_listed_and_dropped_by_their_owner_only() {
         n.shutdown().await;
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_host_forgets_a_deleted_space_for_its_owner_only() {
+    let host = FakeNode::with_quota(64 << 20);
+    let (alice, carol) = (FakeNode::new(), FakeNode::new());
+    host.found_family(&[&alice, &carol]);
+    let space = amana_library::SpaceId::from_hash(amana_crypto::Hash::of(b"space"));
+    for owner in [&alice, &carol] {
+        host.hosted_spaces
+            .lock()
+            .unwrap()
+            .entry(owner.member.id())
+            .or_default()
+            .insert(space);
+    }
+    let net_h = host.start().await;
+    let (net_a, net_c) = (alice.start().await, carol.start().await);
+    let pa = net_a.connect(net_h.addr()).await.unwrap();
+    pa.drop_space(space).await.unwrap();
+    {
+        let hosted = host.hosted_spaces.lock().unwrap();
+        assert!(!hosted[&alice.member.id()].contains(&space));
+        assert!(
+            hosted[&carol.member.id()].contains(&space),
+            "carol's copy is not alice's to drop"
+        );
+    }
+    for n in [net_h, net_a, net_c] {
+        n.shutdown().await;
+    }
+}

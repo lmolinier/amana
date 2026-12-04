@@ -163,6 +163,7 @@ dependencies = [
  "amana-node",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "uniffi",
 ]
 

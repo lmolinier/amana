@@ -78,4 +78,32 @@ mod tests {
         assert!(attempts.check("a").is_err());
         assert!(attempts.check("b").is_ok());
     }
+
+    #[test]
+    fn old_failures_are_forgotten() {
+        let attempts = Attempts::default();
+        let old = Instant::now() - WINDOW - Duration::from_secs(1);
+        attempts
+            .table
+            .locked()
+            .insert("a".into(), vec![old; MAX_ATTEMPTS]);
+        attempts.check("a").unwrap();
+        assert!(
+            attempts.table.locked().get("a").is_none(),
+            "emptied entries go"
+        );
+    }
+
+    #[test]
+    fn the_table_has_a_ceiling_and_drops_the_oldest_key() {
+        let attempts = Attempts::default();
+        for i in 0..MAX_TRACKED_KEYS {
+            attempts.record(&format!("key-{i}"));
+        }
+        assert_eq!(attempts.table.locked().len(), MAX_TRACKED_KEYS);
+        attempts.record("one-more");
+        let table = attempts.table.locked();
+        assert_eq!(table.len(), MAX_TRACKED_KEYS);
+        assert!(table.contains_key("one-more"));
+    }
 }

@@ -200,11 +200,44 @@ mod tests {
         );
     }
 
+    /// One test: it changes the environment, which the other tests of this binary do not read.
     #[test]
-    fn socket_lives_in_a_private_subdirectory() {
+    fn socket_lives_in_a_private_subdirectory_unless_the_variable_or_the_file_say_otherwise() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("amanad.toml");
+        std::env::remove_var("AMANAD_SOCKET");
+        std::env::set_var("AMANAD_CONFIG", dir.path().join("absent.toml"));
         assert_eq!(
             socket_path(Path::new("/d")),
             PathBuf::from("/d/run/amanad.sock")
         );
+
+        // The file sets it (an absolute path only); a relative one is ignored.
+        std::env::set_var("AMANAD_CONFIG", &file);
+        std::fs::write(&file, "socket = \"/run/user/1/amana.sock\"\n").unwrap();
+        assert_eq!(
+            socket_path(Path::new("/d")),
+            PathBuf::from("/run/user/1/amana.sock")
+        );
+        std::fs::write(&file, "socket = \"relative.sock\"\n").unwrap();
+        assert_eq!(
+            socket_path(Path::new("/d")),
+            PathBuf::from("/d/run/amanad.sock")
+        );
+        std::fs::write(&file, "this is not toml = = =").unwrap();
+        assert_eq!(
+            socket_path(Path::new("/d")),
+            PathBuf::from("/d/run/amanad.sock")
+        );
+
+        // The variable wins over the file.
+        std::fs::write(&file, "socket = \"/from/file.sock\"\n").unwrap();
+        std::env::set_var("AMANAD_SOCKET", "/from/env.sock");
+        assert_eq!(
+            socket_path(Path::new("/d")),
+            PathBuf::from("/from/env.sock")
+        );
+        std::env::remove_var("AMANAD_SOCKET");
+        std::env::remove_var("AMANAD_CONFIG");
     }
 }

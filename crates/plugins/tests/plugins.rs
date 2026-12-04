@@ -266,3 +266,54 @@ fn a_plugin_declared_with_replay_is_told_the_past_once() {
     std::thread::sleep(Duration::from_millis(2500));
     assert!(read(&node, "docs", "seen.txt").is_none());
 }
+
+/// Deletes the file named `trash.txt` of its space when it is told about it, then reports.
+const REMOVER: &str = r#"
+while IFS= read -r line; do
+  case "$line" in
+    *'"batch"'*)
+      id=$(printf '%s' "$line" | sed 's/.*"batch":\([0-9]*\).*/\1/')
+      case "$line" in
+        *trash.txt*)
+          printf '{"op":"remove","space":"docs","path":"trash.txt","req":1}\n'
+          read -r reply
+          printf '{"op":"remove","space":"other","path":"private.txt","req":2}\n'
+          read -r refused
+          printf '%s' "$reply $refused" > out.txt
+          printf '{"op":"write","space":"docs","path":"answers.txt","from":"%s/out.txt","req":3}\n' "$PWD"
+          read -r reply
+          ;;
+      esac
+      printf '{"op":"done","id":%s}\n' "$id"
+      ;;
+  esac
+done
+"#;
+
+#[test]
+fn a_plugin_can_remove_files_of_its_own_spaces_only() {
+    let (node, dir) = node();
+    node.add_file("other", "private.txt", &b"secret"[..])
+        .unwrap();
+    let program = script(dir.path(), REMOVER);
+    start(
+        &node,
+        &dir.path().join("scratch"),
+        &program,
+        "events = [\"added\"]\n",
+    );
+    node.add_file("docs", "trash.txt", &b"junk"[..]).unwrap();
+    wait_for("the removal and the answers", || {
+        read(&node, "docs", "answers.txt").is_some()
+    });
+    assert!(read(&node, "docs", "trash.txt").is_none(), "removed");
+    assert!(
+        read(&node, "other", "private.txt").is_some(),
+        "another space is out of reach"
+    );
+    let answers = read(&node, "docs", "answers.txt").unwrap();
+    assert!(
+        answers.contains("\"error\""),
+        "the second was refused: {answers}"
+    );
+}

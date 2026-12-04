@@ -338,6 +338,13 @@ impl Backend for FakeNode {
         Ok((all.into_iter().take(limit).collect(), more))
     }
 
+    fn drop_space(&self, owner: &MemberId, space: &SpaceId) -> Result<(), BackendError> {
+        if let Some(set) = self.hosted_spaces.lock().unwrap().get_mut(owner) {
+            set.remove(space);
+        }
+        Ok(())
+    }
+
     fn drop_hosted(&self, owner: &MemberId, ids: &[ChunkId]) -> Result<usize, BackendError> {
         let mut hosted = self.hosted_chunks.lock().unwrap();
         let Some(set) = hosted.get_mut(owner) else {

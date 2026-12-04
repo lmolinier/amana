@@ -994,6 +994,61 @@ mod tests {
     }
 
     #[test]
+    fn spaces_are_deleted_and_communities_left_over_the_socket() {
+        let d = Daemon::start();
+        d.ok(Request::SpaceCreate {
+            name: "docs".into(),
+        });
+        // The name must be repeated; a wrong one deletes nothing.
+        assert_eq!(
+            d.err(Request::SpaceDelete {
+                space: "docs".into(),
+                confirm: "x".into()
+            }),
+            "invalid"
+        );
+        // One of our own spaces is not "forgotten".
+        assert_eq!(
+            d.err(Request::SpaceForget {
+                space: "docs".into()
+            }),
+            "invalid"
+        );
+        let Reply::SpaceDeleted(report) = d.ok(Request::SpaceDelete {
+            space: "docs".into(),
+            confirm: "docs".into(),
+        }) else {
+            panic!()
+        };
+        assert_eq!(report.space, "docs");
+        assert_eq!(
+            d.err(Request::SpaceDelete {
+                space: "docs".into(),
+                confirm: "docs".into()
+            }),
+            "not_found"
+        );
+
+        d.ok(Request::CommunityCreate {
+            name: "Family".into(),
+        });
+        assert!(matches!(
+            d.ok(Request::CommunityLeave {
+                community: "Family".into()
+            }),
+            Reply::Done
+        ));
+        assert_eq!(
+            d.err(Request::CommunityLeave {
+                community: "Family".into()
+            }),
+            "not_found"
+        );
+        // No hook runs in this daemon.
+        assert_eq!(d.err(Request::Rescan), "invalid");
+    }
+
+    #[test]
     fn garbage_input_gets_an_error_not_a_crash() {
         let d = Daemon::start();
         let mut stream = UnixStream::connect(&d.socket).unwrap();
@@ -1079,6 +1134,21 @@ mod tests {
                 },
                 "space_revoke",
             ),
+            (Request::SpaceForget { space: "s".into() }, "space_forget"),
+            (
+                Request::SpaceDelete {
+                    space: "s".into(),
+                    confirm: "s".into(),
+                },
+                "space_delete",
+            ),
+            (
+                Request::CommunityLeave {
+                    community: "c".into(),
+                },
+                "community_leave",
+            ),
+            (Request::Rescan, "rescan"),
         ] {
             let json = serde_json::to_value(&request).unwrap();
             assert_eq!(json["cmd"], name);

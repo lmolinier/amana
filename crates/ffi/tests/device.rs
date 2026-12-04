@@ -1,0 +1,106 @@
+//! What the apps call, against a real node on the loopback interface: pairing a device with a
+//! code, then the everyday file operations.
+
+use amana_ffi::{device_public_key, invitation_token, pair, AmanaClient, AmanaError};
+use amana_node::{KdfParams, NetOptions, Node};
+
+const PASS: &str = "correct horse battery";
+
+fn path(dir: &tempfile::TempDir, name: &str) -> String {
+    dir.path().join(name).to_string_lossy().into_owned()
+}
+
+#[test]
+fn a_phone_pairs_with_a_code_then_works_on_its_files() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let node_dir = tempfile::tempdir().unwrap();
+    let (node, _) = Node::init(node_dir.path(), PASS, KdfParams::INSECURE_FAST).unwrap();
+    let node = std::sync::Arc::new(node);
+    node.start_network(
+        rt.handle().clone(),
+        NetOptions {
+            listen: vec!["127.0.0.1:0".parse().unwrap()],
+            auto_sync: false,
+            portmap: false,
+            ..NetOptions::default()
+        },
+    )
+    .unwrap();
+    let phone = tempfile::tempdir().unwrap();
+    let key = path(&phone, "device.key");
+
+    // The key is created once and stays the same.
+    let id = device_public_key(key.clone()).unwrap();
+    assert_eq!(device_public_key(key.clone()).unwrap(), id);
+
+    // Not a pairing code, not an invitation.
+    assert!(pair("nonsense".into(), key.clone(), "phone".into()).is_err());
+    assert!(invitation_token("https://example.org/#nothing".into()).is_none());
+
+    // Not paired: the node refuses the device.
+    let ticket = node.net_info().unwrap().ticket;
+    assert!(AmanaClient::connect(ticket.clone(), key.clone())
+        .and_then(|c| c.spaces())
+        .is_err());
+
+    let issued = node.pair_create("admin", None).unwrap();
+    let paired = pair(issued.token, key.clone(), "phone".into()).unwrap();
+    assert_eq!(paired.account, "admin");
+    assert_eq!(paired.ticket, ticket);
+
+    let app = AmanaClient::connect(paired.ticket, key).unwrap();
+    assert!(app.spaces().unwrap().is_empty());
+    assert!(app.create_space("docs".into()).unwrap().owned);
+    assert!(matches!(
+        app.create_space("docs".into()),
+        Err(AmanaError::AlreadyExists(_))
+    ));
+    assert_eq!(app.latest_seq("docs".into()).unwrap(), None);
+
+    let local = path(&phone, "hello.txt");
+    std::fs::write(&local, b"hello").unwrap();
+    let up = app
+        .upload("docs".into(), "notes/hello.txt".into(), local)
+        .unwrap();
+    assert_eq!(up.size, 5);
+    app.make_dir("docs".into(), "empty".into()).unwrap();
+    let names: Vec<_> = app
+        .list("docs".into(), String::new())
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.name, e.is_dir))
+        .collect();
+    assert!(names.contains(&("notes".to_string(), true)), "{names:?}");
+    let tree = app.tree("docs".into()).unwrap();
+    assert_eq!(tree.len(), 1);
+    assert_eq!(tree[0].content_hash, up.content_hash);
+    assert!(app.latest_seq("docs".into()).unwrap().is_some());
+    assert!(!app.history("docs".into()).unwrap().is_empty());
+
+    app.rename(
+        "docs".into(),
+        "notes/hello.txt".into(),
+        "notes/hi.txt".into(),
+    )
+    .unwrap();
+    let copy = path(&phone, "copy.txt");
+    let down = app
+        .download("docs".into(), "notes/hi.txt".into(), copy.clone())
+        .unwrap();
+    assert_eq!(down.content_hash, up.content_hash);
+    assert_eq!(std::fs::read(&copy).unwrap(), b"hello");
+
+    // A failed download leaves no half file behind.
+    let missing = path(&phone, "missing.txt");
+    assert!(matches!(
+        app.download("docs".into(), "nope.txt".into(), missing.clone()),
+        Err(AmanaError::NotFound(_))
+    ));
+    assert!(!std::path::Path::new(&missing).exists());
+
+    app.delete("docs".into(), "notes/hi.txt".into()).unwrap();
+    assert!(app.tree("docs".into()).unwrap().is_empty());
+    // The account is unlocked: unlocking it again with the right passphrase is harmless.
+    let _ = app.unlock(PASS.into());
+    node.stop_network();
+}
