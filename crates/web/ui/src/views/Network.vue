@@ -18,6 +18,16 @@ async function removePeer(p) {
   if (await act(() => api('POST', '/api/peers/remove', { device: p.device }), 'Peer removed')) await load();
 }
 
+const newName = ref('');
+async function create() {
+  if (await act(() => api('POST', '/api/communities', { name: newName.value }), 'Community created')) { newName.value = ''; await load(); }
+}
+
+async function invite(c) {
+  const r = await act(() => api('POST', '/api/communities/invite', { community: c.name }));
+  if (r) update.value = { community: c.name, title: 'Invitation to', ...r };
+}
+
 async function leave(c) {
   if (!await ask(`Leave the community ${c.name}?`, 'It disappears from this node. An invitation brings you back.', 'Leave', true)) return;
   if (await act(() => api('POST', '/api/communities/leave', { community: c.name }), 'Community left')) await load();
@@ -109,6 +119,7 @@ const pathLabel = (p) => (!p.connected ? 'offline' : p.path || 'connected');
         <h2>Community {{ c.name }}</h2>
         <div class="row">
           <span class="badge">you are {{ c.my_role }}</span>
+          <button v-if="c.my_role === 'admin'" class="btn" type="button" @click="invite(c)">Invite</button>
           <button class="btn danger" type="button" @click="leave(c)">Leave</button>
         </div>
       </div>
@@ -128,13 +139,17 @@ const pathLabel = (p) => (!p.connected ? 'offline' : p.path || 'connected');
       </div>
     </div>
     <div v-if="update" class="card">
-      <h2>Update for the other members of {{ update.community }}</h2>
+      <h2>{{ update.title || 'Update for the other members of' }} {{ update.community }}</h2>
       <p class="muted">{{ update.note }}</p>
-      <Secret title="Roster update" :value="update.token" />
+      <Secret :title="update.title ? 'Invitation (valid one day)' : 'Roster update'" :value="update.token" />
     </div>
-    <div v-if="!o.communities.length" class="card empty">
-      <h3>No community yet</h3>
-      <div>A community lets several people host each other's encrypted data.</div>
-    </div>
+    <form class="card" @submit.prevent="create">
+      <h2>{{ o.communities.length ? 'Create another community' : 'Create a community' }}</h2>
+      <p class="muted">A community lets several people host each other's encrypted data. You are its administrator.</p>
+      <div class="row">
+        <input v-model="newName" class="grow" type="text" placeholder="community name">
+        <button class="btn primary" type="submit"><Icon name="plus" :size="18" /> Create</button>
+      </div>
+    </form>
   </template>
 </template>

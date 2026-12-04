@@ -204,6 +204,8 @@ fn router(app: Shared) -> Router {
         .route("/api/shares/revoke", post(revoke_reader))
         .route("/api/shares/forget", post(forget_space))
         .route("/api/peers/remove", post(remove_peer))
+        .route("/api/communities", post(create_community))
+        .route("/api/communities/invite", post(invite_to_community))
         .route("/api/communities/leave", post(leave_community))
         .route(
             "/api/communities/members/remove",

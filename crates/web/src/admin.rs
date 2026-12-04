@@ -129,6 +129,28 @@ pub(crate) async fn leave_community(
     node_call(move || node.community_leave(&b.community).map(|()| json!({}))).await
 }
 
+#[derive(Deserialize)]
+pub(crate) struct NewCommunityBody {
+    name: String,
+}
+
+pub(crate) async fn create_community(
+    ctx: Ctx,
+    Json(b): Json<NewCommunityBody>,
+) -> ApiResult<amana_node::CommunitySummary> {
+    let node = ctx.node.clone();
+    node_call(move || node.found_community(&b.name)).await
+}
+
+/// An invitation (valid one day) to hand to the person who joins.
+pub(crate) async fn invite_to_community(
+    ctx: Ctx,
+    Json(b): Json<CommunityBody>,
+) -> ApiResult<amana_node::TokenInfo> {
+    let node = ctx.node.clone();
+    node_call(move || node.community_invite(&b.community, 24 * 3600)).await
+}
+
 /// An administrator removes a member: the reply is the update the other members import.
 pub(crate) async fn remove_community_member(
     ctx: Ctx,

@@ -4,6 +4,7 @@
 
 #### Added
 
+- **The web interface creates communities** and invites to them (administrators).
 - **The web interface can remove**: a space shared with you (the owner keeps the data), a peer, a
   community (leave it), and, for an administrator, a member of a community (the update the other
   members import is shown); `amana space forget` and `amana community leave` do the first and third
