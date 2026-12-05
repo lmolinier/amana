@@ -47,6 +47,23 @@ impl Read for Failing {
     }
 }
 
+/// An upload whose source gives `0` bytes, then waits a little (long enough for the node to have
+/// started handling the request) and fails.
+struct Stumbling(usize);
+
+impl Read for Stumbling {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.0 == 0 {
+            std::thread::sleep(Duration::from_millis(300));
+            return Err(io::Error::other("the phone lost its source"));
+        }
+        let n = buf.len().min(self.0).min(1000);
+        buf[..n].fill(7);
+        self.0 -= n;
+        Ok(n)
+    }
+}
+
 impl ControlHandler for Echo {
     fn authorize(&self, client: &DeviceId) -> bool {
         self.open.load(Ordering::SeqCst) || self.allowed.lock().unwrap().contains(client)
@@ -318,9 +335,10 @@ async fn oversized_requests_are_refused() {
 async fn an_upload_cut_halfway_is_an_error_for_the_handler_never_a_short_file() {
     let rig = rig().await;
     let ctl = rig.control().await;
-    // The client's source fails after 500 kB: the stream is cut without its closing frame.
+    // The client's source fails after 500 kB, once the node is handling the request: the stream
+    // is cut without its closing frame.
     let result = ctl
-        .call(b"record", Some(Box::new(Failing(500_000))), None)
+        .call(b"record", Some(Box::new(Stumbling(500_000))), None)
         .await;
     assert!(result.is_err());
     // The handler must have seen an error, not a (short) end of file it would publish.
