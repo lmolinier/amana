@@ -39,7 +39,7 @@ fn a_phone_pairs_with_a_code_then_works_on_its_files() {
 
     // Not paired: the node refuses the device.
     let ticket = node.net_info().unwrap().ticket;
-    assert!(AmanaClient::connect(ticket.clone(), key.clone())
+    assert!(AmanaClient::connect(ticket.clone(), key.clone(), None)
         .and_then(|c| c.spaces())
         .is_err());
 
@@ -48,7 +48,7 @@ fn a_phone_pairs_with_a_code_then_works_on_its_files() {
     assert_eq!(paired.account, "admin");
     assert_eq!(paired.ticket, ticket);
 
-    let app = AmanaClient::connect(paired.ticket, key).unwrap();
+    let app = AmanaClient::connect(paired.ticket, key, None).unwrap();
     assert!(app.spaces().unwrap().is_empty());
     assert!(app.create_space("docs".into()).unwrap().owned);
     assert!(matches!(
@@ -103,4 +103,41 @@ fn a_phone_pairs_with_a_code_then_works_on_its_files() {
     // The account is unlocked: unlocking it again with the right passphrase is harmless.
     let _ = app.unlock(PASS.into());
     node.stop_network();
+}
+
+#[test]
+fn a_paired_device_learns_the_relay_of_its_node_and_can_use_it() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let node_dir = tempfile::tempdir().unwrap();
+    let (node, _) = Node::init(node_dir.path(), PASS, KdfParams::INSECURE_FAST).unwrap();
+    let node = std::sync::Arc::new(node);
+    let mut relay = amana_node::RelaySettings::new("https://relay.invalid");
+    relay.auth_token = Some("secret".into());
+    relay.quic_port = Some(7842);
+    relay.online_wait = std::time::Duration::ZERO;
+    node.start_network(
+        rt.handle().clone(),
+        NetOptions {
+            listen: vec!["127.0.0.1:0".parse().unwrap()],
+            auto_sync: false,
+            portmap: false,
+            relay: Some(relay),
+            ..NetOptions::default()
+        },
+    )
+    .unwrap();
+    let phone = tempfile::tempdir().unwrap();
+    let key = path(&phone, "device.key");
+    let issued = node.pair_create("admin", None).unwrap();
+    let paired = pair(issued.token, key.clone(), "phone".into()).unwrap();
+
+    let app = AmanaClient::connect(paired.ticket.clone(), key.clone(), None).unwrap();
+    let learned = app.relay_info().unwrap().expect("the node has a relay");
+    assert_eq!(learned.url, "https://relay.invalid");
+    assert_eq!(learned.auth_token.as_deref(), Some("secret"));
+    assert_eq!(learned.quic_port, Some(7842));
+
+    // Handed back at the next connection, the device still works.
+    let again = AmanaClient::connect(paired.ticket, key, Some(learned)).unwrap();
+    assert!(again.spaces().unwrap().is_empty());
 }

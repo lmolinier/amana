@@ -38,7 +38,7 @@ enum AmanaConfig {
     }
 
     /// This device's public key, to authorize on the node (`amana remote authorize <key>`).
-    static func deviceKey() throws -> String { try devicePublicKey(keyPath: keyPath()) }
+    static func deviceKey() throws -> String { try devicePublicKey(keyPath: keyPath(), relay: nil) }
 
     static func connect() throws -> AmanaClient {
         try AmanaClient.connect(ticket: loadTicket(), keyPath: keyPath())

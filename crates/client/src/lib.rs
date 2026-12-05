@@ -23,7 +23,9 @@ use std::{
 };
 
 use amana_net::{ControlClient, EndpointAddr, NetError, Network, NetworkConfig};
-pub use amana_remote::{EnrollInfo, EnrollToken, PairToken, ReaderInfo, ShareReport, UsageInfo};
+pub use amana_remote::{
+    EnrollInfo, EnrollToken, PairToken, ReaderInfo, RelayInfo, ShareReport, UsageInfo,
+};
 use amana_remote::{
     EntryDto, FileSummary, RemoteReply, RemoteRequest, RemoteResponse, Session, SpaceSummary,
     StatusInfo, TreeEntryDto, VersionDto,
@@ -248,6 +250,15 @@ impl Client {
     pub fn usage(&self) -> Result<UsageInfo, ClientError> {
         match self.call(&RemoteRequest::Usage, None)? {
             RemoteReply::Usage(u) => Ok(u),
+            other => unexpected(other),
+        }
+    }
+
+    /// How to reach the node through its relay, when it has one (devices authorized on the node
+    /// itself only).
+    pub fn relay_info(&self) -> Result<Option<RelayInfo>, ClientError> {
+        match self.call(&RemoteRequest::RelayInfo, None)? {
+            RemoteReply::Relay(info) => Ok(info),
             other => unexpected(other),
         }
     }

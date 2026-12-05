@@ -91,6 +91,9 @@ fn route(
             .map(RemoteReply::Paired);
     }
     if node.remote_is_authorized(device) {
+        if matches!(request, RemoteRequest::RelayInfo) {
+            return Ok(RemoteReply::Relay(node.relay_info()));
+        }
         return serve(node, node.accounts(), "admin", device, request, upload);
     }
     let Some(accounts) = node.accounts().cloned() else {
@@ -174,6 +177,18 @@ fn serve(
 }
 
 impl Node {
+    /// The relay of this node, for a device authorized on it.
+    fn relay_info(&self) -> Option<amana_remote::RelayInfo> {
+        let net = self.net()?;
+        let relay = net.relay.as_ref()?;
+        Some(amana_remote::RelayInfo {
+            url: relay.url.clone(),
+            quic_port: relay.quic_port,
+            auth_token: relay.auth_token.clone(),
+            ca_pem: relay.extra_ca_pem.clone(),
+        })
+    }
+
     fn remote_execute(
         &self,
         device: &DeviceId,
@@ -213,6 +228,9 @@ impl Node {
             | RemoteRequest::SpaceReaders { .. }
             | RemoteRequest::SpaceManage { .. } => {
                 return Err(NodeError::Invalid("internal routing error".into()))
+            }
+            RemoteRequest::RelayInfo => {
+                return Err(NodeError::NotAuthorized);
             }
             RemoteRequest::Enroll { .. }
             | RemoteRequest::Unlock { .. }

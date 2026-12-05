@@ -5,7 +5,9 @@
 
 use std::{fs::File, path::Path, sync::Arc};
 
-use amana_client::{Client, ClientError, ClientKey, ClientOptions, EnrollToken, PairToken};
+use amana_client::{
+    Client, ClientError, ClientKey, ClientOptions, EnrollToken, PairToken, RelayInfo, RelaySettings,
+};
 
 uniffi::setup_scaffolding!();
 
@@ -170,6 +172,38 @@ pub fn enroll(token: String, key_path: String, passphrase: String) -> Result<Enr
     })
 }
 
+/// How to reach the node through its relay, for when no direct path exists (mobile data). The
+/// app keeps it after a first connection on the home network, and gives it back at each connect.
+#[derive(uniffi::Record)]
+pub struct RelayConfig {
+    pub url: String,
+    pub quic_port: Option<u16>,
+    pub auth_token: Option<String>,
+    /// PEM certificates to trust besides the system's (a private relay).
+    pub ca_pem: Option<Vec<u8>>,
+}
+
+impl From<RelayInfo> for RelayConfig {
+    fn from(r: RelayInfo) -> Self {
+        Self {
+            url: r.url,
+            quic_port: r.quic_port,
+            auth_token: r.auth_token,
+            ca_pem: r.ca_pem,
+        }
+    }
+}
+
+impl From<RelayConfig> for RelaySettings {
+    fn from(r: RelayConfig) -> Self {
+        let mut settings = RelaySettings::new(r.url);
+        settings.quic_port = r.quic_port;
+        settings.auth_token = r.auth_token;
+        settings.extra_ca_pem = r.ca_pem;
+        settings
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct AmanaClient {
     inner: Client,
@@ -179,10 +213,23 @@ pub struct AmanaClient {
 impl AmanaClient {
     /// Connects to the node behind `ticket` (`amana-peer:…`) with the key stored at `key_path`.
     #[uniffi::constructor]
-    pub fn connect(ticket: String, key_path: String) -> Result<Arc<Self>, AmanaError> {
+    pub fn connect(
+        ticket: String,
+        key_path: String,
+        relay: Option<RelayConfig>,
+    ) -> Result<Arc<Self>, AmanaError> {
         let key = ClientKey::load_or_create(Path::new(&key_path))?;
-        let inner = Client::connect(&ticket, &key, ClientOptions::default())?;
+        let options = ClientOptions {
+            relay: relay.map(Into::into),
+        };
+        let inner = Client::connect(&ticket, &key, options)?;
         Ok(Arc::new(Self { inner }))
+    }
+
+    /// The relay of the node, if it has one and this device may use it. Asked while connected
+    /// directly, so that the app can still reach the node later from another network.
+    pub fn relay_info(&self) -> Result<Option<RelayConfig>, AmanaError> {
+        Ok(self.inner.relay_info()?.map(Into::into))
     }
 
     /// Unlocks the account of this device after the node restarted.

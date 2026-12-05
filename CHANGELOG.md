@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.2 — 2026-12-05
+
+#### Added
+
+- **Android: the app reaches the node through its relay when no direct path exists** (mobile
+  data: the phone cannot punch through the box's NAT, and UDP to the node's port may not even
+  arrive). A device authorized on the node itself asks for the relay once (new `RelayInfo`
+  request, answered only to those devices, since the reply carries the node's relay token), the
+  app keeps it and uses it at every connection. Devices of other accounts do not get it.
+
 ## 0.8.1 — 2026-12-05
 
 #### Fixed

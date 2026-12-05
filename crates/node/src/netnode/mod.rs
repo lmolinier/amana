@@ -134,6 +134,8 @@ pub(crate) struct NetState {
     pub(crate) directory: Arc<directory::DirectoryBook>,
     pub(crate) directory_server: Option<Arc<directory::DirectoryServer>>,
     pub(crate) directory_activity: Mutex<directory::DirectoryActivity>,
+    /// The relay this node uses, which authorized devices may learn to reach it from outside.
+    pub(crate) relay: Option<amana_net::RelaySettings>,
 }
 
 impl NetState {
@@ -231,6 +233,7 @@ impl Node {
         config.advertise = options.advertise;
         config.timeouts = options.timeouts;
         config.congestion = options.congestion;
+        let relay = options.relay.clone();
         config.relay = options.relay;
         config.portmap = options.portmap;
         config.control = Some(amana_net::ControlHook(Arc::new(remote::RemoteHandler {
@@ -277,6 +280,7 @@ impl Node {
             directory: book,
             directory_server,
             directory_activity: Mutex::new(directory::DirectoryActivity::default()),
+            relay,
         });
         if let Some(server) = &state.directory_server {
             if let Ok(ticket) = tokens::encode(Kind::Peer, &state.network.addr()) {

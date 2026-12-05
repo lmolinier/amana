@@ -374,6 +374,9 @@ pub enum RemoteRequest {
         /// How the account's owner will recognize this device.
         label: String,
     },
+    /// Asks how to reach this node through its relay, for a device that cannot connect directly
+    /// (a phone on mobile data). Only devices authorized on the node itself get an answer.
+    RelayInfo,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -394,6 +397,19 @@ pub enum RemoteReply {
     Tree(Vec<TreeEntryDto>),
     /// The device is now authorized, for this account.
     Paired(String),
+    /// The relay of the node, if it uses one.
+    Relay(Option<RelayInfo>),
+}
+
+/// How a device reaches the node through its relay. The token is the node's own secret for the
+/// relay, so it is only given to devices the owner authorized.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayInfo {
+    pub url: String,
+    pub quic_port: Option<u16>,
+    pub auth_token: Option<String>,
+    /// PEM certificates to trust in addition to the system roots (a private relay).
+    pub ca_pem: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -1,20 +1,20 @@
 [package]
 name = "amana-client"
-version = "0.8.1"
+version = "0.8.2"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 description = "Thin client of an Amana node: remote control and multi-peer downloads"
 
 [dependencies]
-amana-community = { version = "0.8.1", path = "../community" }
-amana-crypto = { version = "0.8.1", path = "../crypto" }
-amana-identity = { version = "0.8.1", path = "../identity" }
-amana-library = { version = "0.8.1", path = "../library" }
-amana-net = { version = "0.8.1", path = "../net" }
-amana-remote = { version = "0.8.1", path = "../remote" }
-amana-shared-kernel = { version = "0.8.1", path = "../shared-kernel" }
-amana-storage = { version = "0.8.1", path = "../storage" }
+amana-community = { version = "0.8.2", path = "../community" }
+amana-crypto = { version = "0.8.2", path = "../crypto" }
+amana-identity = { version = "0.8.2", path = "../identity" }
+amana-library = { version = "0.8.2", path = "../library" }
+amana-net = { version = "0.8.2", path = "../net" }
+amana-remote = { version = "0.8.2", path = "../remote" }
+amana-shared-kernel = { version = "0.8.2", path = "../shared-kernel" }
+amana-storage = { version = "0.8.2", path = "../storage" }
 base64 = "0.23.1"
 hex = "0.4.3"
 thiserror = "2.0.21"

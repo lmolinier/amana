@@ -8,7 +8,10 @@ import uniffi.amana_ffi.devicePublicKey
 import uniffi.amana_ffi.Enrolled
 import uniffi.amana_ffi.enroll
 import uniffi.amana_ffi.invitationToken
+import uniffi.amana_ffi.RelayConfig
 import uniffi.amana_ffi.pair
+import org.json.JSONObject
+import android.util.Base64
 
 /** The node's ticket and this device's key, in the app's private storage. */
 object Config {
@@ -28,6 +31,7 @@ object Config {
         val label = Build.MODEL.filter { !it.isISOControl() }.trim().take(40).ifEmpty { "phone" }
         val paired = pair(token.trim(), keyPath(c), label)
         saveTicket(c, paired.ticket)
+        relayFile(c).delete()
         return paired.account
     }
 
@@ -38,6 +42,7 @@ object Config {
     fun enrollWith(c: Context, invitation: String, passphrase: String): Enrolled {
         val enrolled = enroll(invitation, keyPath(c), passphrase)
         saveTicket(c, enrolled.ticket)
+        relayFile(c).delete()
         return enrolled
     }
 
@@ -46,6 +51,47 @@ object Config {
 
     fun connect(c: Context): AmanaClient {
         val ticket = loadTicket(c) ?: throw IllegalStateException("No node configured: open the Amana app and paste the node's ticket.")
-        return AmanaClient.connect(ticket, keyPath(c))
+        val client = AmanaClient.connect(ticket, keyPath(c), loadRelay(c))
+        learnRelay(c, client)
+        return client
     }
+
+    // The relay of the node, learned over a first connection: with it, the phone can still reach
+    // the node when no direct path exists (mobile data). Only devices the node's owner authorized
+    // on the node itself are given it; the others keep a marker so they do not ask each time.
+    private fun relayFile(c: Context) = File(c.filesDir, "node.relay")
+
+    private fun loadRelay(c: Context): RelayConfig? = try {
+        val text = relayFile(c).takeIf { it.exists() }?.readText().orEmpty()
+        if (text.isBlank()) null else JSONObject(text).let {
+            RelayConfig(
+                url = it.getString("url"),
+                quicPort = if (it.has("quic_port")) it.getInt("quic_port").toUShort() else null,
+                authToken = it.optString("auth_token").ifEmpty { null },
+                caPem = it.optString("ca_pem").ifEmpty { null }?.let { b -> Base64.decode(b, Base64.NO_WRAP) },
+            )
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun learnRelay(c: Context, client: AmanaClient) {
+        val file = relayFile(c)
+        val fresh = file.exists() && System.currentTimeMillis() - file.lastModified() < RELAY_REFRESH_MS
+        if (fresh) return
+        try {
+            val info = client.relayInfo()
+            val json = if (info == null) "" else JSONObject().apply {
+                put("url", info.url)
+                info.quicPort?.let { put("quic_port", it.toInt()) }
+                info.authToken?.let { put("auth_token", it) }
+                info.caPem?.let { put("ca_pem", Base64.encodeToString(it, Base64.NO_WRAP)) }
+            }.toString()
+            file.writeText(json)
+        } catch (_: Exception) {
+            // Not allowed, or the node is an older version: try again later, without a relay now.
+        }
+    }
+
+    private const val RELAY_REFRESH_MS = 24L * 3600 * 1000
 }
