@@ -4,6 +4,15 @@
 
 #### Fixed
 
+- **Android: the photo backup stalled after a few files** (`network: timeout`), on a phone and on
+  the emulator, on Wi-Fi, while the same node answered other clients at full speed. Cause: the
+  Wi-Fi interface cannot do the checksum offload that UDP segmentation offload (GSO, several
+  packets in one `sendmsg`) needs, so the kernel refuses such sends (`EIO`). The UDP library
+  gives GSO up after the first refusal, but iroh had copied "how many packets per send" when the
+  connection was created and went on building batches of up to 10 packets, every one refused:
+  the packets never left the phone, and each retransmission was refused again. Fixed by iroh
+  1.6.0, which reads the limit at each send; Amana now uses it. No GSO is turned off: where it
+  works (a node on a wired network) it stays.
 - **An upload cut halfway was published as a complete file.** When the connection stalled or was
   lost during an upload, the node took the cut for the end of the file and published the part it
   had (often 0 bytes). It now fails the upload and publishes nothing. Downloads share the fix.
