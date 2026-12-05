@@ -233,6 +233,10 @@ fn router(app: Shared) -> Router {
             post(promote_community_member),
         )
         .route(
+            "/api/communities/members/demote",
+            post(demote_community_member),
+        )
+        .route(
             "/api/communities/members/remove",
             post(remove_community_member),
         )

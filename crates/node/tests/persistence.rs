@@ -350,7 +350,7 @@ fn a_state_file_from_the_previous_format_is_migrated() {
     spaces.insert("old".to_string(), space);
     let old_state = (
         spaces,
-        vec![community],
+        vec![community.to_v1()],
         Vec::<amana_community::Invitation>::new(),
     );
     let plain = canonical::encode(&old_state).unwrap();
@@ -371,6 +371,63 @@ fn a_state_file_from_the_previous_format_is_migrated() {
     let node = Node::open(dir.path(), PASS).unwrap();
     assert_eq!(node.spaces()[0].name, "old");
     node.add_file("old", "a.txt", &b"ok"[..]).unwrap();
+}
+
+#[test]
+fn a_state_file_from_before_demotions_is_migrated_with_its_device() {
+    use amana_community::{Community, CommunityV1, Invitation};
+    use amana_crypto::aead;
+    use amana_identity::{DeviceCert, MemberSeed};
+    use amana_library::Space;
+    use amana_shared_kernel::{canonical, Timestamp};
+    use std::collections::BTreeMap;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (node, mnemonic) = init(dir.path());
+    drop(node);
+    let state_file = dir.path().join("state/state.bin");
+
+    // Without communities or peers the current layout and the one before it are the same
+    // bytes: read the state in the old layout, add a community in it, and seal it again.
+    let identity = MemberSeed::from_mnemonic(&mnemonic).unwrap().identity();
+    let key = identity.derive_local_key("state");
+    let aad = b"amana/v1/node-state";
+    let stored = aead::open(&key, &fs::read(&state_file).unwrap(), aad).unwrap();
+    type Before = (
+        BTreeMap<String, Space>,
+        Vec<CommunityV1>,
+        Vec<Invitation>,
+        Option<[u8; 32]>,
+        Option<DeviceCert>,
+        Vec<()>,
+    );
+    let mut before: Before = canonical::decode_exact(&stored).unwrap();
+    let founded = Community::found(&identity, "Before", Timestamp::from_secs(1)).unwrap();
+    before.1.push(founded.to_v1());
+    let plain = canonical::encode(&before).unwrap();
+    fs::write(&state_file, aead::seal(&key, &plain, aad)).unwrap();
+
+    // The node reads it with its community, and rewrites it in the current layout, with the
+    // same device.
+    let node = Node::open(dir.path(), PASS).unwrap();
+    assert_eq!(node.communities()[0].name, "Before");
+    node.create_space("later").unwrap();
+    drop(node);
+    let stored = aead::open(&key, &fs::read(&state_file).unwrap(), aad).unwrap();
+    type After = (
+        BTreeMap<String, Space>,
+        Vec<Community>,
+        Vec<Invitation>,
+        Option<[u8; 32]>,
+        Option<DeviceCert>,
+        Vec<()>,
+    );
+    let after: After = canonical::decode_exact(&stored).unwrap();
+    assert_eq!(after.1.len(), 1);
+    assert_eq!(after.3, before.3);
+    assert!(after.4.is_some());
+    let node = Node::open(dir.path(), PASS).unwrap();
+    assert_eq!(node.communities()[0].name, "Before");
 }
 
 /// Changes made at the same time from several threads are all on disk afterwards: the state is

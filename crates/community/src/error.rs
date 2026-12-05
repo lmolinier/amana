@@ -30,6 +30,10 @@ pub enum CommunityError {
     UnknownMember,
     #[error("the founder cannot be removed")]
     CannotRevokeFounder,
+    #[error("the founder is always an administrator")]
+    CannotDemoteFounder,
+    #[error("this member is not an administrator")]
+    NotAnAdmin,
     #[error("certificate expired")]
     Expired,
     #[error("community identity inconsistent with its origin")]

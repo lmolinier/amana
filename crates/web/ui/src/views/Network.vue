@@ -84,6 +84,12 @@ async function promoteMember(c, m) {
   if (r) { update.value = { community: c.name, ...r }; await load(); }
 }
 
+async function demoteMember(c, m) {
+  if (!await ask(`Make ${short(m.member_id)} an ordinary member of ${c.name}?`, 'They stay in the community but can no longer invite, admit or remove. What they did as an administrator stays valid. Only the founder can do this. The other members must import the update shown afterwards.', 'Demote')) return;
+  const r = await act(() => api('POST', '/api/communities/members/demote', { community: c.name, member: m.member_id }), 'Member demoted');
+  if (r) { update.value = { community: c.name, ...r }; await load(); }
+}
+
 async function removeMember(c, m) {
   if (!await ask(`Remove ${short(m.member_id)} from ${c.name}?`, 'They lose their place in the community. The other members must import the update shown afterwards.', 'Remove', true)) return;
   const r = await act(() => api('POST', '/api/communities/members/remove', { community: c.name, member: m.member_id }), 'Member removed');
@@ -195,6 +201,7 @@ const pathLabel = (p) => (!p.connected ? 'offline' : p.path || 'connected');
           </div>
           <div v-if="c.my_role === 'admin' && !m.is_me" class="row end">
             <button v-if="m.role !== 'admin'" class="btn" type="button" @click="promoteMember(c, m)">Make admin</button>
+            <button v-else-if="!m.is_founder" class="btn" type="button" @click="demoteMember(c, m)">Remove admin</button>
             <button class="btn danger" type="button" @click="removeMember(c, m)">Remove</button>
           </div>
         </div>

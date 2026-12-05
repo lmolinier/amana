@@ -5,6 +5,7 @@ use amana_identity::{MemberId, MemberIdentity};
 use amana_shared_kernel::Timestamp;
 use serde::{Deserialize, Serialize};
 
+use crate::Demotion;
 use crate::{
     model::{invitation_id, join_proof},
     CommunityError, CommunityId, CommunityRoot, Invitation, JoinRequest, MembershipCert,
@@ -33,6 +34,8 @@ impl fmt::Debug for PendingInvitation {
 pub enum CommunityUpdate {
     Cert(MembershipCert),
     Revocation(Revocation),
+    /// Appended last: the order of the variants is the wire format.
+    Demotion(Demotion),
 }
 
 /// Domain events, to be consumed by other contexts (replication, network...).
@@ -41,6 +44,7 @@ pub enum CommunityEvent {
     InvitationIssued { inviter: MemberId },
     MemberAdmitted { member: MemberId, role: Role },
     MemberRevoked { member: MemberId },
+    MemberDemoted { member: MemberId },
 }
 
 /// Result of applying a batch of updates.
@@ -60,8 +64,45 @@ pub struct Community {
     members: BTreeMap<MemberId, MembershipCert>,
     revoked: BTreeMap<MemberId, Revocation>,
     pending: BTreeMap<Hash, PendingInvitation>,
+    /// Appended last (stored positionally): the format before it is [`CommunityV1`].
+    demoted: BTreeMap<MemberId, Demotion>,
     #[serde(skip)]
     events: Vec<CommunityEvent>,
+}
+
+/// Previous stored format of a community (without demotions), re-read and migrated.
+#[derive(Serialize, Deserialize)]
+pub struct CommunityV1 {
+    root: CommunityRoot,
+    members: BTreeMap<MemberId, MembershipCert>,
+    revoked: BTreeMap<MemberId, Revocation>,
+    pending: BTreeMap<Hash, PendingInvitation>,
+}
+
+impl Community {
+    /// The community in its previous stored layout (to test the migration from it).
+    #[doc(hidden)]
+    pub fn to_v1(&self) -> CommunityV1 {
+        CommunityV1 {
+            root: self.root.clone(),
+            members: self.members.clone(),
+            revoked: self.revoked.clone(),
+            pending: self.pending.clone(),
+        }
+    }
+}
+
+impl From<CommunityV1> for Community {
+    fn from(v1: CommunityV1) -> Self {
+        Self {
+            root: v1.root,
+            members: v1.members,
+            revoked: v1.revoked,
+            pending: v1.pending,
+            demoted: BTreeMap::new(),
+            events: Vec::new(),
+        }
+    }
 }
 
 impl Community {
@@ -92,6 +133,7 @@ impl Community {
             members: BTreeMap::new(),
             revoked: BTreeMap::new(),
             pending: BTreeMap::new(),
+            demoted: BTreeMap::new(),
             events: Vec::new(),
         }
     }
@@ -158,7 +200,20 @@ impl Community {
         if cert.is_expired(now) {
             return None;
         }
-        Some(cert.body.role)
+        Some(self.role_at(cert, now))
+    }
+
+    /// The role a certificate gives at `at`: an administrator certificate is an ordinary
+    /// membership from the date of a demotion issued after it.
+    fn role_at(&self, cert: &MembershipCert, at: Timestamp) -> Role {
+        match (cert.body.role, self.demoted.get(&cert.body.member)) {
+            (Role::Admin, Some(d))
+                if d.body.demoted_at >= cert.body.issued_at && d.body.demoted_at <= at =>
+            {
+                Role::Member
+            }
+            (role, _) => role,
+        }
     }
 
     /// A member's certificate as known locally (to present to a peer).
@@ -197,7 +252,7 @@ impl Community {
         if self.is_revoked(&cert.body.member, now) {
             return Err(CommunityError::MemberRevoked);
         }
-        Ok(cert.body.role)
+        Ok(self.role_at(cert, now))
     }
 
     /// Events accumulated since the last call.
@@ -216,6 +271,12 @@ impl Community {
                     .values()
                     .cloned()
                     .map(CommunityUpdate::Revocation),
+            )
+            .chain(
+                self.demoted
+                    .values()
+                    .cloned()
+                    .map(CommunityUpdate::Demotion),
             )
             .collect()
     }
@@ -247,7 +308,9 @@ impl Community {
         let admin_certs = self
             .members
             .values()
-            .filter(|c| c.body.role == Role::Admin && !self.is_revoked(&c.body.member, now))
+            .filter(|c| {
+                self.role_at(c, now) == Role::Admin && !self.is_revoked(&c.body.member, now)
+            })
             .cloned()
             .collect();
         self.events.push(CommunityEvent::InvitationIssued {
@@ -359,12 +422,55 @@ impl Community {
                 let after = self
                     .members
                     .get(&member)
-                    .map_or(0, |c| c.body.issued_at.as_secs() + 1);
+                    .map_or(0, |c| c.body.issued_at.as_secs() + 1)
+                    .max(
+                        self.demoted
+                            .get(&member)
+                            .map_or(0, |d| d.body.demoted_at.as_secs() + 1),
+                    );
                 let at = Timestamp::from_secs(now.as_secs().max(after));
                 let cert =
                     MembershipCert::issue(founder, self.id(), member, Role::Admin, at, None)?;
                 self.apply_cert(cert.clone(), now)?;
                 Ok(cert)
+            }
+        }
+    }
+
+    /// Makes an administrator an ordinary member again. Restricted to the founder, who cannot be
+    /// demoted: the community always has an administrator. What the member did as an
+    /// administrator before stays valid.
+    pub fn demote(
+        &mut self,
+        founder: &MemberIdentity,
+        member: MemberId,
+        now: Timestamp,
+    ) -> Result<Demotion, CommunityError> {
+        if founder.id() != self.root.founder {
+            return Err(CommunityError::NotFounder);
+        }
+        if member == self.root.founder {
+            return Err(CommunityError::CannotDemoteFounder);
+        }
+        let demoted = self.members.get(&member).is_some_and(|c| {
+            self.demoted
+                .get(&member)
+                .is_some_and(|d| d.body.demoted_at >= c.body.issued_at)
+        });
+        match self.role_of(&member, now) {
+            None => Err(CommunityError::UnknownMember),
+            Some(Role::Member) => Err(CommunityError::NotAnAdmin),
+            Some(Role::Admin) if demoted => Err(CommunityError::NotAnAdmin),
+            Some(Role::Admin) => {
+                // Not before the certificate it ends (a promotion may be dated a second ahead).
+                let after = self
+                    .members
+                    .get(&member)
+                    .map_or(0, |c| c.body.issued_at.as_secs());
+                let at = Timestamp::from_secs(now.as_secs().max(after));
+                let demotion = Demotion::issue(founder, self.id(), member, at)?;
+                self.apply_demotion(demotion.clone(), now)?;
+                Ok(demotion)
             }
         }
     }
@@ -381,6 +487,7 @@ impl Community {
         match update {
             CommunityUpdate::Cert(cert) => self.apply_cert(cert, now),
             CommunityUpdate::Revocation(rev) => self.apply_revocation(rev, now),
+            CommunityUpdate::Demotion(d) => self.apply_demotion(d, now),
         }
     }
 
@@ -464,7 +571,7 @@ impl Community {
         let target_is_admin = self
             .members
             .get(&target)
-            .is_some_and(|c| c.body.role == Role::Admin);
+            .is_some_and(|c| self.role_at(c, rev.body.revoked_at) == Role::Admin);
         if target_is_admin && issuer != self.root.founder {
             return Err(CommunityError::IssuerNotAuthorized);
         }
@@ -476,6 +583,28 @@ impl Community {
         self.revoked.insert(target, rev);
         self.events
             .push(CommunityEvent::MemberRevoked { member: target });
+        Ok(true)
+    }
+
+    fn apply_demotion(&mut self, d: Demotion, _now: Timestamp) -> Result<bool, CommunityError> {
+        if d.body.community != self.id() {
+            return Err(CommunityError::WrongCommunity);
+        }
+        d.verify_signature()?;
+        if d.body.issuer != self.root.founder {
+            return Err(CommunityError::IssuerNotAuthorized);
+        }
+        if d.body.member == self.root.founder {
+            return Err(CommunityError::CannotDemoteFounder);
+        }
+        if let Some(existing) = self.demoted.get(&d.body.member) {
+            if existing.body.demoted_at >= d.body.demoted_at {
+                return Ok(false);
+            }
+        }
+        let member = d.body.member;
+        self.demoted.insert(member, d);
+        self.events.push(CommunityEvent::MemberDemoted { member });
         Ok(true)
     }
 
@@ -523,6 +652,10 @@ impl Community {
             return false;
         };
         if cert.body.role != Role::Admin || cert.is_expired(at) {
+            return false;
+        }
+        // Demoted: an administrator until then.
+        if self.role_at(cert, at) != Role::Admin {
             return false;
         }
         match self.revoked.get(member) {
@@ -685,6 +818,148 @@ mod tests {
         // The other members take it too.
         assert!(cb.apply(CommunityUpdate::Cert(cert), t(100)).unwrap());
         assert_eq!(cb.role_of(&bob.id(), t(100)), Some(Role::Admin));
+    }
+
+    #[test]
+    fn a_demoted_admin_is_a_member_again_and_what_they_did_before_stays_valid() {
+        let (alice, bob, carol) = (person(), person(), person());
+        let (mut ca, mut cb) = alice_and_bob(&alice, &bob);
+        let promo = ca.promote(&alice, bob.id(), t(10)).unwrap();
+        cb.apply(CommunityUpdate::Cert(promo), t(10)).unwrap();
+        // Bob, an administrator, admits Carol.
+        let inv = cb.invite(&bob, t(12), 600).unwrap();
+        let req = JoinRequest::new(&inv, &carol).unwrap();
+        let carol_cert = cb.admit(&bob, &req, t(13)).unwrap();
+        ca.apply(CommunityUpdate::Cert(carol_cert.clone()), t(14))
+            .unwrap();
+
+        // Only the founder demotes; neither the founder nor an ordinary member can be demoted.
+        assert_eq!(
+            cb.demote(&bob, bob.id(), t(20)).err(),
+            Some(CommunityError::NotFounder)
+        );
+        assert_eq!(
+            ca.demote(&alice, alice.id(), t(20)).err(),
+            Some(CommunityError::CannotDemoteFounder)
+        );
+        assert_eq!(
+            ca.demote(&alice, carol.id(), t(20)).err(),
+            Some(CommunityError::NotAnAdmin)
+        );
+        assert_eq!(
+            ca.demote(&alice, person().id(), t(20)).err(),
+            Some(CommunityError::UnknownMember)
+        );
+
+        let demotion = ca.demote(&alice, bob.id(), t(20)).unwrap();
+        assert_eq!(ca.role_of(&bob.id(), t(21)), Some(Role::Member));
+        assert_eq!(ca.role_of(&alice.id(), t(21)), Some(Role::Admin));
+        // He cannot invite any more, and the founder cannot demote him twice.
+        assert!(ca.invite(&bob, t(21), 60).is_err());
+        assert_eq!(
+            ca.demote(&alice, bob.id(), t(22)).err(),
+            Some(CommunityError::NotAnAdmin)
+        );
+        // Bob learns it; his earlier certificate for Carol still verifies.
+        assert!(cb
+            .apply(CommunityUpdate::Demotion(demotion.clone()), t(21))
+            .unwrap());
+        assert!(!cb
+            .apply(CommunityUpdate::Demotion(demotion.clone()), t(21))
+            .unwrap());
+        assert_eq!(cb.role_of(&bob.id(), t(21)), Some(Role::Member));
+        assert_eq!(
+            cb.invite(&bob, t(22), 60).err(),
+            Some(CommunityError::NotAdmin)
+        );
+        assert_eq!(ca.authorize_peer(&carol_cert, t(30)), Ok(Role::Member));
+
+        // A newcomer rebuilds the whole roster from the export, in any order.
+        let mut fresh = Community::from_root(ca.root().clone());
+        let mut updates = ca.export_updates();
+        updates.reverse();
+        let report = fresh.apply_many(updates, t(30));
+        assert!(report.rejected.is_empty(), "{:?}", report.rejected);
+        assert_eq!(fresh.role_of(&bob.id(), t(30)), Some(Role::Member));
+        assert_eq!(fresh.role_of(&carol.id(), t(30)), Some(Role::Member));
+
+        // The founder can appoint him again afterwards.
+        let again = ca.promote(&alice, bob.id(), t(25)).unwrap();
+        assert_eq!(ca.role_of(&bob.id(), t(26)), Some(Role::Admin));
+        assert!(cb.apply(CommunityUpdate::Cert(again), t(26)).unwrap());
+        assert_eq!(cb.role_of(&bob.id(), t(26)), Some(Role::Admin));
+    }
+
+    #[test]
+    fn a_demotion_is_signed_by_the_founder_and_belongs_to_its_community() {
+        let (alice, bob, mallory) = (person(), person(), person());
+        let (mut ca, _) = alice_and_bob(&alice, &bob);
+        ca.promote(&alice, bob.id(), t(10)).unwrap();
+        let other = Community::found(&alice, "Other", t(0)).unwrap();
+        // Forged by another member.
+        let forged = Demotion::issue(&mallory, ca.id(), bob.id(), t(20)).unwrap();
+        assert_eq!(
+            ca.apply(CommunityUpdate::Demotion(forged), t(21)).err(),
+            Some(CommunityError::IssuerNotAuthorized)
+        );
+        // Signed for another community.
+        let wrong = Demotion::issue(&alice, other.id(), bob.id(), t(20)).unwrap();
+        assert_eq!(
+            ca.apply(CommunityUpdate::Demotion(wrong), t(21)).err(),
+            Some(CommunityError::WrongCommunity)
+        );
+        // Against the founder.
+        let against = Demotion::issue(&alice, ca.id(), alice.id(), t(20)).unwrap();
+        assert_eq!(
+            ca.apply(CommunityUpdate::Demotion(against), t(21)).err(),
+            Some(CommunityError::CannotDemoteFounder)
+        );
+        assert_eq!(ca.role_of(&bob.id(), t(21)), Some(Role::Admin));
+    }
+
+    #[test]
+    fn a_demotion_in_the_same_second_as_the_promotion_still_takes_effect() {
+        let (alice, bob) = (person(), person());
+        let (mut ca, _) = alice_and_bob(&alice, &bob);
+        ca.promote(&alice, bob.id(), t(10)).unwrap();
+        ca.demote(&alice, bob.id(), t(10)).unwrap();
+        assert_eq!(ca.role_of(&bob.id(), t(11)), Some(Role::Member));
+        ca.promote(&alice, bob.id(), t(12)).unwrap();
+        assert_eq!(ca.role_of(&bob.id(), t(13)), Some(Role::Admin));
+    }
+
+    #[test]
+    fn a_community_stored_before_demotions_is_read_and_migrated() {
+        let (alice, bob) = (person(), person());
+        let (ca, _) = alice_and_bob(&alice, &bob);
+        // The previous layout: the same fields without the last one.
+        #[derive(Serialize)]
+        struct Old<'a> {
+            root: &'a CommunityRoot,
+            members: &'a BTreeMap<MemberId, MembershipCert>,
+            revoked: &'a BTreeMap<MemberId, Revocation>,
+            pending: &'a BTreeMap<Hash, PendingInvitation>,
+        }
+        let old = amana_shared_kernel::canonical::encode(&Old {
+            root: &ca.root,
+            members: &ca.members,
+            revoked: &ca.revoked,
+            pending: &ca.pending,
+        })
+        .unwrap();
+        let migrated: Community = amana_shared_kernel::canonical::decode::<CommunityV1>(&old)
+            .unwrap()
+            .into();
+        assert_eq!(migrated.id(), ca.id());
+        assert_eq!(migrated.roster(t(5)), ca.roster(t(5)));
+        // And the current layout round-trips.
+        let now = amana_shared_kernel::canonical::encode(&migrated).unwrap();
+        assert_eq!(
+            amana_shared_kernel::canonical::decode::<Community>(&now)
+                .unwrap()
+                .roster(t(5)),
+            ca.roster(t(5))
+        );
     }
 
     #[test]

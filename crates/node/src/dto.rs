@@ -151,6 +151,9 @@ pub struct MemberDto {
     pub member_id: String,
     pub role: String,
     pub is_me: bool,
+    /// The founder is always an administrator and cannot be demoted or removed.
+    #[serde(default)]
+    pub is_founder: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

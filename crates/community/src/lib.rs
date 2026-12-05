@@ -10,7 +10,9 @@
 //!   nonce: it cannot be forged without changing the identifier.
 //! - The founder appoints the **admins**. An admin can invite,
 //!   admit and remove ordinary members. Only the founder removes an
-//!   admin, and nobody removes the founder.
+//!   admin, and nobody removes the founder. Only the founder demotes an admin (a [`Demotion`]:
+//!   it takes effect from its date, what the admin did before stays valid), and the founder is
+//!   always an admin: a community never has none.
 //! - Each member holds a [`MembershipCert`] signed by an admin. Peers
 //!   verify each other with [`Community::authorize_peer`], with no central server.
 //! - Revocations are **monotonic**: a revoked key cannot come back.
@@ -30,9 +32,9 @@ mod community;
 mod error;
 mod model;
 
-pub use community::{Community, CommunityEvent, CommunityUpdate};
+pub use community::{Community, CommunityEvent, CommunityUpdate, CommunityV1};
 pub use error::CommunityError;
 pub use model::{
-    CommunityId, CommunityRoot, Invitation, JoinRequest, JoinRequestBody, MembershipBody,
-    MembershipCert, Revocation, RevocationBody, Role,
+    CommunityId, CommunityRoot, Demotion, DemotionBody, Invitation, JoinRequest, JoinRequestBody,
+    MembershipBody, MembershipCert, Revocation, RevocationBody, Role,
 };

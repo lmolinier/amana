@@ -272,6 +272,16 @@ pub(crate) async fn promote_community_member(
     node_call(move || node.community_promote(&b.community, &b.member)).await
 }
 
+/// The founder makes an administrator an ordinary member again: the reply is the update the other
+/// members import.
+pub(crate) async fn demote_community_member(
+    ctx: Ctx,
+    Json(b): Json<CommunityBody>,
+) -> ApiResult<amana_node::TokenInfo> {
+    let node = ctx.node.clone();
+    node_call(move || node.community_demote(&b.community, &b.member)).await
+}
+
 // ----- Administration --------------------------------------------------------------------------
 
 pub(crate) async fn admin_accounts(ctx: Ctx) -> ApiResult<Vec<amana_node::AccountInfo>> {

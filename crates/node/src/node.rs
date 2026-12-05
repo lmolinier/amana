@@ -7,7 +7,9 @@ use std::{
     sync::{atomic::AtomicUsize, Arc, Mutex, MutexGuard, RwLock},
 };
 
-use amana_community::{Community, CommunityUpdate, Invitation, JoinRequest, MembershipCert, Role};
+use amana_community::{
+    Community, CommunityUpdate, CommunityV1, Invitation, JoinRequest, MembershipCert, Role,
+};
 use amana_crypto::{aead, SymmetricKey};
 use amana_identity::{
     DeviceCert, DeviceId, DeviceIdentity, MemberId, MemberIdentity, MemberPublic, MemberSeed,
@@ -74,11 +76,35 @@ pub(crate) struct PeerRecord {
     pub(crate) label: String,
 }
 
-/// Previous format of the state (without device identity or peers), re-read and migrated.
+/// Format of the state before communities knew demotions, re-read and migrated.
+#[derive(Deserialize)]
+struct StateV2 {
+    spaces: BTreeMap<String, Space>,
+    communities: Vec<CommunityV1>,
+    pending_joins: Vec<Invitation>,
+    device_seed: Option<[u8; 32]>,
+    device_cert: Option<DeviceCert>,
+    peers: Vec<PeerRecord>,
+}
+
+impl From<StateV2> for State {
+    fn from(v2: StateV2) -> Self {
+        State {
+            spaces: v2.spaces,
+            communities: v2.communities.into_iter().map(Community::from).collect(),
+            pending_joins: v2.pending_joins,
+            device_seed: v2.device_seed,
+            device_cert: v2.device_cert,
+            peers: v2.peers,
+        }
+    }
+}
+
+/// Oldest format of the state (without device identity or peers), re-read and migrated.
 #[derive(Deserialize)]
 struct StateV1 {
     spaces: BTreeMap<String, Space>,
-    communities: Vec<Community>,
+    communities: Vec<CommunityV1>,
     pending_joins: Vec<Invitation>,
 }
 
@@ -86,7 +112,7 @@ impl From<StateV1> for State {
     fn from(v1: StateV1) -> Self {
         State {
             spaces: v1.spaces,
-            communities: v1.communities,
+            communities: v1.communities.into_iter().map(Community::from).collect(),
             pending_joins: v1.pending_joins,
             ..State::default()
         }
@@ -665,6 +691,7 @@ impl Node {
         let me = self.identity.id();
         let mut state = self.state();
         let community = Self::community_mut(&mut state, community)?;
+        let founder = community.founder();
         Ok(community
             .roster(now)
             .into_iter()
@@ -676,6 +703,7 @@ impl Node {
                 }
                 .to_string(),
                 is_me: id == me,
+                is_founder: id == founder,
             })
             .collect())
     }
@@ -705,6 +733,24 @@ impl Node {
         let target = resolve_member(community.roster(now).into_iter().map(|(id, _)| id), member)?;
         let cert = community.promote(&self.identity, target, now)?;
         let token = tokens::encode(Kind::Roster, &vec![CommunityUpdate::Cert(cert)])?;
+        self.persist(state)?;
+        Ok(TokenInfo {
+            token,
+            note: "To be imported by the other members with `community import`.".into(),
+        })
+    }
+
+    /// Makes an administrator an ordinary member again (identified by the start of their
+    /// identifier, at least 8 characters). Only the founder may, and the founder cannot be
+    /// demoted: a community always has an administrator. Returns the update to have the other
+    /// members import.
+    pub fn community_demote(&self, community: &str, member: &str) -> Result<TokenInfo, NodeError> {
+        let now = self.clock.now();
+        let mut state = self.state();
+        let community = Self::community_mut(&mut state, community)?;
+        let target = resolve_member(community.roster(now).into_iter().map(|(id, _)| id), member)?;
+        let demotion = community.demote(&self.identity, target, now)?;
+        let token = tokens::encode(Kind::Roster, &vec![CommunityUpdate::Demotion(demotion)])?;
         self.persist(state)?;
         Ok(TokenInfo {
             token,
@@ -990,9 +1036,12 @@ impl Node {
         };
         let plain = aead::open(key, &sealed, STATE_AAD)
             .map_err(|_| NodeError::Corrupted("local state unreadable or tampered with".into()))?;
-        // Current format first; failing that, the previous format, migrated.
-        canonical::decode::<State>(&plain)
-            .or_else(|_| canonical::decode::<StateV1>(&plain).map(State::from))
+        // The format is positional: an older layout is recognized by using exactly all the bytes
+        // (read as the current one it would be misread), then migrated; otherwise the current one.
+        canonical::decode_exact::<StateV2>(&plain)
+            .map(State::from)
+            .or_else(|_| canonical::decode_exact::<StateV1>(&plain).map(State::from))
+            .or_else(|_| canonical::decode::<State>(&plain))
             .map_err(|_| NodeError::Corrupted("invalid local state".into()))
     }
 }

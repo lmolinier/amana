@@ -323,6 +323,94 @@ fn the_founder_promotes_a_member_who_then_administers() {
 }
 
 #[test]
+fn the_founder_demotes_an_administrator_and_always_remains_one() {
+    let (alice, mut bob, carol) = (Person::new(), Person::new(), Person::new());
+    alice.node().found_community("Family").unwrap();
+    join_family(&alice, &bob);
+    // A promotion in the second of the admission is dated the next one: let it be now.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let promotion = alice
+        .node()
+        .community_promote("Family", &bob.id()[..8])
+        .unwrap();
+    bob.node()
+        .community_import("Family", &promotion.token)
+        .unwrap();
+    // Bob, an administrator, admits Carol.
+    let invite = bob.node().community_invite("Family", 3600).unwrap();
+    let started = carol.node().community_join(&invite.token).unwrap();
+    let welcome = bob
+        .node()
+        .community_admit("Family", &started.token, &carol.fingerprint())
+        .unwrap();
+    carol.node().community_accept(&welcome.token).unwrap();
+
+    // The founder is always an administrator; a member who is not one cannot be demoted.
+    let err = alice
+        .node()
+        .community_demote("Family", &alice.id()[..8])
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            NodeError::Community(CommunityError::CannotDemoteFounder)
+        ),
+        "{err}"
+    );
+    assert!(matches!(
+        alice.node().community_demote("Family", "00000000"),
+        Err(NodeError::Invalid(_))
+    ));
+    // Only the founder demotes.
+    let err = bob
+        .node()
+        .community_demote("Family", &bob.id()[..8])
+        .unwrap_err();
+    assert!(
+        matches!(err, NodeError::Community(CommunityError::NotFounder)),
+        "{err}"
+    );
+
+    let demotion = alice
+        .node()
+        .community_demote("Family", &bob.id()[..8])
+        .unwrap();
+    let members = alice.node().community_members("Family").unwrap();
+    let role = |p: &Person| {
+        members
+            .iter()
+            .find(|m| m.member_id == p.id())
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(role(&bob).role, "member");
+    assert_eq!(role(&alice).role, "admin");
+    assert!(role(&alice).is_founder && !role(&bob).is_founder);
+    assert!(matches!(
+        alice.node().community_demote("Family", &bob.id()[..8]),
+        Err(NodeError::Community(CommunityError::NotAnAdmin))
+    ));
+
+    // Bob imports it (and keeps it after a restart): he cannot invite any more.
+    let report = bob
+        .node()
+        .community_import("Family", &demotion.token)
+        .unwrap();
+    assert_eq!((report.applied, report.rejected), (1, 0));
+    bob.restart();
+    assert_eq!(bob.node().communities()[0].my_role, "member");
+    assert!(bob.node().community_invite("Family", 3600).is_err());
+    // Carol, admitted while he was an administrator, remains a member for everyone.
+    let export = alice.node().community_export("Family").unwrap();
+    let report = carol
+        .node()
+        .community_import("Family", &export.token)
+        .unwrap();
+    assert_eq!(report.rejected, 0);
+    assert_eq!(carol.node().communities()[0].my_role, "member");
+}
+
+#[test]
 fn removal_arguments_are_validated() {
     let (alice, bob) = (Person::new(), Person::new());
     alice.node().found_community("Family").unwrap();

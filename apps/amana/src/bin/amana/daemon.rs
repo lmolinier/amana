@@ -469,6 +469,12 @@ pub(crate) fn to_request(command: &Command) -> Request {
                 member: member.clone(),
             }
         }
+        Command::Community(CommunityCommand::Demote { community, member }) => {
+            Request::CommunityDemote {
+                community: community.clone(),
+                member: member.clone(),
+            }
+        }
         Command::Community(CommunityCommand::Remove { community, member }) => {
             Request::CommunityRemove {
                 community: community.clone(),

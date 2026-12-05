@@ -9,6 +9,7 @@ use crate::CommunityError;
 
 pub(crate) const CTX_MEMBERSHIP: &str = "amana/v1/membership-cert";
 pub(crate) const CTX_REVOCATION: &str = "amana/v1/membership-revocation";
+pub(crate) const CTX_DEMOTION: &str = "amana/v1/admin-demotion";
 pub(crate) const CTX_JOIN: &str = "amana/v1/join-request";
 const MAX_NAME_LEN: usize = 64;
 
@@ -163,6 +164,50 @@ impl Revocation {
         self.body
             .issuer
             .verify(CTX_REVOCATION, &bytes, &self.signature)
+            .map_err(|_| CommunityError::InvalidSignature)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DemotionBody {
+    pub community: CommunityId,
+    pub member: MemberId,
+    pub demoted_at: Timestamp,
+    pub issuer: MemberId,
+}
+
+/// An administrator becomes an ordinary member again (signed by the founder). Unlike a
+/// revocation the member stays in the community; like a revocation it takes effect from its date:
+/// what the administrator did before stays valid.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Demotion {
+    pub body: DemotionBody,
+    pub signature: Signature,
+}
+
+impl Demotion {
+    pub(crate) fn issue(
+        issuer: &MemberIdentity,
+        community: CommunityId,
+        member: MemberId,
+        now: Timestamp,
+    ) -> Result<Self, CommunityError> {
+        let body = DemotionBody {
+            community,
+            member,
+            demoted_at: now,
+            issuer: issuer.id(),
+        };
+        let bytes = canonical::encode(&body).map_err(|_| CommunityError::Encoding)?;
+        let signature = issuer.sign(CTX_DEMOTION, &bytes);
+        Ok(Self { body, signature })
+    }
+
+    pub fn verify_signature(&self) -> Result<(), CommunityError> {
+        let bytes = canonical::encode(&self.body).map_err(|_| CommunityError::Encoding)?;
+        self.body
+            .issuer
+            .verify(CTX_DEMOTION, &bytes, &self.signature)
             .map_err(|_| CommunityError::InvalidSignature)
     }
 }

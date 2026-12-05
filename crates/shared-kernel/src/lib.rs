@@ -85,6 +85,17 @@ pub mod canonical {
     pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CanonicalError> {
         Ok(postcard::from_bytes(bytes)?)
     }
+
+    /// Like [`decode`], but the whole input must be used. The format is positional, so this is
+    /// how a stored value written in an older layout is told from one in the current layout.
+    pub fn decode_exact<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, CanonicalError> {
+        let (value, rest) = postcard::take_from_bytes(bytes)?;
+        if rest.is_empty() {
+            Ok(value)
+        } else {
+            Err(postcard::Error::DeserializeBadEncoding.into())
+        }
+    }
 }
 
 #[cfg(test)]

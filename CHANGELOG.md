@@ -7,6 +7,12 @@
 - **An administrator can be appointed**: `amana community promote <community> <member>` (and
   *Make admin* in the web interface), reserved to the founder, prints the update the other members
   import. The library existed; nothing exposed it.
+- **An administrator can be demoted**: `amana community demote <community> <member>` (and *Remove
+  admin* in the web interface), reserved to the founder, who is always an administrator (a
+  community never has none). The member stays; from the date of the demotion they can no longer
+  invite, admit or remove, and what they did before stays valid. Like promotions and removals, the
+  update is imported by the other members. Rosters that hold a demotion are not understood by a
+  node of an older version, and the stored state is migrated on first reading.
 - **Deleting a space deletes everything**: `amana space delete <space> --confirm <space>` (and
   *Delete space* in the web interface) removes the space, its versions and its data here, then at
   every reachable host (its versions and chunks, through a new `DropSpace` request, appended to the

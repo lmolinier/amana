@@ -114,6 +114,11 @@ pub enum Request {
         community: String,
         member: String,
     },
+    /// Makes an administrator an ordinary member again (the founder only).
+    CommunityDemote {
+        community: String,
+        member: String,
+    },
     /// Leaves a community: it disappears from this node.
     CommunityLeave {
         community: String,
@@ -471,6 +476,9 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
         },
         Request::CommunityPromote { community, member } => {
             Reply::Token(node.community_promote(&community, &member)?)
+        }
+        Request::CommunityDemote { community, member } => {
+            Reply::Token(node.community_demote(&community, &member)?)
         }
         Request::CommunityRemove { community, member } => {
             Reply::Token(node.community_remove(&community, &member)?)
