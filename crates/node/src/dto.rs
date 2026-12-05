@@ -218,6 +218,46 @@ pub struct NetInfo {
     #[serde(default)]
     pub directory: Option<DirectoryStatus>,
     pub peers: Vec<PeerInfo>,
+    /// State of the connection to the relay: connected, or why not (refused token, unreachable).
+    #[serde(default)]
+    pub relays: Vec<RelayDebug>,
+    /// Devices that connected to the control channel (phones, command lines), newest first, with
+    /// the path each one really uses. The paths come from the transport, so they are right behind
+    /// a reverse proxy, which only shows its own address.
+    #[serde(default)]
+    pub clients: Vec<ClientDebug>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RelayDebug {
+    pub url: String,
+    pub connected: bool,
+    pub error: Option<String>,
+    /// The relay refused this node: the reason it gave.
+    pub denied: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathDebug {
+    pub selected: bool,
+    /// `direct` or `relay`.
+    pub kind: String,
+    /// `ip:port`, or the relay's URL.
+    pub addr: String,
+    pub rtt_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientDebug {
+    pub device: String,
+    /// Unix seconds.
+    pub since: u64,
+    /// `None`: still connected.
+    pub ended: Option<u64>,
+    /// Was the device's key accepted? `false` explains a client that connects but gets nothing.
+    pub authorized: bool,
+    pub requests: u64,
+    pub paths: Vec<PathDebug>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

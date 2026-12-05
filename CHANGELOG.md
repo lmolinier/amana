@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.3 — 2026-12-05
+
+#### Added
+
+- **Connection diagnostics, in the app and in the daemon.** The Android settings have a
+  "Connection diagnostics" card: the network the phone is on, the addresses and relay in the
+  node's ticket, the relay the app uses and whether it accepts it, the path taken (direct address
+  or relay, with its round-trip time) and the last connections, including those of the photo
+  backup in the background. The daemon keeps, for each control connection (phones, command lines),
+  the path the transport really uses, how many requests it made and whether its key was accepted
+  (a refusal used to be logged at debug level only); `amana net info` prints them, and the state
+  of the link to the relay (connected, refused with the reason, or the last error). The paths come
+  from the transport, so they are right behind a reverse proxy, which only shows its own address.
+
 ## 0.8.2 — 2026-12-05
 
 #### Added

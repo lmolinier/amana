@@ -204,6 +204,108 @@ impl From<RelayConfig> for RelaySettings {
     }
 }
 
+/// One path of a connection.
+#[derive(uniffi::Record)]
+pub struct PathReport {
+    pub selected: bool,
+    /// `direct` or `relay`.
+    pub kind: String,
+    /// `ip:port`, or the relay's URL.
+    pub addr: String,
+    pub rtt_ms: u64,
+}
+
+#[derive(uniffi::Record)]
+pub struct RelayReport {
+    pub url: String,
+    pub connected: bool,
+    pub error: Option<String>,
+    /// The relay refused this device: why (wrong or missing token).
+    pub denied: Option<String>,
+}
+
+/// Everything a connection attempt found out, for the app's diagnostic screen.
+#[derive(uniffi::Record)]
+pub struct Diagnosis {
+    pub node_device: String,
+    /// Direct addresses in the ticket.
+    pub node_addresses: Vec<String>,
+    /// Relay URLs in the ticket.
+    pub node_relays: Vec<String>,
+    /// The relay the app used (none: direct only).
+    pub own_relay: Option<String>,
+    pub relays: Vec<RelayReport>,
+    pub paths: Vec<PathReport>,
+    pub reached: bool,
+    pub error: Option<String>,
+    pub elapsed_ms: u64,
+}
+
+fn path_report(p: amana_client::PathInfo) -> PathReport {
+    PathReport {
+        selected: p.selected,
+        kind: match p.kind {
+            amana_client::PathKind::Direct => "direct",
+            amana_client::PathKind::Relay => "relay",
+            amana_client::PathKind::Unknown => "other",
+        }
+        .into(),
+        addr: p.addr,
+        rtt_ms: p.rtt.as_millis() as u64,
+    }
+}
+
+/// Tries to reach the node and says what happened, instead of failing: the ticket's addresses,
+/// the relay used and how it answered, the path taken. Never raises: an unreachable node is the
+/// very thing it is there to explain.
+#[uniffi::export]
+pub fn diagnose(ticket: String, key_path: String, relay: Option<RelayConfig>) -> Diagnosis {
+    let failed = |message: String| Diagnosis {
+        node_device: String::new(),
+        node_addresses: vec![],
+        node_relays: vec![],
+        own_relay: None,
+        relays: vec![],
+        paths: vec![],
+        reached: false,
+        error: Some(message),
+        elapsed_ms: 0,
+    };
+    let key = match ClientKey::load_or_create(Path::new(&key_path)) {
+        Ok(key) => key,
+        Err(e) => return failed(e.to_string()),
+    };
+    let options = ClientOptions {
+        relay: relay.map(Into::into),
+    };
+    match Client::new(&ticket, &key, options) {
+        Err(e) => failed(e.to_string()),
+        Ok(client) => {
+            let d = client.diagnose();
+            Diagnosis {
+                node_device: d.node_device,
+                node_addresses: d.node_addresses,
+                node_relays: d.node_relays,
+                own_relay: d.own_relay,
+                relays: d
+                    .relay_states
+                    .into_iter()
+                    .map(|r| RelayReport {
+                        url: r.url,
+                        connected: r.connected,
+                        error: r.error,
+                        denied: r.denied,
+                    })
+                    .collect(),
+                paths: d.paths.into_iter().map(path_report).collect(),
+                reached: d.reached,
+                error: d.error,
+                elapsed_ms: d.elapsed_ms,
+            }
+        }
+    }
+}
+
 #[derive(uniffi::Object)]
 pub struct AmanaClient {
     inner: Client,
@@ -224,6 +326,12 @@ impl AmanaClient {
         };
         let inner = Client::connect(&ticket, &key, options)?;
         Ok(Arc::new(Self { inner }))
+    }
+
+    /// The paths of the connection with the node: the selected one is in use (a direct address,
+    /// or the relay).
+    pub fn paths(&self) -> Vec<PathReport> {
+        self.inner.paths().into_iter().map(path_report).collect()
     }
 
     /// The relay of the node, if it has one and this device may use it. Asked while connected

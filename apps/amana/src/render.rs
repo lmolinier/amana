@@ -224,6 +224,15 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                 Some(r) => o!(out, "Relay:     {r}"),
                 None => o!(out, "Relay:     none (direct links only)"),
             }
+            for r in &n.relays {
+                let state = match (r.connected, r.denied.as_deref(), r.error.as_deref()) {
+                    (true, _, _) => "connected".to_string(),
+                    (false, Some(why), _) => format!("REFUSED by the relay ({why})"),
+                    (false, None, Some(e)) => format!("NOT connected ({e})"),
+                    (false, None, None) => "not connected yet".to_string(),
+                };
+                o!(out, "Relay link: {} — {state}", r.url);
+            }
             match &n.rendezvous {
                 Some(r) => {
                     let state = match (&r.last_error, r.last_published) {
@@ -268,6 +277,43 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                         (true, None) => "connected".to_string(),
                     },
                     if p.can_host { ", hosts" } else { "" }
+                );
+            }
+            for c in n.clients.iter().take(10) {
+                let when = match c.ended {
+                    None => format!("connected since {}", format_utc(c.since)),
+                    Some(t) => format!("seen {}, closed {}", format_utc(c.since), format_utc(t)),
+                };
+                let paths = c
+                    .paths
+                    .iter()
+                    .map(|p| {
+                        format!(
+                            "{} {} {} ms{}",
+                            p.kind,
+                            p.addr,
+                            p.rtt_ms,
+                            if p.selected { " *" } else { "" }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                o!(
+                    out,
+                    "Client:    {}  {}, {} request(s){}{}",
+                    &c.device[..16],
+                    when,
+                    c.requests,
+                    if c.authorized {
+                        ""
+                    } else {
+                        ", REFUSED (key not authorized)"
+                    },
+                    if paths.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" — {paths}")
+                    }
                 );
             }
             o!(

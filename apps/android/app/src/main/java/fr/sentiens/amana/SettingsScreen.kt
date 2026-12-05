@@ -137,6 +137,26 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             status.apply { setPadding(0, ctx.dp(8), 0, 0) },
         ), gap())
 
+        // --- Connection diagnostics ---
+        val report = ctx.text("", 12f, R.color.muted).apply { setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE }
+        val test = ctx.pill("Test the connection", true) {
+            report.text = "Connecting… (up to a minute)"
+            thread {
+                val text = runCatching { Config.diagnosis(ctx) }.getOrElse { "Failed: ${it.message}" }
+                ctx.runOnUiThread { report.text = text }
+            }
+        }
+        val copyReport = ctx.pill("Copy") {
+            (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("amana diagnostics", report.text))
+            ctx.toast("Copied")
+        }
+        column.addView(ctx.card(
+            title("Connection diagnostics"),
+            note("Which network the phone is on, where the node is looked for (addresses, relay), whether the relay accepts the app, and the path taken. The last connections, including those of the photo backup, are listed."),
+            LinearLayout(ctx).apply { addView(test); addView(copyReport, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = ctx.dp(8) }) },
+            report.apply { setPadding(0, ctx.dp(10), 0, 0) },
+        ), gap())
+
         // --- Photo backup ---
         val enabled = Switch(ctx).apply { text = "Back up photos automatically"; isChecked = photos.enabled; setTextColor(ctx.col(R.color.text)); textSize = 15f }
         val space = ctx.field("Space", photos.space)
