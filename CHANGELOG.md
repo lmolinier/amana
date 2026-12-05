@@ -4,6 +4,10 @@
 
 #### Added
 
+- **Android: follow the photo backup** (new *Backup* tab): the pass that is running (file, count,
+  amount uploaded), what waits for the next one, and the history of the passes (uploaded, already
+  on the node, skipped, failed and why, what started each, how long, how much), with the files of
+  each. Repeated identical failures are one line.
 - **An administrator can be appointed**: `amana community promote <community> <member>` (and
   *Make admin* in the web interface), reserved to the founder, prints the update the other members
   import. The library existed; nothing exposed it.

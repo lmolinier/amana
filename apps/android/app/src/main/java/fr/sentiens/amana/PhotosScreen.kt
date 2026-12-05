@@ -109,14 +109,14 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
 
         when {
             Config.loadTicket(ctx) == null -> column.addView(ctx.empty(R.drawable.ic_image, "No node yet", "Paste your node's ticket in Settings to see your photos.",
-                ctx.pill("Open Settings", true) { act.show(2) }))
+                ctx.pill("Open Settings", true) { act.show(MainActivity.SETTINGS) }))
             error != null -> column.addView(ctx.empty(R.drawable.ic_info, "Cannot reach the node", error!!, ctx.pill("Try again", true) { load(true) }))
             !loaded -> column.addView(ctx.muted("Loading…").apply { setPadding(ctx.dp(20), ctx.dp(20), 0, 0) })
             space == null -> column.addView(ctx.empty(R.drawable.ic_image, "No space yet", "Create a space in Files, or turn on photo backup in Settings."))
             view == "albums" && albums.isEmpty() -> column.addView(ctx.empty(R.drawable.ic_album, "No album yet", "Albums group pictures without moving them.",
                 ctx.pill("New album", true) { newAlbum() }))
             view == null && photos.isEmpty() -> column.addView(ctx.empty(R.drawable.ic_image, "No pictures yet", "Turn on photo backup in Settings, or add pictures to this space.",
-                ctx.pill("Photo backup", true) { act.show(2) }))
+                ctx.pill("Photo backup", true) { act.show(MainActivity.SETTINGS) }))
             else -> { buildItems(); column.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f)) }
         }
     }

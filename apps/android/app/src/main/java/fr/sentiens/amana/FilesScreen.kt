@@ -86,7 +86,7 @@ class FilesScreen(act: MainActivity) : Screen(act) {
 
         when {
             Config.loadTicket(ctx) == null -> column.addView(ctx.empty(R.drawable.ic_folder, "No node yet", "Paste your node's ticket in Settings to see your files.",
-                ctx.pill("Open Settings", true) { act.show(2) }))
+                ctx.pill("Open Settings", true) { act.show(MainActivity.SETTINGS) }))
             error != null -> column.addView(ctx.empty(R.drawable.ic_info, "Cannot reach the node", error!!,
                 ctx.pill("Try again", true) { load(true) }))
             space == null -> column.addView(if (loading) ctx.muted("Loading…").apply { setPadding(ctx.dp(20), ctx.dp(20), 0, 0) }

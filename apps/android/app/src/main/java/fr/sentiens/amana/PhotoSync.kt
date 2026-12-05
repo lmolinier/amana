@@ -80,7 +80,8 @@ object PhotoSync {
         }
         wm.enqueueUniquePeriodicWork(
             PERIODIC, ExistingPeriodicWorkPolicy.UPDATE,
-            PeriodicWorkRequestBuilder<PhotoWorker>(1, TimeUnit.HOURS).setConstraints(constraints(s)).build(),
+            PeriodicWorkRequestBuilder<PhotoWorker>(1, TimeUnit.HOURS)
+                .setConstraints(constraints(s)).setInputData(trigger(SCHEDULED)).build(),
         )
         watchForNewMedia(c)
     }
@@ -97,6 +98,7 @@ object PhotoSync {
             ON_NEW, ExistingWorkPolicy.REPLACE,
             OneTimeWorkRequestBuilder<PhotoWorker>()
                 .setConstraints(builder.build())
+                .setInputData(trigger(NEW_PHOTOS))
                 .build(),
         )
     }
@@ -104,8 +106,53 @@ object PhotoSync {
     /** One pass now (the button), on top of the scheduled ones. */
     fun runNow(c: Context) {
         WorkManager.getInstance(c).enqueue(
-            OneTimeWorkRequestBuilder<PhotoWorker>().setConstraints(constraints(PhotoSettings(c))).build(),
+            OneTimeWorkRequestBuilder<PhotoWorker>()
+                .setConstraints(constraints(PhotoSettings(c))).setInputData(trigger(MANUAL)).build(),
         )
+    }
+
+    /** What started a pass, as the history shows it. */
+    const val SCHEDULED = "scheduled"
+    const val NEW_PHOTOS = "new photos"
+    const val MANUAL = "manual"
+    internal const val TRIGGER = "trigger"
+    private fun trigger(what: String) = androidx.work.Data.Builder().putString(TRIGGER, what).build()
+
+    /** The photos and videos of the phone, past the progress mark: those a pass has yet to look at. */
+    internal fun query(c: Context, settings: PhotoSettings, collection: String, base: Uri): List<PhotoWorker.Item> {
+        val (markAdded, markId) = settings.mark(collection)
+        val projection = arrayOf(
+            MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
+        )
+        val items = ArrayList<PhotoWorker.Item>()
+        c.contentResolver.query(
+            base, projection,
+            "${MediaStore.MediaColumns.DATE_ADDED} > ? OR (${MediaStore.MediaColumns.DATE_ADDED} = ? AND ${MediaStore.MediaColumns._ID} > ?)",
+            arrayOf("$markAdded", "$markAdded", "$markId"),
+            "${MediaStore.MediaColumns.DATE_ADDED} ASC, ${MediaStore.MediaColumns._ID} ASC",
+        )?.use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(0)
+                val added = cursor.getLong(1)
+                val taken = cursor.getLong(4).takeIf { it > 0 } ?: (added * 1000)
+                items += PhotoWorker.Item(
+                    id, added, cursor.getString(2) ?: "$id", cursor.getLong(3), taken,
+                    cursor.getString(5) ?: "Other", android.content.ContentUris.withAppendedId(base, id),
+                )
+            }
+        }
+        return items
+    }
+
+    /** How many files wait for the next pass; -1 when the phone's photos cannot be read (no permission). */
+    fun pending(c: Context): Int {
+        if (!hasPermission(c)) return -1
+        val s = PhotoSettings(c)
+        return try {
+            query(c, s, "images", MediaStore.Images.Media.EXTERNAL_CONTENT_URI).size +
+                if (s.videos) query(c, s, "video", MediaStore.Video.Media.EXTERNAL_CONTENT_URI).size else 0
+        } catch (_: SecurityException) { -1 }
     }
 }
 
@@ -116,32 +163,88 @@ object PhotoSync {
  * A file the node already has at that path with the same size counts as done, so reinstalling
  * the app or resetting its progress never uploads a photo twice; a different file with the same
  * name keeps both (`name_<id>.jpg`).
+ *
+ * What it is doing is published in [SyncProgress] while it runs, and what it did is kept in
+ * [SyncLog] when it ends.
  */
 class PhotoWorker(private val context: Context, params: WorkerParameters) : Worker(context, params) {
+    class Item(val id: Long, val added: Long, val name: String, val size: Long, val taken: Long, val album: String, val uri: Uri)
+
+    private val trigger = inputData.getString(PhotoSync.TRIGGER) ?: PhotoSync.SCHEDULED
+    private val started = System.currentTimeMillis()
+    private var total = 0
+    private var done = 0
+    private var uploaded = 0
+    private var present = 0
     /** Files left out in this pass because each could not be read or was refused for itself. */
     private var skipped = 0
+    private var bytes = 0L
+    private var current = ""
+    private var lastPublished = 0L
+    private val files = ArrayList<SyncFile>()
+    private var filesCut = 0
 
-    private class Item(val id: Long, val added: Long, val name: String, val size: Long, val taken: Long, val album: String, val uri: Uri)
+    private fun note(file: SyncFile) {
+        if (files.size < SyncLog.MAX_FILES) files += file else filesCut++
+    }
+
+    /** Tells the screens where the pass is; at most a few times a second, unless forced. */
+    private fun publish(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastPublished < 250) return
+        lastPublished = now
+        SyncProgress.update(SyncProgress.State(trigger, started, total, done, uploaded, bytes, current))
+    }
 
     override fun doWork(): Result {
         val settings = PhotoSettings(context)
         if (!settings.enabled || !PhotoSync.hasPermission(context)) return Result.success()
+        var outcome = SyncRun.DONE
+        var message = ""
         return try {
+            publish(force = true)
             val node = Config.connect(context)
             ensureSpace(node, settings.space)
-            var sent = 0
-            sent += pass(node, settings, "images", MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-            if (settings.videos) sent += pass(node, settings, "video", MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-            settings.lastRun = "${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())}: $sent uploaded" +
-                if (skipped > 0) ", $skipped skipped" else ""
+            val images = PhotoSync.query(context, settings, "images", MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
+            val videos = if (settings.videos) PhotoSync.query(context, settings, "video", MediaStore.Video.Media.EXTERNAL_CONTENT_URI) else emptyList()
+            total = images.size + videos.size
+            publish(force = true)
+            upload(node, settings, "images", images)
+            upload(node, settings, "video", videos)
+            if (isStopped) outcome = SyncRun.STOPPED
+            settings.lastRun = "${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())}: " +
+                (if (total == 0) "nothing new" else "$uploaded uploaded") +
+                (if (skipped > 0) ", $skipped skipped" else "")
             Result.success()
         } catch (e: AmanaException.Network) {
+            outcome = SyncRun.WAITING; message = e.message ?: "the node cannot be reached"
+            failed(message)
             settings.lastRun = "waiting for the node: ${e.message}"; Result.retry()
         } catch (e: Exception) {
+            outcome = SyncRun.FAILED; message = e.message ?: e.javaClass.simpleName
+            failed(message)
             settings.lastRun = "failed: ${e.message}"; Result.retry()
         } finally {
+            record(outcome, message)
+            SyncProgress.update(null)
             // The content trigger is single-shot: arm it again.
             if (settings.enabled) PhotoSync.watchForNewMedia(context)
+        }
+    }
+
+    /** The file the pass stopped on, if it stopped on one. */
+    private fun failed(message: String) {
+        if (current.isNotEmpty()) note(SyncFile(current, SyncFile.FAILED, 0, message))
+    }
+
+    /** Keeps the pass in the history, unless it had nothing to do and nothing to report. */
+    private fun record(outcome: String, message: String) {
+        if (outcome == SyncRun.DONE && uploaded == 0 && present == 0 && skipped == 0) return
+        runCatching {
+            SyncLog.add(
+                context,
+                SyncRun(started, System.currentTimeMillis(), trigger, uploaded, present, skipped, bytes, outcome, message, files, filesCut),
+            )
         }
     }
 
@@ -149,59 +252,49 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         if (node.spaces().none { it.name == name }) node.createSpace(name)
     }
 
-    private fun pass(node: AmanaClient, settings: PhotoSettings, collection: String, base: Uri): Int {
-        val (markAdded, markId) = settings.mark(collection)
-        val projection = arrayOf(
-            MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DISPLAY_NAME,
-            MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
-        )
-        val items = ArrayList<Item>()
-        context.contentResolver.query(
-            base, projection,
-            "${MediaStore.MediaColumns.DATE_ADDED} > ? OR (${MediaStore.MediaColumns.DATE_ADDED} = ? AND ${MediaStore.MediaColumns._ID} > ?)",
-            arrayOf("$markAdded", "$markAdded", "$markId"),
-            "${MediaStore.MediaColumns.DATE_ADDED} ASC, ${MediaStore.MediaColumns._ID} ASC",
-        )?.use { c ->
-            while (c.moveToNext()) {
-                val id = c.getLong(0)
-                val added = c.getLong(1)
-                val taken = c.getLong(4).takeIf { it > 0 } ?: (added * 1000)
-                items += Item(id, added, c.getString(2) ?: "$id", c.getLong(3), taken, c.getString(5) ?: "Other", android.content.ContentUris.withAppendedId(base, id))
-            }
-        }
-
+    private fun upload(node: AmanaClient, settings: PhotoSettings, collection: String, items: List<Item>) {
         val known = HashMap<String, Map<String, Long>>() // folder -> name -> size, listed once per pass
         val month = SimpleDateFormat("yyyy/MM", Locale.US).apply { timeZone = TimeZone.getDefault() }
-        var sent = 0
         for (item in items) {
             if (isStopped) break
             val folder = "${clean(item.album)}/${month.format(Date(item.taken))}"
+            current = "$folder/${clean(item.name)}"
+            publish()
             val there = known.getOrPut(folder) { listing(node, settings.space, folder) }
             var name = clean(item.name)
             val existing = there[name]
             if (existing != null && existing == item.size) {
-                settings.setMark(collection, item.added, item.id); continue // already on the node
+                settings.setMark(collection, item.added, item.id) // already on the node
+                present++; done++; continue
             }
             if (existing != null) name = name.substringBeforeLast('.') + "_${item.id}" + name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+            current = "$folder/$name"
+            publish(force = true) // the upload may take a while: say which file it is
 
             val temp = File.createTempFile("photo", null, context.cacheDir)
             try {
-                val input = context.contentResolver.openInputStream(item.uri) ?: continue // gone since the query
+                val input = context.contentResolver.openInputStream(item.uri)
+                if (input == null) { done++; continue } // gone since the query
                 input.use { src -> temp.outputStream().use { src.copyTo(it) } }
                 node.upload(settings.space, "$folder/$name", temp.path)
                 known[folder] = there + (name to temp.length())
-                sent++
+                uploaded++
+                bytes += temp.length()
+                note(SyncFile(current, SyncFile.UPLOADED, temp.length(), ""))
             } catch (e: java.io.IOException) {
                 skipped++ // this file cannot be read here: leave it, and carry on with the others
+                note(SyncFile(current, SyncFile.SKIPPED, item.size, "cannot be read on this phone: ${e.message ?: "I/O error"}"))
             } catch (e: SecurityException) {
                 skipped++
+                note(SyncFile(current, SyncFile.SKIPPED, item.size, "not allowed to read it"))
             } finally { temp.delete() }
             // What the node says (network, not authorized, quota) leaves the pass and the mark as
             // they are: it is retried later. A file that cannot be read on the phone does not hold
             // back all that follows.
             settings.setMark(collection, item.added, item.id)
+            done++
+            publish()
         }
-        return sent
     }
 
     private fun listing(node: AmanaClient, space: String, folder: String): Map<String, Long> =

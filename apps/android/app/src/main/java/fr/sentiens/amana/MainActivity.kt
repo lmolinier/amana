@@ -10,7 +10,7 @@ import android.widget.LinearLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
-/** Files, Photos and Settings, in the look of the web interface. */
+/** Files, Photos, Backup and Settings, in the look of the web interface. */
 class MainActivity : Activity() {
     private lateinit var screens: List<Screen>
     private lateinit var tabs: List<LinearLayout>
@@ -21,8 +21,11 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        screens = listOf(FilesScreen(this), PhotosScreen(this), SettingsScreen(this))
-        val labels = listOf("Files" to R.drawable.ic_folder, "Photos" to R.drawable.ic_image, "Settings" to R.drawable.ic_settings)
+        screens = listOf(FilesScreen(this), PhotosScreen(this), SyncScreen(this), SettingsScreen(this))
+        val labels = listOf(
+            "Files" to R.drawable.ic_folder, "Photos" to R.drawable.ic_image,
+            "Backup" to R.drawable.ic_sync, "Settings" to R.drawable.ic_settings,
+        )
 
         val bar = LinearLayout(this).apply {
             background = shape(col(R.color.panel), 0)
@@ -52,11 +55,12 @@ class MainActivity : Activity() {
             WindowInsetsCompat.CONSUMED
         }
         setContentView(root)
-        show(if (Config.loadTicket(this) == null) 2 else savedInstanceState?.getInt("tab", 0) ?: 0)
+        show(if (Config.loadTicket(this) == null) SETTINGS else savedInstanceState?.getInt("tab", 0) ?: 0)
     }
 
     fun show(i: Int) {
         if (i == current) { screens[i].onShow(); return }
+        if (current >= 0) screens[current].onHide()
         current = i
         content.removeAllViews()
         content.addView(screens[i].root, FrameLayout.LayoutParams(-1, -1))
@@ -69,8 +73,14 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        screens.forEach { it.onHide() }
         viewer?.dismiss()
         super.onDestroy()
+    }
+
+    companion object {
+        /** Index of the Settings tab, where the connection is made. */
+        const val SETTINGS = 3
     }
 
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putInt("tab", current) }

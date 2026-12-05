@@ -10,6 +10,8 @@ abstract class Screen(val act: MainActivity) {
     abstract val root: View
     /** The tab was opened (again). */
     open fun onShow() {}
+    /** The tab was left, or the activity is going away. */
+    open fun onHide() {}
     /** Back was pressed: true if the screen used it (to go up a folder, close a selection…). */
     open fun onBack(): Boolean = false
     open fun onResult(code: Int, result: Int, data: Intent?) {}

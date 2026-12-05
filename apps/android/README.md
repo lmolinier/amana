@@ -1,7 +1,7 @@
 # Amana for Android: your files and photos, the node in the Files app, and photo backup
 
 - **The app** has the look of the web interface (warm ivory and terracotta, light and dark) and
-  three tabs:
+  four tabs:
   - **Files**: browse the spaces and folders, open a file in the app of your choice, upload,
     rename, delete, make folders and spaces.
   - **Photos**: the pictures of a space by month, shown with the thumbnails the node keeps in
@@ -9,6 +9,15 @@
     date taken, camera, exposure), and **albums**, kept in the same files as the web interface
     (`.albums/`): create, add and remove pictures, rename, delete. Pictures backed up from the
     phone appear there.
+  - **Backup**: the photo backup at a glance. While a pass runs: the file it is on, how many of
+    how many, what has been uploaded and how much. Otherwise: what waits for the next pass, and
+    when the last one ran (or why it failed: the node cannot be reached, a file cannot be read).
+    Below, the **history** of the passes, newest first: what each uploaded, found already on the
+    node, or skipped, what started it (schedule, a new photo, you), how long it took and how much
+    it sent. A tap lists the files of a pass and the reason for each that was left out. Passes
+    that failed in the same way one after the other (the system retries them) are one line with a
+    number of attempts; passes with nothing to do are not kept. The last 100 passes (and up to 100
+    files each) are kept in the app's private storage; *Clear* forgets the list, never the photos.
   - **Settings**: the node's ticket, this phone's key, photo backup.
 - **A documents provider**: each Amana space is a folder in the system file picker and the Files
   app (like OneDrive or Nextcloud there). Files are downloaded from the swarm when opened, and
@@ -55,7 +64,10 @@ It needs the Android SDK and NDK (Android Studio installs both); `local.properti
 
 On an Android 14 (arm64) emulator against a node on the same network: connection, first backup
 (3 photos), nothing uploaded twice after resetting the progress, a new photo uploaded by itself
-within seconds. **Not tested**: a physical phone, the Files app screens (document provider
+within seconds. The Backup tab (progress, status, history and its merging of repeated failures) was checked on
+the emulator with a seeded history and with real passes that failed (wrong ticket, then a node
+whose transfers timed out in that setup): a pass that completes while the screen is open was
+**not** watched to the end. **Not tested**: a physical phone, the Files app screens (document provider
 calls), large videos (a pass stopped by the system resumes where it left off), Android's
 "selected photos only" access (the backup then sees only those).
 
