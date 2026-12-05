@@ -2,24 +2,24 @@
 class Amana < Formula
   desc "Self-hosted, end-to-end encrypted file store shared by a community"
   homepage "https://github.com/lmolinier/amana"
-  version "0.7.0"
+  version "0.8.0"
   license "AGPL-3.0-or-later"
 
   on_macos do
     on_arm do
-      url "https://github.com/lmolinier/amana/releases/download/v0.7.0/amana-v0.7.0-aarch64-apple-darwin.tar.gz"
-      sha256 "ee9b10936aa05b824d8309a0eedc62e65cd728205fef3806868f2832cb85129e"
+      url "https://github.com/lmolinier/amana/releases/download/v0.8.0/amana-v0.8.0-aarch64-apple-darwin.tar.gz"
+      sha256 "5edffeff6d5a29be07747f9775578bea38b4650e54f13931dbfc7fb4f6fa9374"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/lmolinier/amana/releases/download/v0.7.0/amana-v0.7.0-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "81974c013aa2a80d359d04f3e36fb2b2a4b2de868ba119ea7ca61e2756fb4f9f"
+      url "https://github.com/lmolinier/amana/releases/download/v0.8.0/amana-v0.8.0-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "b9f29b5d42223fb1401b1ff513667ff29796ba64bdaa96c98a87a76ce2b53dbc"
     end
     on_intel do
-      url "https://github.com/lmolinier/amana/releases/download/v0.7.0/amana-v0.7.0-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "579edfd17a9e50867d02c52c75f21c1ce24936b08f34a2b5562702f5611e4f26"
+      url "https://github.com/lmolinier/amana/releases/download/v0.8.0/amana-v0.8.0-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "8c7e9359736711ecf9ab0238524bbe0603d6f91180066e1981269e80be2041d0"
     end
   end
 
