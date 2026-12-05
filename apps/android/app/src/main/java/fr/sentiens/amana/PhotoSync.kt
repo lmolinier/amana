@@ -146,14 +146,50 @@ object PhotoSync {
     }
 
     /** How many files wait for the next pass; -1 when the phone's photos cannot be read (no permission). */
-    fun pending(c: Context): Int {
-        if (!hasPermission(c)) return -1
+    fun pending(c: Context): Int = counts(c)?.second ?: -1
+
+    /** (photos and videos on the phone, those that wait for the next pass); null without permission. */
+    fun counts(c: Context): Pair<Int, Int>? {
+        if (!hasPermission(c)) return null
         val s = PhotoSettings(c)
         return try {
-            query(c, s, "images", MediaStore.Images.Media.EXTERNAL_CONTENT_URI).size +
-                if (s.videos) query(c, s, "video", MediaStore.Video.Media.EXTERNAL_CONTENT_URI).size else 0
-        } catch (_: SecurityException) { -1 }
+            val collections = listOf("images" to MediaStore.Images.Media.EXTERNAL_CONTENT_URI) +
+                if (s.videos) listOf("video" to MediaStore.Video.Media.EXTERNAL_CONTENT_URI) else emptyList()
+            var total = 0
+            var waiting = 0
+            for ((name, base) in collections) {
+                c.contentResolver.query(base, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { total += it.count }
+                waiting += query(c, s, name, base).size
+            }
+            total to waiting
+        } catch (_: SecurityException) { null }
     }
+
+    /**
+     * What keeps the system from starting a pass right now, if anything: the network (Wi-Fi when
+     * the backup is set to Wi-Fi only) or a low battery. These are the constraints of the work.
+     */
+    fun blocker(c: Context): String? {
+        val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        if (caps == null || !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) return "a network"
+        if (PhotoSettings(c).wifiOnly && !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return "Wi-Fi"
+        val battery = c.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+        if (battery != null) {
+            val level = battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+            val scale = battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1)
+            val status = battery.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+            val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || status == android.os.BatteryManager.BATTERY_STATUS_FULL
+            if (level >= 0 && scale > 0 && level * 100 / scale < 15 && !charging) return "the battery to charge"
+        }
+        return null
+    }
+
+    /** When the scheduled pass is next due (epoch ms), or 0 if the system has not said. Blocks: not on the main thread. */
+    fun nextScheduled(c: Context): Long = try {
+        WorkManager.getInstance(c).getWorkInfosForUniqueWork(PERIODIC).get()
+            .firstOrNull { it.state == androidx.work.WorkInfo.State.ENQUEUED }?.nextScheduleTimeMillis ?: 0L
+    } catch (_: Exception) { 0L }
 }
 
 /**

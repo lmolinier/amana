@@ -18,6 +18,9 @@
     that failed in the same way one after the other (the system retries them) are one line with a
     number of attempts; passes with nothing to do are not kept. The last 100 passes (and up to 100
     files each) are kept in the app's private storage; *Clear* forgets the list, never the photos.
+    The top of the tab is the one-look summary: a colour and one sentence (up to date, backing
+    up, waiting for Wi-Fi or the battery, cannot reach the node, off), and a bar: the share of the
+    phone's photos that is on the node.
   - **Settings**: the node's ticket, this phone's key, photo backup.
 - **A documents provider**: each Amana space is a folder in the system file picker and the Files
   app (like OneDrive or Nextcloud there). Files are downloaded from the swarm when opened, and
@@ -28,6 +31,14 @@
   hour, on Wi-Fi only by default, not on a low battery. A file the node already has at that path
   with the same size counts as done, so reinstalling never uploads twice; a different file with
   the same name keeps both (`name_<id>.jpg`).
+
+**In the background:** the backup is Android background work (WorkManager), so it runs with the
+app closed and survives a restart of the phone. A pass is started every hour, and within a couple
+of minutes of a new photo, as long as the conditions are met (Wi-Fi if the backup is set to Wi-Fi
+only, battery not low). The system decides when exactly (battery saver, Doze and some makers'
+battery optimizations delay it) and limits a run to about ten minutes: a long first backup goes
+on by successive passes, each resuming where the last stopped. There is no notification while it
+runs: the Backup tab is where to look.
 
 The app talks to the node through `crates/ffi` (UniFFI Kotlin bindings of `amana-client`), as an
 authorized remote device: with a local or a remote node, whichever the ticket points to.
