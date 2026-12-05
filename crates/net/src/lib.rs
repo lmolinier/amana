@@ -20,6 +20,7 @@
 mod access;
 mod backend;
 mod control;
+mod debug;
 mod directory;
 mod error;
 mod limiter;
@@ -34,6 +35,7 @@ pub use backend::{Backend, BackendError};
 pub use control::{
     ControlClient, ControlHandler, ControlHook, ControlReply, CONTROL_ALPN, MAX_CONTROL_MESSAGE,
 };
+pub use debug::{summary as summarize_paths, ControlSessionInfo, PathInfo, RelayState};
 pub use directory::{DirectoryHandler, DirectoryHook, DIRECTORY_ALPN, MAX_DIRECTORY_MESSAGE};
 pub use error::NetError;
 pub use iroh::{EndpointAddr, EndpointId};

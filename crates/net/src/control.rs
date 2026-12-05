@@ -25,7 +25,7 @@ use std::{
 use amana_identity::DeviceId;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use tokio::{sync::mpsc, time::timeout};
-use tracing::debug;
+use tracing::{debug, info};
 
 use crate::NetError;
 
@@ -250,14 +250,21 @@ pub(crate) async fn serve_control(
     conn: Connection,
     handler: Arc<dyn ControlHandler>,
     stall: Duration,
+    sessions: Arc<crate::debug::ControlSessions>,
 ) {
     let client = DeviceId::from_bytes(*conn.remote_id().as_bytes());
-    if !handler.authorize(&client) {
-        debug!("control connection refused: device not authorized");
+    let entry = sessions.begin(&conn, client);
+    let authorized = handler.authorize(&client);
+    entry.set_authorized(authorized);
+    if !authorized {
+        info!(device = %client, "control connection refused: device not authorized");
         conn.close(1u32.into(), b"not authorized");
+        entry.end();
         return;
     }
+    info!(device = %client, paths = %crate::debug::summary(&entry.paths()), "control connection");
     while let Ok((send, recv)) = conn.accept_bi().await {
+        entry.request();
         let handler = handler.clone();
         tokio::spawn(async move {
             if let Err(e) = serve_request(send, recv, handler, client, stall).await {
@@ -265,6 +272,9 @@ pub(crate) async fn serve_control(
             }
         });
     }
+    entry.end();
+    info!(device = %client, requests = entry.requests.load(std::sync::atomic::Ordering::Relaxed),
+        paths = %crate::debug::summary(&entry.paths()), "control connection closed");
 }
 
 async fn serve_request(
@@ -339,6 +349,12 @@ pub struct ControlClient {
 }
 
 impl ControlClient {
+    /// The paths of this connection (the selected one is the one in use): where the node was
+    /// reached, directly or through the relay.
+    pub fn paths(&self) -> Vec<crate::PathInfo> {
+        crate::debug::describe_paths(&self.conn)
+    }
+
     pub(crate) fn new(conn: Connection, stall: Duration) -> Self {
         Self { conn, stall }
     }

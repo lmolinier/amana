@@ -341,9 +341,18 @@ fn rare_situations_are_spelled_out() {
         "peers": [
             {"device": "e".repeat(64), "member": null, "label": "Bob", "connected": false, "can_host": false, "path": null},
             {"device": "f".repeat(64), "member": "m", "label": "Carole", "connected": true, "can_host": true, "path": "relay"}
+        ],
+        "relays": [{"url": "https://relay.example/", "connected": false, "error": null, "denied": "bad token"}],
+        "clients": [
+            {"device": "a".repeat(64), "since": 1700000000, "ended": null, "authorized": true, "requests": 3,
+             "paths": [{"selected": true, "kind": "relay", "addr": "https://relay.example/", "rtt_ms": 40}]},
+            {"device": "b".repeat(64), "since": 1700000000, "ended": 1700000050, "authorized": false, "requests": 0, "paths": []}
         ]
     })));
     for needle in [
+        "REFUSED by the relay (bad token)",
+        "relay https://relay.example/ 40 ms *",
+        "REFUSED (key not authorized)",
         "Relay:     https://relay.example/",
         "Public:    1.2.3.4:7653",
         "offline",

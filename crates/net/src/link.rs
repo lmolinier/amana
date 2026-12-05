@@ -217,6 +217,7 @@ struct NetworkInner {
     timeouts: Timeouts,
     bandwidth: Arc<Bandwidth>,
     accept_task: std::sync::Mutex<Option<JoinHandle<()>>>,
+    sessions: Arc<crate::debug::ControlSessions>,
 }
 
 impl Network {
@@ -287,7 +288,9 @@ impl Network {
         }
 
         let bandwidth = Bandwidth::new(config.limits);
+        let sessions = Arc::new(crate::debug::ControlSessions::default());
         let accept_task = {
+            let sessions = sessions.clone();
             let (endpoint, backend, bandwidth, control, directory) = (
                 endpoint.clone(),
                 backend.clone(),
@@ -306,6 +309,7 @@ impl Network {
                         Some(_) = connections.join_next(), if !connections.is_empty() => continue,
                     };
                     let Some(incoming) = incoming else { break };
+                    let sessions = sessions.clone();
                     let (backend, bandwidth, control, directory) = (
                         backend.clone(),
                         bandwidth.clone(),
@@ -316,8 +320,13 @@ impl Network {
                         match incoming.await {
                             Ok(conn) if conn.alpn() == crate::CONTROL_ALPN => match control {
                                 Some(hook) => {
-                                    crate::control::serve_control(conn, hook.0, timeouts.stall)
-                                        .await
+                                    crate::control::serve_control(
+                                        conn,
+                                        hook.0,
+                                        timeouts.stall,
+                                        sessions,
+                                    )
+                                    .await
                                 }
                                 None => conn.close(1u32.into(), b"control not enabled"),
                             },
@@ -351,6 +360,7 @@ impl Network {
                 timeouts,
                 bandwidth,
                 accept_task: std::sync::Mutex::new(Some(accept_task)),
+                sessions,
             }),
         };
         // Give the transport time to discover its local addresses.
@@ -359,6 +369,28 @@ impl Network {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         Ok(network)
+    }
+
+    /// The connections to the control channel seen lately, newest first.
+    pub fn control_sessions(&self) -> Vec<crate::ControlSessionInfo> {
+        self.inner.sessions.list()
+    }
+
+    /// State of the connection to each relay this node uses.
+    pub fn relay_status(&self) -> Vec<crate::RelayState> {
+        use iroh::Watcher;
+        self.inner
+            .endpoint
+            .home_relay_status()
+            .get()
+            .iter()
+            .map(|r| crate::RelayState {
+                url: r.url().to_string(),
+                connected: r.is_connected(),
+                error: r.last_error().map(|e| e.to_string()),
+                denied: r.auth_denied_reason().map(str::to_string),
+            })
+            .collect()
     }
 
     /// Network identity of this device.

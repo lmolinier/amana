@@ -31,6 +31,45 @@ impl Node {
                 }
             }),
             peers: self.peer_infos(&net),
+            relays: net
+                .network
+                .relay_status()
+                .into_iter()
+                .map(|r| crate::dto::RelayDebug {
+                    url: r.url,
+                    connected: r.connected,
+                    error: r.error,
+                    denied: r.denied,
+                })
+                .collect(),
+            clients: net
+                .network
+                .control_sessions()
+                .into_iter()
+                .map(|c| {
+                    let secs = |t: std::time::SystemTime| {
+                        t.duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs())
+                    };
+                    crate::dto::ClientDebug {
+                        device: c.device.to_string(),
+                        since: secs(c.since),
+                        ended: c.ended.map(secs),
+                        authorized: c.authorized,
+                        requests: c.requests,
+                        paths: c
+                            .paths
+                            .into_iter()
+                            .map(|p| crate::dto::PathDebug {
+                                selected: p.selected,
+                                kind: path_name(p.kind),
+                                addr: p.addr,
+                                rtt_ms: p.rtt.as_millis() as u64,
+                            })
+                            .collect(),
+                    }
+                })
+                .collect(),
         })
     }
 

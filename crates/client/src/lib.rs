@@ -32,7 +32,7 @@ use amana_remote::{
 };
 use tokio::runtime::Runtime;
 
-pub use amana_net::RelaySettings;
+pub use amana_net::{PathInfo, PathKind, RelaySettings, RelayState};
 use backend::ClientBackend;
 pub use download::{DownloadReport, PeerShare};
 pub use key::ClientKey;
@@ -55,6 +55,24 @@ pub enum ClientError {
          (`amana remote authorize <key>` on the node)"
     )]
     Refused,
+}
+
+/// What a connection attempt found out: see [`Client::diagnose`].
+#[derive(Clone, Debug)]
+pub struct Diagnosis {
+    /// The node the ticket points to.
+    pub node_device: String,
+    /// Direct addresses in the ticket.
+    pub node_addresses: Vec<String>,
+    /// Relay URLs in the ticket.
+    pub node_relays: Vec<String>,
+    /// The relay this client was given (none: it can only connect directly).
+    pub own_relay: Option<String>,
+    pub relay_states: Vec<RelayState>,
+    pub paths: Vec<PathInfo>,
+    pub reached: bool,
+    pub error: Option<String>,
+    pub elapsed_ms: u64,
 }
 
 /// Options of a connection.
@@ -85,6 +103,8 @@ pub struct Client {
     backend: Arc<ClientBackend>,
     node: EndpointAddr,
     control: Mutex<Option<ControlClient>>,
+    /// The relay this client was given, to show in a diagnosis.
+    relay: Option<String>,
 }
 
 impl Client {
@@ -99,6 +119,7 @@ impl Client {
         let mut config = NetworkConfig::new(key.seed());
         config.listen = vec![std::net::SocketAddr::from(([0, 0, 0, 0], 0))];
         config.portmap = false;
+        let relay = options.relay.as_ref().map(|r| r.url.clone());
         config.relay = options.relay;
         let network = runtime.block_on(Network::start(config, backend.clone()))?;
         Ok(Self {
@@ -107,6 +128,7 @@ impl Client {
             backend,
             node,
             control: Mutex::new(None),
+            relay,
         })
     }
 
@@ -119,6 +141,45 @@ impl Client {
         let client = Self::new(ticket, key, options)?;
         client.status()?;
         Ok(client)
+    }
+
+    /// Tries to reach the node and reports everything known about the attempt, whether it worked
+    /// or not: where the ticket points, the relay this client uses and how it answers, and the
+    /// paths of the connection (direct address or relay). To find out *why* a node is not reached.
+    pub fn diagnose(&self) -> Diagnosis {
+        let started = std::time::Instant::now();
+        let result = self.status();
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        // The relay link is made in the background: give it a moment before reading its state.
+        if result.is_err() {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let paths = self
+            .control
+            .locked()
+            .as_ref()
+            .map(ControlClient::paths)
+            .unwrap_or_default();
+        Diagnosis {
+            node_device: self.node.id.to_string(),
+            node_addresses: self.node.ip_addrs().map(|a| a.to_string()).collect(),
+            node_relays: self.node.relay_urls().map(|u| u.to_string()).collect(),
+            own_relay: self.relay.clone(),
+            relay_states: self.network.relay_status(),
+            paths,
+            reached: result.is_ok(),
+            error: result.err().map(|e| e.to_string()),
+            elapsed_ms,
+        }
+    }
+
+    /// The paths of the current connection, empty before the first call.
+    pub fn paths(&self) -> Vec<PathInfo> {
+        self.control
+            .locked()
+            .as_ref()
+            .map(ControlClient::paths)
+            .unwrap_or_default()
     }
 
     fn control(&self) -> Result<ControlClient, ClientError> {

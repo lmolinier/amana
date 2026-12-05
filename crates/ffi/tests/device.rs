@@ -1,7 +1,7 @@
 //! What the apps call, against a real node on the loopback interface: pairing a device with a
 //! code, then the everyday file operations.
 
-use amana_ffi::{device_public_key, invitation_token, pair, AmanaClient, AmanaError};
+use amana_ffi::{device_public_key, diagnose, invitation_token, pair, AmanaClient, AmanaError};
 use amana_node::{KdfParams, NetOptions, Node};
 
 const PASS: &str = "correct horse battery";
@@ -140,4 +140,53 @@ fn a_paired_device_learns_the_relay_of_its_node_and_can_use_it() {
     // Handed back at the next connection, the device still works.
     let again = AmanaClient::connect(paired.ticket, key, Some(learned)).unwrap();
     assert!(again.spaces().unwrap().is_empty());
+}
+
+#[test]
+fn the_diagnosis_says_how_the_node_was_reached_and_the_node_remembers_who_connected() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let node_dir = tempfile::tempdir().unwrap();
+    let (node, _) = Node::init(node_dir.path(), PASS, KdfParams::INSECURE_FAST).unwrap();
+    let node = std::sync::Arc::new(node);
+    node.start_network(
+        rt.handle().clone(),
+        NetOptions {
+            listen: vec!["127.0.0.1:0".parse().unwrap()],
+            auto_sync: false,
+            portmap: false,
+            ..NetOptions::default()
+        },
+    )
+    .unwrap();
+    let phone = tempfile::tempdir().unwrap();
+    let key = path(&phone, "device.key");
+    let ticket = node.net_info().unwrap().ticket;
+
+    // Not authorized yet: the attempt is explained, and the node records the refusal.
+    let before = diagnose(ticket.clone(), key.clone(), None);
+    assert!(!before.reached);
+    assert!(before.error.is_some());
+    assert!(!before.node_addresses.is_empty());
+    let seen = node.net_info().unwrap().clients;
+    assert!(seen.iter().any(|c| !c.authorized), "{seen:?}");
+
+    let issued = node.pair_create("admin", None).unwrap();
+    pair(issued.token, key.clone(), "phone".into()).unwrap();
+    let after = diagnose(ticket, key, None);
+    assert!(after.reached, "{:?}", after.error);
+    let used = after.paths.iter().find(|p| p.selected).expect("a path");
+    assert_eq!(used.kind, "direct");
+    assert!(used.addr.starts_with("127.0.0.1:"), "{}", used.addr);
+
+    // The node, on its side, knows the path too: that is what stays right behind a proxy.
+    let clients = node.net_info().unwrap().clients;
+    let ok = clients
+        .iter()
+        .find(|c| c.authorized)
+        .expect("an accepted client");
+    assert!(ok.requests >= 1);
+    assert!(
+        ok.paths.iter().any(|p| p.selected && p.kind == "direct"),
+        "{ok:?}"
+    );
 }
