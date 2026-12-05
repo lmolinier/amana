@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+#### Fixed
+
+- **An upload cut halfway was published as a complete file.** When the connection stalled or was
+  lost during an upload, the node took the cut for the end of the file and published the part it
+  had (often 0 bytes). It now fails the upload and publishes nothing. Downloads share the fix.
+- **A stalled upload held up every other writer** (up to the 60 s stall timeout): the node read the
+  file from the network while holding its write lock. It now stores the chunks outside that lock
+  and takes it only to publish the version. Garbage collection, deletion of a space and rotation
+  of keys still wait for the uploads in progress, so they cannot delete chunks no version refers
+  to yet.
+
 ## 0.8.0 — 2026-12-05
 
 #### Added

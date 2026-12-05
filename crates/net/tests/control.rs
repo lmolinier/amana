@@ -19,6 +19,8 @@ use common::{blob, FakeNode};
 struct Echo {
     allowed: Mutex<Vec<DeviceId>>,
     open: AtomicBool,
+    /// What the `record` requests found when they read their upload: bytes, or the error.
+    recorded: Mutex<Vec<Result<usize, String>>>,
 }
 
 impl Echo {
@@ -26,6 +28,7 @@ impl Echo {
         Arc::new(Self {
             allowed: Mutex::new(allowed),
             open: AtomicBool::new(false),
+            recorded: Mutex::new(Vec::new()),
         })
     }
 }
@@ -78,6 +81,19 @@ impl ControlHandler for Echo {
                 response: b"generated".to_vec(),
                 download: Some(Box::new(Cursor::new(blob(3 << 20, 5)))),
             }),
+            // Reads the whole upload and notes how it ended, as a node does before it publishes.
+            b"record" => {
+                let mut data = Vec::new();
+                let read = upload
+                    .read_to_end(&mut data)
+                    .map(|_| data.len())
+                    .map_err(|e| e.to_string());
+                self.recorded.lock().unwrap().push(read.clone());
+                read.map(|n| ControlReply {
+                    response: n.to_string().into_bytes(),
+                    download: None,
+                })
+            }
             b"fail" => Err("the handler refuses".into()),
             // A download that breaks halfway.
             b"break" => Ok(ControlReply {
@@ -296,4 +312,41 @@ async fn oversized_requests_are_refused() {
     // A refused request does not poison the connection.
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(ctl.call(b"ok", None, None).await.unwrap(), b"ok");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_upload_cut_halfway_is_an_error_for_the_handler_never_a_short_file() {
+    let rig = rig().await;
+    let ctl = rig.control().await;
+    // The client's source fails after 500 kB: the stream is cut without its closing frame.
+    let result = ctl
+        .call(b"record", Some(Box::new(Failing(500_000))), None)
+        .await;
+    assert!(result.is_err());
+    // The handler must have seen an error, not a (short) end of file it would publish.
+    let mut seen = None;
+    for _ in 0..200 {
+        if let Some(r) = rig.handler.recorded.lock().unwrap().first().cloned() {
+            seen = Some(r);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let seen = seen.unwrap_or_else(|| {
+        panic!(
+            "never finished; recorded={:?}",
+            rig.handler.recorded.lock().unwrap()
+        )
+    });
+    assert!(seen.is_err(), "a cut upload looked complete: {seen:?}");
+    // A whole upload still goes through.
+    let whole = ctl
+        .call(
+            b"record",
+            Some(Box::new(Cursor::new(blob(300_000, 1)))),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(whole, b"300000");
 }

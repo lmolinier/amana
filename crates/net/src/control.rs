@@ -177,19 +177,32 @@ async fn send_body(
     write_all(send, &0u32.to_be_bytes(), stall).await
 }
 
-/// Reads body frames into a channel feeding a blocking reader.
+/// Reads body frames into a channel feeding a blocking reader. The body ends with an empty
+/// frame; any other end (stall, connection lost) is passed to the reader as an error, so that it
+/// does not take a cut body for a complete one (a truncated file would be published).
 async fn pump_body_into(
     recv: &mut RecvStream,
-    tx: mpsc::Sender<Vec<u8>>,
+    tx: mpsc::Sender<io::Result<Vec<u8>>>,
     stall: Duration,
 ) -> Result<(), NetError> {
     loop {
-        let frame = read_frame(recv, BODY_FRAME, stall).await?;
+        let frame = match read_frame(recv, BODY_FRAME, stall).await {
+            Ok(frame) => frame,
+            Err(e) => {
+                let _ = tx
+                    .send(Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        format!("upload interrupted: {e}"),
+                    )))
+                    .await;
+                return Err(e);
+            }
+        };
         if frame.is_empty() {
             return Ok(());
         }
         // The consumer may stop reading (an error on its side): then we stop pumping.
-        if tx.send(frame).await.is_err() {
+        if tx.send(Ok(frame)).await.is_err() {
             return Ok(());
         }
     }
@@ -197,13 +210,13 @@ async fn pump_body_into(
 
 /// A blocking `Read` over frames received through a channel.
 struct ChannelReader {
-    rx: mpsc::Receiver<Vec<u8>>,
+    rx: mpsc::Receiver<io::Result<Vec<u8>>>,
     current: Vec<u8>,
     pos: usize,
 }
 
 impl ChannelReader {
-    fn new(rx: mpsc::Receiver<Vec<u8>>) -> Self {
+    fn new(rx: mpsc::Receiver<io::Result<Vec<u8>>>) -> Self {
         Self {
             rx,
             current: Vec::new(),
@@ -217,7 +230,7 @@ impl Read for ChannelReader {
         while self.pos >= self.current.len() {
             match self.rx.blocking_recv() {
                 Some(frame) => {
-                    self.current = frame;
+                    self.current = frame?;
                     self.pos = 0;
                 }
                 None => return Ok(0),
@@ -269,7 +282,7 @@ async fn serve_request(
         return Ok(());
     }
 
-    let (tx, rx) = mpsc::channel::<Vec<u8>>(PIPELINE);
+    let (tx, rx) = mpsc::channel::<io::Result<Vec<u8>>>(PIPELINE);
     let work = {
         let handler = handler.clone();
         tokio::task::spawn_blocking(move || {
@@ -361,11 +374,11 @@ impl ControlClient {
                     "the node sent a body nobody asked for".into(),
                 ));
             };
-            let (tx, mut rx) = mpsc::channel::<Vec<u8>>(PIPELINE);
+            let (tx, mut rx) = mpsc::channel::<io::Result<Vec<u8>>>(PIPELINE);
             let writer = tokio::task::spawn_blocking(move || -> io::Result<()> {
                 let mut sink = sink;
                 while let Some(frame) = rx.blocking_recv() {
-                    sink.write_all(&frame)?;
+                    sink.write_all(&frame?)?;
                 }
                 sink.flush()
             });

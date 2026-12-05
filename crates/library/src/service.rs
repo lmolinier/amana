@@ -132,21 +132,52 @@ impl Library {
         path: &str,
         source: impl Read,
     ) -> Result<FileInfo, LibraryError> {
+        let record = self.ingest_file(space, author, path, source)?;
+        self.publish_file(space, author, path, record)
+    }
+
+    /// First half of [`Library::add_file`]: reads the source and stores its chunks, and returns
+    /// the record of the file, not published yet. This is the slow part (it waits for the
+    /// source), and it changes no head: the caller need not hold its write lock for it, only for
+    /// [`Library::publish_file`]. The chunks stay unreferenced until then.
+    pub fn ingest_file(
+        &self,
+        space: &Space,
+        author: &MemberIdentity,
+        path: &str,
+        source: impl Read,
+    ) -> Result<FileRecord, LibraryError> {
+        let parsed = SpacePath::parse(path)?;
+        parsed.require_entry(path)?;
+        ensure_owner(space, author)?;
+
+        // The previous version only tells which chunks need not be stored again.
+        let previous = match self.latest_verified(space)? {
+            Some(head) => match self.lookup(space, &head.body.root, parsed.components()) {
+                Ok(Node::File(record)) => Some(record),
+                _ => None,
+            },
+            None => None,
+        };
+        self.ingest(source, previous.as_ref())
+    }
+
+    /// Second half of [`Library::add_file`]: puts the record at `path` in a new version of the
+    /// space, on top of the latest one (read here, so a version published since the ingestion is
+    /// kept). The caller holds its write lock.
+    pub fn publish_file(
+        &self,
+        space: &Space,
+        author: &MemberIdentity,
+        path: &str,
+        record: FileRecord,
+    ) -> Result<FileInfo, LibraryError> {
         let parsed = SpacePath::parse(path)?;
         parsed.require_entry(path)?;
         ensure_owner(space, author)?;
 
         let latest = self.latest_verified(space)?;
         let root = latest.as_ref().map(|h| h.body.root);
-        let previous = match root {
-            Some(root) => match self.lookup(space, &root, parsed.components()) {
-                Ok(Node::File(record)) => Some(record),
-                _ => None,
-            },
-            None => None,
-        };
-
-        let record = self.ingest(source, previous.as_ref())?;
         let info = file_info(&record);
         let new_root = self.set_node(space, root, parsed.components(), Some(Node::File(record)))?;
         self.commit(space, author, latest.as_ref(), new_root)?;

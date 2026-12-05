@@ -1,10 +1,10 @@
-use amana_shared_kernel::LockExt;
+use amana_shared_kernel::{LockExt, RwLockExt};
 use std::{
     collections::{BTreeMap, HashMap},
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{atomic::AtomicUsize, Arc, Mutex, MutexGuard, RwLock},
+    sync::{atomic::AtomicUsize, Arc, Mutex, MutexGuard, RwLock, RwLockWriteGuard},
 };
 
 use amana_community::{Community, CommunityUpdate, Invitation, JoinRequest, MembershipCert, Role};
@@ -95,8 +95,14 @@ pub struct Node {
     /// changes), and the number of the last one on disk: see `persist`.
     persist_seq: std::sync::atomic::AtomicU64,
     persisted: Mutex<u64>,
-    /// Serializes writes: one writer per space, hence no internal conflict.
+    /// Serializes the publication of a version: one writer per space, hence no internal conflict.
+    /// Held for a short time only (never while waiting for a client).
     write_lock: Mutex<()>,
+    /// Uploads in progress hold it shared while they store their chunks, before they publish them;
+    /// what must not run meanwhile (garbage collection would delete those chunks, as long as no
+    /// version refers to them) holds it exclusively: see `exclusive_guard`. Always taken before
+    /// `write_lock`.
+    ingest_gate: RwLock<()>,
     pub(crate) heads: Arc<FsHeadStore>,
     pub(crate) library: Library,
     pub(crate) clock: Arc<dyn Clock>,
@@ -272,6 +278,7 @@ impl Node {
             persist_seq: std::sync::atomic::AtomicU64::new(0),
             persisted: Mutex::new(0),
             write_lock: Mutex::new(()),
+            ingest_gate: RwLock::new(()),
             heads,
             library,
             clock,
@@ -362,9 +369,23 @@ impl Node {
         let space_name = space;
         let space = self.space(space)?;
         let (reader, meter) = self.storage_meter(source);
+        // The upload may be slow, or stall until the network gives up: it must not hold up the
+        // other writers. It stores its chunks outside the write lock (shared gate: no garbage
+        // collection meanwhile) and takes the lock only to publish the version.
         let summary = {
+            let _gate = self.ingest_gate.reading();
+            let record = match self
+                .library
+                .ingest_file(&space, &self.identity, path, reader)
+            {
+                Ok(record) => record,
+                Err(error) => return Err(meter.explain(error)),
+            };
             let _guard = self.write_guard();
-            match self.library.add_file(&space, &self.identity, path, reader) {
+            match self
+                .library
+                .publish_file(&space, &self.identity, path, record)
+            {
                 Ok(info) => file_summary(info),
                 Err(error) => return Err(meter.explain(error)),
             }
@@ -836,7 +857,7 @@ impl Node {
     /// is untouched, and a new grant brings the space back. A space of our own is never
     /// forgotten here.
     pub fn forget_shared_space(&self, space: &str) -> Result<(), NodeError> {
-        let _guard = self.write_guard();
+        let _guard = self.exclusive_guard();
         let me = self.identity.id();
         let mut state = self.state();
         let owned = Self::space_mut(&mut state, space)?.is_owned_by(&me);
@@ -864,7 +885,7 @@ impl Node {
     /// grants to hand to the remaining readers. What the removed reader has already read stays
     /// theirs; they can no longer read anything published afterwards.
     pub fn revoke_reader(&self, space: &str, member: &str) -> Result<Vec<RegrantDto>, NodeError> {
-        let _guard = self.write_guard();
+        let _guard = self.exclusive_guard();
         let now = self.clock.now();
 
         let (rotated, remaining) = {
@@ -956,6 +977,13 @@ impl Node {
 
     pub(crate) fn write_guard(&self) -> MutexGuard<'_, ()> {
         self.write_lock.locked()
+    }
+
+    /// For what cannot run while an upload stores its chunks (garbage collection, deletion of a
+    /// space, rotation of keys): waits for the uploads in progress, and holds the new ones back.
+    pub(crate) fn exclusive_guard(&self) -> (RwLockWriteGuard<'_, ()>, MutexGuard<'_, ()>) {
+        let gate = self.ingest_gate.writing();
+        (gate, self.write_guard())
     }
 
     /// Writes the state to disk, then returns: the change is durable when the caller goes on.

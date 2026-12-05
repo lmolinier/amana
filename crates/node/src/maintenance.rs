@@ -793,7 +793,7 @@ impl Node {
         }
         let me = self.identity.id();
         let (space_id, local_chunks) = {
-            let _writers = self.write_guard();
+            let _writers = self.exclusive_guard();
             let mut state = self.state();
             let space = state
                 .spaces
@@ -889,7 +889,7 @@ impl Node {
             Vec::new()
         };
 
-        let _writers = self.write_guard();
+        let _writers = self.exclusive_guard();
         let me = self.identity.id();
         let spaces: Vec<_> = self.state().spaces.values().cloned().collect();
         // Strictly local read: no network fallback during the computation.
