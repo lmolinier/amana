@@ -1,6 +1,6 @@
 [package]
 name = "amana-netsim"
-version = "0.7.0"
+version = "0.8.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -8,7 +8,7 @@ description = "UDP proxy that degrades the network (loss, latency, throughput, o
 publish = false
 
 [dependencies]
-amana-shared-kernel = { version = "0.7.0", path = "../shared-kernel" }
+amana-shared-kernel = { version = "0.8.0", path = "../shared-kernel" }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
 
 [lints]
