@@ -78,6 +78,12 @@ async function leave(c) {
   if (await act(() => api('POST', '/api/communities/leave', { community: c.name }), 'Community left')) await load();
 }
 
+async function promoteMember(c, m) {
+  if (!await ask(`Make ${short(m.member_id)} an administrator of ${c.name}?`, 'They can invite, admit and remove members. Only the founder can do this. The other members must import the update shown afterwards.', 'Promote')) return;
+  const r = await act(() => api('POST', '/api/communities/members/promote', { community: c.name, member: m.member_id }), 'Member promoted');
+  if (r) { update.value = { community: c.name, ...r }; await load(); }
+}
+
 async function removeMember(c, m) {
   if (!await ask(`Remove ${short(m.member_id)} from ${c.name}?`, 'They lose their place in the community. The other members must import the update shown afterwards.', 'Remove', true)) return;
   const r = await act(() => api('POST', '/api/communities/members/remove', { community: c.name, member: m.member_id }), 'Member removed');
@@ -188,6 +194,7 @@ const pathLabel = (p) => (!p.connected ? 'offline' : p.path || 'connected');
             </div>
           </div>
           <div v-if="c.my_role === 'admin' && !m.is_me" class="row end">
+            <button v-if="m.role !== 'admin'" class="btn" type="button" @click="promoteMember(c, m)">Make admin</button>
             <button class="btn danger" type="button" @click="removeMember(c, m)">Remove</button>
           </div>
         </div>

@@ -314,6 +314,16 @@ fn every_request_goes_through_the_dispatcher() {
     ) else {
         panic!()
     };
+    let Reply::Token(update) = ok(
+        a,
+        Request::CommunityPromote {
+            community: s("Family"),
+            member: bob_id.member_id[..16].to_string(),
+        },
+    ) else {
+        panic!()
+    };
+    assert!(update.token.starts_with("amana-roster:"));
     ok(
         a,
         Request::CommunityRemove {

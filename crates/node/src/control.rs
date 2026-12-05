@@ -109,6 +109,11 @@ pub enum Request {
         community: String,
         member: String,
     },
+    /// Appoints a member administrator (the founder only).
+    CommunityPromote {
+        community: String,
+        member: String,
+    },
     /// Leaves a community: it disappears from this node.
     CommunityLeave {
         community: String,
@@ -464,6 +469,9 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
         Request::CommunityMembers { community } => Reply::Members {
             members: node.community_members(&community)?,
         },
+        Request::CommunityPromote { community, member } => {
+            Reply::Token(node.community_promote(&community, &member)?)
+        }
         Request::CommunityRemove { community, member } => {
             Reply::Token(node.community_remove(&community, &member)?)
         }

@@ -262,6 +262,67 @@ fn removal_is_propagated_by_roster_tokens() {
 }
 
 #[test]
+fn the_founder_promotes_a_member_who_then_administers() {
+    let (alice, bob, carol) = (Person::new(), Person::new(), Person::new());
+    alice.node().found_community("Family").unwrap();
+    join_family(&alice, &bob);
+
+    // A mere member cannot promote anyone, nor invite.
+    assert!(bob.node().community_invite("Family", 3600).is_err());
+    // Unknown member: refused.
+    assert!(alice
+        .node()
+        .community_promote("Family", "00000000")
+        .is_err());
+
+    let update = alice
+        .node()
+        .community_promote("Family", &bob.id()[..8])
+        .unwrap();
+    let role_of = |p: &Person| {
+        alice
+            .node()
+            .community_members("Family")
+            .unwrap()
+            .into_iter()
+            .find(|m| m.member_id == p.id())
+            .unwrap()
+            .role
+    };
+    assert_eq!(role_of(&bob), "admin");
+    // Promoting twice is refused.
+    assert!(alice
+        .node()
+        .community_promote("Family", &bob.id()[..8])
+        .is_err());
+
+    // Bob imports the update and can now invite and admit.
+    let report = bob
+        .node()
+        .community_import("Family", &update.token)
+        .unwrap();
+    assert_eq!((report.applied, report.rejected), (1, 0));
+    assert_eq!(bob.node().communities()[0].my_role, "admin");
+    let invite = bob.node().community_invite("Family", 3600).unwrap();
+    let started = carol.node().community_join(&invite.token).unwrap();
+    let welcome = bob
+        .node()
+        .community_admit("Family", &started.token, &carol.fingerprint())
+        .unwrap();
+    carol.node().community_accept(&welcome.token).unwrap();
+
+    // Only the founder promotes: Bob cannot appoint Carol.
+    let err = bob
+        .node()
+        .community_promote("Family", &carol.id()[..8])
+        .unwrap_err();
+    assert!(
+        matches!(err, NodeError::Community(CommunityError::NotFounder)),
+        "{err}"
+    );
+}
+
+#[test]
 fn removal_arguments_are_validated() {
     let (alice, bob) = (Person::new(), Person::new());
     alice.node().found_community("Family").unwrap();

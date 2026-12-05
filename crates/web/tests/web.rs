@@ -1061,6 +1061,35 @@ fn peers_rosters_copies_and_readers_answer_from_the_page() {
         Some(json!({"community": "Club", "member": bob_id})),
     );
     assert_eq!(status, 403);
+    // Only the founder promotes; the update makes the new administrator one for the others.
+    let (status, _) = bob.call(
+        "POST",
+        "/api/communities/members/promote",
+        Some(json!({"community": "Club", "member": bob_id})),
+    );
+    assert_eq!(status, 403);
+    let (status, promotion) = admin.call(
+        "POST",
+        "/api/communities/members/promote",
+        Some(json!({"community": "Club", "member": bob_id})),
+    );
+    assert_eq!(status, 200, "{promotion}");
+    let (status, report) = bob.call(
+        "POST",
+        "/api/communities/import",
+        Some(json!({"community": "Club", "roster": promotion["token"]})),
+    );
+    assert_eq!(status, 200, "{report}");
+    assert_eq!(report["applied"], 1);
+    let (_, seen) = bob.call("GET", "/api/overview", None);
+    let club_of_bob = seen["communities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "Club")
+        .unwrap();
+    assert_eq!(club_of_bob["my_role"], "admin");
+    // The founder removes him all the same.
     let (status, update) = admin.call(
         "POST",
         "/api/communities/members/remove",

@@ -587,6 +587,9 @@ pub(crate) enum CommunityCommand {
     Accept { welcome: String },
     /// List the members of a community.
     Members { community: String },
+    /// Appoint a member administrator (the founder only; start of its id: at least 8
+    /// characters). Prints the update the other members import.
+    Promote { community: String, member: String },
     /// Remove a member (start of its id: at least 8 characters).
     Remove { community: String, member: String },
     /// Leave a community: it disappears from this node (an administrator removes you from it

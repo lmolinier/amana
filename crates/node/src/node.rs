@@ -696,6 +696,22 @@ impl Node {
         })
     }
 
+    /// Appoints a member (identified by the start of their identifier, at least 8 characters)
+    /// administrator. Only the founder may. Returns the update to have the other members import.
+    pub fn community_promote(&self, community: &str, member: &str) -> Result<TokenInfo, NodeError> {
+        let now = self.clock.now();
+        let mut state = self.state();
+        let community = Self::community_mut(&mut state, community)?;
+        let target = resolve_member(community.roster(now).into_iter().map(|(id, _)| id), member)?;
+        let cert = community.promote(&self.identity, target, now)?;
+        let token = tokens::encode(Kind::Roster, &vec![CommunityUpdate::Cert(cert)])?;
+        self.persist(state)?;
+        Ok(TokenInfo {
+            token,
+            note: "To be imported by the other members with `community import`.".into(),
+        })
+    }
+
     /// Leaves a community: it leaves our list, with its roster. The other members keep theirs
     /// (an administrator removes us from it with `community remove`); an invitation brings us
     /// back.

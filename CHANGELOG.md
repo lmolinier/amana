@@ -4,6 +4,9 @@
 
 #### Added
 
+- **An administrator can be appointed**: `amana community promote <community> <member>` (and
+  *Make admin* in the web interface), reserved to the founder, prints the update the other members
+  import. The library existed; nothing exposed it.
 - **Deleting a space deletes everything**: `amana space delete <space> --confirm <space>` (and
   *Delete space* in the web interface) removes the space, its versions and its data here, then at
   every reachable host (its versions and chunks, through a new `DropSpace` request, appended to the
@@ -42,6 +45,10 @@
 
 #### Fixed
 
+- **A data directory on a network share works** (CIFS without Unix extensions, FAT): versions were
+  published with a hard link, which these file systems refuse, so no new version could be written
+  (`head store error: Permission denied`). A rename is used when there is no hard link.
+- **A promotion in the same second as the admission** was silently ignored; it now takes effect.
 - **A file whose data cannot be reached says so**: instead of `chunk not found: <hash>` (and an
   "internal error" on the web), the message is "the data of this file is not available right now:
   the devices that hold it cannot be reached, or their copy is damaged. Try again later" (HTTP 503,

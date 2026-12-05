@@ -354,8 +354,15 @@ impl Community {
             None => Err(CommunityError::UnknownMember),
             Some(Role::Admin) => Err(CommunityError::AlreadyMember),
             Some(Role::Member) => {
+                // A certificate replaces the previous one only if it is strictly newer: admitted
+                // and promoted within the same second, the promotion would silently be ignored.
+                let after = self
+                    .members
+                    .get(&member)
+                    .map_or(0, |c| c.body.issued_at.as_secs() + 1);
+                let at = Timestamp::from_secs(now.as_secs().max(after));
                 let cert =
-                    MembershipCert::issue(founder, self.id(), member, Role::Admin, now, None)?;
+                    MembershipCert::issue(founder, self.id(), member, Role::Admin, at, None)?;
                 self.apply_cert(cert.clone(), now)?;
                 Ok(cert)
             }
@@ -666,6 +673,18 @@ mod tests {
             ca.admit(&alice, &req, t(2)).err(),
             Some(CommunityError::InvalidSignature)
         );
+    }
+
+    #[test]
+    fn a_promotion_in_the_same_second_as_the_admission_still_takes_effect() {
+        let (alice, bob) = (person(), person());
+        let (mut ca, mut cb) = alice_and_bob(&alice, &bob);
+        let admitted = ca.certificate_of(&bob.id()).unwrap().body.issued_at;
+        let cert = ca.promote(&alice, bob.id(), admitted).unwrap();
+        assert_eq!(ca.role_of(&bob.id(), t(100)), Some(Role::Admin));
+        // The other members take it too.
+        assert!(cb.apply(CommunityUpdate::Cert(cert), t(100)).unwrap());
+        assert_eq!(cb.role_of(&bob.id(), t(100)), Some(Role::Admin));
     }
 
     #[test]

@@ -151,7 +151,16 @@ impl HeadStore for FsHeadStore {
         })?;
 
         // Exclusive publication: fails if another writer took this number in the meantime.
-        let published = fs::hard_link(&tmp, Self::head_path(&dir, head.body.seq));
+        let target = Self::head_path(&dir, head.body.seq);
+        let published = match fs::hard_link(&tmp, &target) {
+            // Some file systems (a CIFS mount without Unix extensions, FAT) have no hard links:
+            // publish with a rename after checking the number is still free. The data directory
+            // is locked by a single daemon, so nobody else takes it in between.
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists && !target.exists() => {
+                fs::rename(&tmp, &target)
+            }
+            other => other,
+        };
         let _ = fs::remove_file(&tmp);
         match published {
             Ok(()) => {
