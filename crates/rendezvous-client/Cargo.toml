@@ -1,15 +1,15 @@
 [package]
 name = "amana-rendezvous-client"
-version = "0.8.0"
+version = "0.8.1"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-amana-crypto = { version = "0.8.0", path = "../crypto" }
-amana-identity = { version = "0.8.0", path = "../identity" }
-amana-rendezvous-proto = { version = "0.8.0", path = "../rendezvous-proto" }
-amana-shared-kernel = { version = "0.8.0", path = "../shared-kernel" }
+amana-crypto = { version = "0.8.1", path = "../crypto" }
+amana-identity = { version = "0.8.1", path = "../identity" }
+amana-rendezvous-proto = { version = "0.8.1", path = "../rendezvous-proto" }
+amana-shared-kernel = { version = "0.8.1", path = "../shared-kernel" }
 serde = "1.0.229"
 thiserror = "2.0.21"
 ureq = { version = "3.5.2", features = ["json"] }
