@@ -103,6 +103,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_older_layout_is_told_from_the_current_one_by_using_all_the_bytes() {
+        #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+        struct Old {
+            name: String,
+        }
+        #[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+        struct Current {
+            name: String,
+            more: Vec<u8>,
+        }
+        let old = canonical::encode(&Old { name: "a".into() }).unwrap();
+        let current = canonical::encode(&Current {
+            name: "a".into(),
+            more: vec![7],
+        })
+        .unwrap();
+        // The current layout leaves bytes over when read as the old one: not mistaken for it.
+        assert!(canonical::decode_exact::<Old>(&current).is_err());
+        assert_eq!(
+            canonical::decode_exact::<Old>(&old).unwrap(),
+            Old { name: "a".into() }
+        );
+        // Each is read back as itself, and the old one is not read as the current one.
+        assert_eq!(
+            canonical::decode_exact::<Current>(&current).unwrap().more,
+            vec![7]
+        );
+        assert!(canonical::decode::<Current>(&old).is_err());
+    }
+
+    #[test]
     fn fixed_clock_advances() {
         let clock = FixedClock::new(Timestamp::from_secs(100));
         assert_eq!(clock.now().as_secs(), 100);

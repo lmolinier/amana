@@ -32,7 +32,7 @@ mod community;
 mod error;
 mod model;
 
-pub use community::{Community, CommunityEvent, CommunityUpdate, CommunityV1};
+pub use community::{Community, CommunityEvent, CommunityUpdate};
 pub use error::CommunityError;
 pub use model::{
     CommunityId, CommunityRoot, Demotion, DemotionBody, Invitation, JoinRequest, JoinRequestBody,

@@ -12,7 +12,8 @@
   community never has none). The member stays; from the date of the demotion they can no longer
   invite, admit or remove, and what they did before stays valid. Like promotions and removals, the
   update is imported by the other members. Rosters that hold a demotion are not understood by a
-  node of an older version, and the stored state is migrated on first reading.
+  node of an older version. The state stored by a build from before this change (never released) is
+  not read any more; the way to migrate a stored state is kept and documented (`read_state`).
 - **Deleting a space deletes everything**: `amana space delete <space> --confirm <space>` (and
   *Delete space* in the web interface) removes the space, its versions and its data here, then at
   every reachable host (its versions and chunks, through a new `DropSpace` request, appended to the

@@ -64,45 +64,10 @@ pub struct Community {
     members: BTreeMap<MemberId, MembershipCert>,
     revoked: BTreeMap<MemberId, Revocation>,
     pending: BTreeMap<Hash, PendingInvitation>,
-    /// Appended last (stored positionally): the format before it is [`CommunityV1`].
+    /// Appended last: the community is stored positionally (see `read_state` in the node).
     demoted: BTreeMap<MemberId, Demotion>,
     #[serde(skip)]
     events: Vec<CommunityEvent>,
-}
-
-/// Previous stored format of a community (without demotions), re-read and migrated.
-#[derive(Serialize, Deserialize)]
-pub struct CommunityV1 {
-    root: CommunityRoot,
-    members: BTreeMap<MemberId, MembershipCert>,
-    revoked: BTreeMap<MemberId, Revocation>,
-    pending: BTreeMap<Hash, PendingInvitation>,
-}
-
-impl Community {
-    /// The community in its previous stored layout (to test the migration from it).
-    #[doc(hidden)]
-    pub fn to_v1(&self) -> CommunityV1 {
-        CommunityV1 {
-            root: self.root.clone(),
-            members: self.members.clone(),
-            revoked: self.revoked.clone(),
-            pending: self.pending.clone(),
-        }
-    }
-}
-
-impl From<CommunityV1> for Community {
-    fn from(v1: CommunityV1) -> Self {
-        Self {
-            root: v1.root,
-            members: v1.members,
-            revoked: v1.revoked,
-            pending: v1.pending,
-            demoted: BTreeMap::new(),
-            events: Vec::new(),
-        }
-    }
 }
 
 impl Community {
@@ -926,40 +891,6 @@ mod tests {
         assert_eq!(ca.role_of(&bob.id(), t(11)), Some(Role::Member));
         ca.promote(&alice, bob.id(), t(12)).unwrap();
         assert_eq!(ca.role_of(&bob.id(), t(13)), Some(Role::Admin));
-    }
-
-    #[test]
-    fn a_community_stored_before_demotions_is_read_and_migrated() {
-        let (alice, bob) = (person(), person());
-        let (ca, _) = alice_and_bob(&alice, &bob);
-        // The previous layout: the same fields without the last one.
-        #[derive(Serialize)]
-        struct Old<'a> {
-            root: &'a CommunityRoot,
-            members: &'a BTreeMap<MemberId, MembershipCert>,
-            revoked: &'a BTreeMap<MemberId, Revocation>,
-            pending: &'a BTreeMap<Hash, PendingInvitation>,
-        }
-        let old = amana_shared_kernel::canonical::encode(&Old {
-            root: &ca.root,
-            members: &ca.members,
-            revoked: &ca.revoked,
-            pending: &ca.pending,
-        })
-        .unwrap();
-        let migrated: Community = amana_shared_kernel::canonical::decode::<CommunityV1>(&old)
-            .unwrap()
-            .into();
-        assert_eq!(migrated.id(), ca.id());
-        assert_eq!(migrated.roster(t(5)), ca.roster(t(5)));
-        // And the current layout round-trips.
-        let now = amana_shared_kernel::canonical::encode(&migrated).unwrap();
-        assert_eq!(
-            amana_shared_kernel::canonical::decode::<Community>(&now)
-                .unwrap()
-                .roster(t(5)),
-            ca.roster(t(5))
-        );
     }
 
     #[test]

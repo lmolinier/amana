@@ -7,9 +7,7 @@ use std::{
     sync::{atomic::AtomicUsize, Arc, Mutex, MutexGuard, RwLock},
 };
 
-use amana_community::{
-    Community, CommunityUpdate, CommunityV1, Invitation, JoinRequest, MembershipCert, Role,
-};
+use amana_community::{Community, CommunityUpdate, Invitation, JoinRequest, MembershipCert, Role};
 use amana_crypto::{aead, SymmetricKey};
 use amana_identity::{
     DeviceCert, DeviceId, DeviceIdentity, MemberId, MemberIdentity, MemberPublic, MemberSeed,
@@ -74,49 +72,6 @@ pub(crate) struct State {
 pub(crate) struct PeerRecord {
     pub(crate) addr: EndpointAddr,
     pub(crate) label: String,
-}
-
-/// Format of the state before communities knew demotions, re-read and migrated.
-#[derive(Deserialize)]
-struct StateV2 {
-    spaces: BTreeMap<String, Space>,
-    communities: Vec<CommunityV1>,
-    pending_joins: Vec<Invitation>,
-    device_seed: Option<[u8; 32]>,
-    device_cert: Option<DeviceCert>,
-    peers: Vec<PeerRecord>,
-}
-
-impl From<StateV2> for State {
-    fn from(v2: StateV2) -> Self {
-        State {
-            spaces: v2.spaces,
-            communities: v2.communities.into_iter().map(Community::from).collect(),
-            pending_joins: v2.pending_joins,
-            device_seed: v2.device_seed,
-            device_cert: v2.device_cert,
-            peers: v2.peers,
-        }
-    }
-}
-
-/// Oldest format of the state (without device identity or peers), re-read and migrated.
-#[derive(Deserialize)]
-struct StateV1 {
-    spaces: BTreeMap<String, Space>,
-    communities: Vec<CommunityV1>,
-    pending_joins: Vec<Invitation>,
-}
-
-impl From<StateV1> for State {
-    fn from(v1: StateV1) -> Self {
-        State {
-            spaces: v1.spaces,
-            communities: v1.communities.into_iter().map(Community::from).collect(),
-            pending_joins: v1.pending_joins,
-            ..State::default()
-        }
-    }
 }
 
 /// An Amana node: the member's identity, their spaces, their communities, and their data.
@@ -1036,14 +991,27 @@ impl Node {
         };
         let plain = aead::open(key, &sealed, STATE_AAD)
             .map_err(|_| NodeError::Corrupted("local state unreadable or tampered with".into()))?;
-        // The format is positional: an older layout is recognized by using exactly all the bytes
-        // (read as the current one it would be misread), then migrated; otherwise the current one.
-        canonical::decode_exact::<StateV2>(&plain)
-            .map(State::from)
-            .or_else(|_| canonical::decode_exact::<StateV1>(&plain).map(State::from))
-            .or_else(|_| canonical::decode::<State>(&plain))
-            .map_err(|_| NodeError::Corrupted("invalid local state".into()))
+        read_state(&plain).map_err(|_| NodeError::Corrupted("invalid local state".into()))
     }
+}
+
+/// Reads the stored state, in the current layout or in an older one that is migrated.
+///
+/// The format is positional (postcard): a field added to a type changes the bytes, and the old
+/// bytes read as the new layout are misread rather than refused. So an older layout is tried
+/// first, with `canonical::decode_exact` (all the bytes must be used, which the current layout
+/// never satisfies when it is longer), then the current one.
+///
+/// To change the layout of the state (or of a type in it, such as `Community`):
+/// 1. keep the old layout as a type that derives `Deserialize` (a copy of the structs as they
+///    were), with `impl From<Old> for State`;
+/// 2. add it below, newest first:
+///    `if let Ok(old) = canonical::decode_exact::<StateV2>(plain) { return Ok(old.into()); }`;
+/// 3. test it by writing a state in the old layout and opening the node on it (the tests of
+///    `persistence.rs` show how to read and seal the state file);
+/// 4. drop the old layout once nobody can have it any more.
+fn read_state(plain: &[u8]) -> Result<State, canonical::CanonicalError> {
+    canonical::decode::<State>(plain)
 }
 
 fn write_state(path: &Path, key: &SymmetricKey, state: &State) -> Result<(), NodeError> {
