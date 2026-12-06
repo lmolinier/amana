@@ -210,6 +210,9 @@ object PhotoSync {
     } catch (_: Exception) { 0L }
 }
 
+/** How many files travel to the node at once. */
+private const val PARALLEL = 4
+
 /**
  * Uploads the photos and videos that are new since the last pass into the chosen space, as
  * `<album>/<year>/<month>/<name>` (the album is the phone's folder: Camera, Screenshots…).
@@ -325,51 +328,82 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         if (node.spaces().none { it.name == name }) node.createSpace(name)
     }
 
+    /**
+     * Several files travel at once: one at a time, each file waits for its own round trips and for
+     * the node to store it, and the link sits idle in between. The progress mark only moves over
+     * files that are all done, so a pass cut short never skips one that did not get there.
+     */
     private fun upload(node: AmanaClient, settings: PhotoSettings, collection: String, items: List<Item>) {
-        val known = HashMap<String, Map<String, Long>>() // folder -> name -> size, listed once per pass
+        val known = HashMap<String, MutableMap<String, Long>>() // folder -> name -> size, listed once per pass
         val month = SimpleDateFormat("yyyy/MM", Locale.US).apply { timeZone = TimeZone.getDefault() }
-        for (item in items) {
-            if (isStopped) break
-            val folder = "${clean(item.album)}/${month.format(Date(item.taken))}"
-            current = "$folder/${clean(item.name)}"
-            publish()
-            val there = known.getOrPut(folder) { listing(node, settings.space, folder) }
-            var name = clean(item.name)
-            val existing = there[name]
-            if (existing != null && existing == item.size) {
-                settings.setMark(collection, item.added, item.id) // already on the node
-                present++; done++; continue
-            }
-            if (existing != null) name = name.substringBeforeLast('.') + "_${item.id}" + name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
-            current = "$folder/$name"
-            publish(force = true) // the upload may take a while: say which file it is
+        val lock = Any()
+        val finished = BooleanArray(items.size)
+        var mark = 0
+        var failure: Throwable? = null
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(PARALLEL)
+        val slots = java.util.concurrent.Semaphore(PARALLEL)
 
-            if (samples.isEmpty()) samples.addLast(System.currentTimeMillis() to bytes) // the speed counts from the first upload
-            val temp = File.createTempFile("photo", null, context.cacheDir)
-            try {
-                val input = context.contentResolver.openInputStream(item.uri)
-                if (input == null) { done++; continue } // gone since the query
-                input.use { src -> temp.outputStream().use { src.copyTo(it) } }
-                node.upload(settings.space, "$folder/$name", temp.path)
-                known[folder] = there + (name to temp.length())
-                uploaded++
-                bytes += temp.length()
-                sampled()
-                note(SyncFile(current, SyncFile.UPLOADED, temp.length(), ""))
-            } catch (e: java.io.IOException) {
-                skipped++ // this file cannot be read here: leave it, and carry on with the others
-                note(SyncFile(current, SyncFile.SKIPPED, item.size, "cannot be read on this phone: ${e.message ?: "I/O error"}"))
-            } catch (e: SecurityException) {
-                skipped++
-                note(SyncFile(current, SyncFile.SKIPPED, item.size, "not allowed to read it"))
-            } finally { temp.delete() }
-            // What the node says (network, not authorized, quota) leaves the pass and the mark as
-            // they are: it is retried later. A file that cannot be read on the phone does not hold
-            // back all that follows.
-            settings.setMark(collection, item.added, item.id)
-            done++
-            publish()
+        fun finish(i: Int) = synchronized(lock) {
+            finished[i] = true
+            while (mark < items.size && finished[mark]) { settings.setMark(collection, items[mark].added, items[mark].id); mark++ }
         }
+
+        fun send(i: Int, item: Item, path: String, target: String) {
+            try {
+                val temp = File.createTempFile("photo", null, context.cacheDir)
+                try {
+                    val input = context.contentResolver.openInputStream(item.uri)
+                    if (input == null) { synchronized(lock) { done++; publish() }; finish(i); return } // gone since the query
+                    input.use { src -> temp.outputStream().use { src.copyTo(it) } }
+                    node.upload(settings.space, target, temp.path)
+                    val length = temp.length()
+                    synchronized(lock) { uploaded++; bytes += length; sampled(); note(SyncFile(path, SyncFile.UPLOADED, length, "")); done++; publish() }
+                    finish(i)
+                } catch (e: java.io.IOException) {
+                    // This file cannot be read here: leave it, and carry on with the others.
+                    synchronized(lock) { skipped++; note(SyncFile(path, SyncFile.SKIPPED, item.size, "cannot be read on this phone: ${e.message ?: "I/O error"}")); done++; publish() }
+                    finish(i)
+                } catch (e: SecurityException) {
+                    synchronized(lock) { skipped++; note(SyncFile(path, SyncFile.SKIPPED, item.size, "not allowed to read it")); done++; publish() }
+                    finish(i)
+                } finally { temp.delete() }
+            } catch (e: Throwable) {
+                // What the node says (network, not authorized, quota) leaves the pass and the mark as
+                // they are: it is retried later.
+                synchronized(lock) { if (failure == null) { failure = e; current = path } }
+            } finally { slots.release() }
+        }
+
+        try {
+            for ((i, item) in items.withIndex()) {
+                if (isStopped || synchronized(lock) { failure != null }) break
+                val folder = "${clean(item.album)}/${month.format(Date(item.taken))}"
+                synchronized(lock) { current = "$folder/${clean(item.name)}"; publish() }
+                val there = known.getOrPut(folder) { listing(node, settings.space, folder).toMutableMap() }
+                var name = clean(item.name)
+                val existing = there[name]
+                if (existing != null && existing == item.size) {
+                    synchronized(lock) { present++; done++ } // already on the node
+                    finish(i); continue
+                }
+                if (existing != null) name = name.substringBeforeLast('.') + "_${item.id}" + name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+                there[name] = item.size // a later file of the same name must not take this one's place
+                val path = "$folder/$name"
+                synchronized(lock) {
+                    current = path
+                    if (samples.isEmpty()) samples.addLast(System.currentTimeMillis() to bytes) // the speed counts from the first upload
+                    publish(force = true) // the upload may take a while: say which file it is
+                }
+                slots.acquire() // wait for a free place
+                pool.execute { send(i, item, path, path) }
+            }
+        } finally {
+            pool.shutdown()
+            pool.awaitTermination(1, java.util.concurrent.TimeUnit.DAYS)
+        }
+        synchronized(lock) { publish(force = true) }
+        val failed = synchronized(lock) { failure }
+        if (failed != null) throw failed
     }
 
     private fun listing(node: AmanaClient, space: String, folder: String): Map<String, Long> =

@@ -1,6 +1,6 @@
 [package]
 name = "amana-rendezvous-server"
-version = "0.8.5"
+version = "0.8.6"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -11,10 +11,10 @@ name = "rendezvous"
 path = "src/main.rs"
 
 [dependencies]
-amana-identity = { version = "0.8.5", path = "../../crates/identity" }
-amana-rendezvous = { version = "0.8.5", path = "../../crates/rendezvous" }
-amana-rendezvous-proto = { version = "0.8.5", path = "../../crates/rendezvous-proto" }
-amana-shared-kernel = { version = "0.8.5", path = "../../crates/shared-kernel" }
+amana-identity = { version = "0.8.6", path = "../../crates/identity" }
+amana-rendezvous = { version = "0.8.6", path = "../../crates/rendezvous" }
+amana-rendezvous-proto = { version = "0.8.6", path = "../../crates/rendezvous-proto" }
+amana-shared-kernel = { version = "0.8.6", path = "../../crates/shared-kernel" }
 clap = { version = "4.6.10", features = ["derive"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal"] }
 tracing = "0.1.44"

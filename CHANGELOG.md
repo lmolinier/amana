@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.6 — 2026-12-06
+
+#### Changed
+
+- **Thumbnails come much sooner after a backup.** The node made them one at a time and, at each
+  batch of new pictures, walked the whole space again. It now looks only at the pictures that were
+  just added (the full look stays for the start, a rescan, a deletion or a move) and makes three
+  thumbnails at once. In the Android app, "Recently backed up" shows the phone's own thumbnail of
+  the pictures it just sent, without waiting for the node's.
+
+- **Android: the photo backup sends four files at a time.** One file at a time left the link idle
+  while the phone and the node each waited on their own round trips (about 3 s a file for photos of
+  4 MB, where the node alone takes 1 s). On the same test, 12 photos took 1 min 27 s instead of
+  3 min 21 s. The progress mark still only moves past files that are all done.
+
 ## 0.8.5 — 2026-12-06
 
 #### Changed

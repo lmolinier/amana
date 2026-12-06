@@ -181,7 +181,10 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             background = ctx.shape(ctx.col(R.color.panel2), 10)
             clipToOutline = true; outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
         }
-        Thumbs.load(ctx, space, p.stem, thumb, ctx.getDrawable(R.drawable.ic_image)?.also { it.setTint(ctx.col(R.color.line)) })
+        val placeholder = ctx.getDrawable(R.drawable.ic_image)?.also { it.setTint(ctx.col(R.color.line)) }
+        thumb.setImageDrawable(placeholder)
+        // The phone's own thumbnail first: the node makes its own later.
+        LocalThumbs.load(ctx, p.name, p.size, thumb) { Thumbs.load(ctx, space, p.stem, thumb, placeholder) }
         val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(12), 0, 0, 0) }
         texts.addView(ctx.text(p.name, 15f, weight = 600).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
         texts.addView(ctx.muted(listOf(

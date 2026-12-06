@@ -152,3 +152,28 @@ fn a_rescan_needs_a_hook_to_run() {
     .unwrap();
     assert!(node.rescan().is_err());
 }
+
+#[test]
+fn pictures_added_in_several_folders_each_get_theirs_without_a_walk_of_the_space() {
+    let (node, _dir) = node();
+    node.create_space("album").unwrap();
+    // Wait for the first (whole) look to be over, so that what follows is only added pictures.
+    std::thread::sleep(Duration::from_millis(1500));
+    let mut expected = Vec::new();
+    for i in 0..9u8 {
+        let path = format!("Camera/2026/{:02}/p{i}.png", i % 3 + 1);
+        let summary = node
+            .add_file("album", &path, png(48 + u32::from(i), 48, i).as_slice())
+            .unwrap();
+        for p in [
+            thumbnail_path(&summary.content_hash),
+            meta_path(&summary.content_hash),
+        ] {
+            expected.push(p.rsplit_once('/').unwrap().1.to_string());
+        }
+    }
+    wait_for("all the thumbnails", || {
+        let have = names(&node, "album");
+        expected.iter().all(|n| have.contains(n))
+    });
+}

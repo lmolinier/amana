@@ -15,7 +15,10 @@ mod thumb;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::Arc,
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
 };
 
 use amana_node::{FileEvent, Hook, Node};
@@ -30,6 +33,11 @@ pub const THUMBNAIL_DIR: &str = ".thumbnails";
 pub const RESERVED_DIRS: [&str; 2] = [THUMBNAIL_DIR, ".albums"];
 /// Pictures larger than this are not decoded.
 const MAX_PICTURE_BYTES: u64 = 96 * 1024 * 1024;
+
+/// How many thumbnails are made at once. Each one holds a picture and its decoded image in memory,
+/// and every one reads and writes on the same disk: a few are enough to hide the waiting (on a
+/// network disk, each file costs several round trips), more only crowd a small machine.
+const WORKERS: usize = 3;
 
 /// The extensions of the pictures that get a thumbnail.
 const EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "gif", "webp", "bmp"];
@@ -166,16 +174,12 @@ impl Thumbnailer {
             .map(|e| e.name)
             .collect();
 
-        for (hash, path) in &pictures {
-            if have.contains(&format!("{}.jpg", stem(hash)))
-                && have.contains(&format!("{}.json", stem(hash)))
-            {
-                continue;
-            }
-            if let Err(e) = make(node, space, hash, path) {
-                tracing::debug!("thumbnail of {path}: {e}");
-            }
-        }
+        let todo: Vec<(String, String)> = pictures
+            .iter()
+            .filter(|(hash, _)| !has_both(&have, hash))
+            .map(|(hash, path)| (hash.clone(), path.clone()))
+            .collect();
+        make_all(node, space, &todo);
 
         let wanted: BTreeSet<String> = pictures
             .keys()
@@ -187,36 +191,120 @@ impl Thumbnailer {
     }
 }
 
+impl Thumbnailer {
+    /// Makes the thumbnails of the pictures just added at these paths, without looking at the rest
+    /// of the space: a listing of each folder and of the thumbnails, not a walk of everything. The
+    /// thumbnails of what was there before are made up for by [`Thumbnailer::reconcile`].
+    pub fn reconcile_paths(node: &Node, space: &str, paths: &BTreeSet<String>) {
+        let mut folders: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for path in paths {
+            let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+            folders.entry(dir).or_default().insert(name);
+        }
+        let have: BTreeSet<String> = node
+            .list(space, THUMBNAIL_DIR)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| e.name)
+            .collect();
+        let mut todo: BTreeMap<String, String> = BTreeMap::new();
+        for (dir, names) in folders {
+            let Ok(entries) = node.list_detailed(space, dir) else {
+                continue;
+            };
+            for entry in entries {
+                if entry.is_dir
+                    || !names.contains(entry.name.as_str())
+                    || entry.size.unwrap_or(0) > MAX_PICTURE_BYTES
+                {
+                    continue;
+                }
+                let Some(hash) = entry.content_hash else {
+                    continue;
+                };
+                if !has_both(&have, &hash) {
+                    let path = if dir.is_empty() {
+                        entry.name.clone()
+                    } else {
+                        format!("{dir}/{}", entry.name)
+                    };
+                    todo.entry(hash).or_insert(path);
+                }
+            }
+        }
+        make_all(node, space, &todo.into_iter().collect::<Vec<_>>());
+    }
+}
+
+/// Both the thumbnail and the description of this content are there.
+fn has_both(have: &BTreeSet<String>, hash: &str) -> bool {
+    have.contains(&format!("{}.jpg", stem(hash))) && have.contains(&format!("{}.json", stem(hash)))
+}
+
+/// Makes these thumbnails, a few at a time. One that fails is left for a later pass.
+fn make_all(node: &Node, space: &str, todo: &[(String, String)]) {
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..WORKERS.min(todo.len()) {
+            scope.spawn(|| {
+                while let Some((hash, path)) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    if let Err(e) = make(node, space, hash, path) {
+                        tracing::debug!("thumbnail of {path}: {e}");
+                    }
+                }
+            });
+        }
+    });
+}
+
 impl Hook for Thumbnailer {
     fn name(&self) -> &'static str {
         "thumbnails"
     }
 
     fn handle(&self, node: &Arc<Node>, events: &[FileEvent]) {
-        let mut spaces = BTreeSet::new();
+        // What needs the whole space looked at (something left, moved, or the node just
+        // started), and what is only pictures that were added.
+        let mut whole = BTreeSet::new();
+        let mut added: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut all = false;
         for event in events {
             match event {
-                FileEvent::Added { space, path } | FileEvent::Removed { space, path } => {
+                FileEvent::Added { space, path } => {
+                    if !is_reserved(path) && is_picture(path) {
+                        added.entry(space.clone()).or_default().insert(path.clone());
+                    }
+                }
+                FileEvent::Removed { space, path } => {
                     if !is_reserved(path) {
-                        spaces.insert(space.clone());
+                        whole.insert(space.clone());
                     }
                 }
                 FileEvent::Moved { space, from, to } => {
                     if !is_reserved(from) || !is_reserved(to) {
-                        spaces.insert(space.clone());
+                        whole.insert(space.clone());
                     }
                 }
                 FileEvent::Changed => all = true,
             }
         }
         if all {
-            spaces.extend(node.spaces().into_iter().map(|s| s.name));
+            whole.extend(node.spaces().into_iter().map(|s| s.name));
         }
-        for name in spaces {
-            // Only the owner writes in a space.
-            if node.spaces().iter().any(|s| s.name == name && s.owned) {
-                Self::reconcile(node, &name);
+        let owned: BTreeSet<String> = node
+            .spaces()
+            .into_iter()
+            .filter(|s| s.owned) // Only the owner writes in a space.
+            .map(|s| s.name)
+            .collect();
+        for name in &whole {
+            if owned.contains(name) {
+                Self::reconcile(node, name);
+            }
+        }
+        for (name, paths) in &added {
+            if owned.contains(name) && !whole.contains(name) {
+                Self::reconcile_paths(node, name, paths);
             }
         }
     }

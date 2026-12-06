@@ -64,7 +64,7 @@ dependencies = [
 
 [[package]]
 name = "amana"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-bootstrap",
  "amana-client",
@@ -89,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "amana-bootstrap"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-crypto",
  "amana-shared-kernel",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "amana-client"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-community",
  "amana-crypto",
@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "amana-community"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-crypto",
  "amana-identity",
@@ -137,7 +137,7 @@ dependencies = [
 
 [[package]]
 name = "amana-crypto"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "blake3",
  "chacha20poly1305 0.10.1",
@@ -157,7 +157,7 @@ dependencies = [
 
 [[package]]
 name = "amana-ffi"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-client",
  "amana-node",
@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "amana-identity"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-crypto",
  "amana-shared-kernel",
@@ -182,7 +182,7 @@ dependencies = [
 
 [[package]]
 name = "amana-library"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-crypto",
  "amana-identity",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "amana-net"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-community",
  "amana-crypto",
@@ -219,7 +219,7 @@ dependencies = [
 
 [[package]]
 name = "amana-netsim"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-shared-kernel",
  "tokio",
@@ -227,7 +227,7 @@ dependencies = [
 
 [[package]]
 name = "amana-node"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-community",
  "amana-crypto",
@@ -257,7 +257,7 @@ dependencies = [
 
 [[package]]
 name = "amana-photos"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-node",
  "image",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "amana-plugins"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-node",
  "amana-shared-kernel",
@@ -283,7 +283,7 @@ dependencies = [
 
 [[package]]
 name = "amana-remote"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-community",
  "amana-identity",
@@ -295,7 +295,7 @@ dependencies = [
 
 [[package]]
 name = "amana-rendezvous"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-identity",
  "amana-rendezvous-proto",
@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "amana-rendezvous-client"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-crypto",
  "amana-identity",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "amana-rendezvous-proto"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-crypto",
  "amana-identity",
@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "amana-rendezvous-server"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-identity",
  "amana-rendezvous",
@@ -356,7 +356,7 @@ dependencies = [
 
 [[package]]
 name = "amana-shared-kernel"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "postcard",
  "serde",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "amana-storage"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-crypto",
  "amana-shared-kernel",
@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "amana-store-fs"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-crypto",
  "amana-shared-kernel",
@@ -389,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "amana-web"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "amana-crypto",
  "amana-node",
