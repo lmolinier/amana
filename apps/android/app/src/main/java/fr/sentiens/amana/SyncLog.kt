@@ -133,6 +133,8 @@ object SyncProgress {
         val stage: String = UPLOADING,
         /** Bytes per second over the last seconds of the pass; 0 until it can be told. */
         val speed: Long = 0,
+        /** The files on their way at this moment (several travel at once). */
+        val active: List<String> = emptyList(),
     ) {
         companion object {
             const val CONNECTING = "connecting"

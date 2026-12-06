@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.7 — 2026-12-06
+
+#### Fixed
+
+- **Android: the backup keeps going with the screen off.** A pass now runs as a foreground job
+  with a notification ("Backing up your photos"), so the system no longer stops it after a few
+  minutes or when the phone goes to sleep.
+- **Android: the progress adds up the files that travel together.** The amount sent and the speed
+  count the bytes of all the uploads in flight as they leave, not only those of finished files,
+  and the page lists the files being sent.
+
 ## 0.8.6 — 2026-12-06
 
 #### Changed

@@ -38,7 +38,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         progressBackgroundTintList = ColorStateList.valueOf(ctx.col(R.color.line))
     }
     private val barText = ctx.muted("", 13f).apply { setPadding(0, ctx.dp(6), 0, 0) }
-    private val statusCurrent = ctx.muted("", 12f).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }
+    private val statusCurrent = ctx.muted("", 12f).apply { maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }
     /** The link with the node, always visible: a dot (green when it works), the path and the round trip. */
     private val connection = ctx.muted("Checking the connection…", 13f).apply { setPadding(0, ctx.dp(12), 0, 0) }
     private val actions = LinearLayout(ctx).apply { setPadding(0, ctx.dp(14), 0, 0) }
@@ -312,8 +312,9 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             bar.visibility = if (running.stage == SyncProgress.State.UPLOADING && running.total > 0) View.VISIBLE else View.GONE
             bar.progress = (1000L * running.done / running.total.coerceAtLeast(1)).toInt()
             barText.visibility = View.GONE
-            statusCurrent.text = running.current
-            statusCurrent.visibility = if (running.current.isEmpty()) View.GONE else View.VISIBLE
+            val shown = running.active.ifEmpty { listOfNotNull(running.current.takeIf { it.isNotEmpty() }) }
+            statusCurrent.text = shown.joinToString("\n")
+            statusCurrent.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
             buttons()
             return
         }

@@ -212,6 +212,8 @@ object PhotoSync {
 
 /** How many files travel to the node at once. */
 private const val PARALLEL = 4
+private const val CHANNEL = "photo-backup"
+private const val NOTIFICATION = 7001
 
 /**
  * Uploads the photos and videos that are new since the last pass into the chosen space, as
@@ -237,6 +239,9 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
     private var skipped = 0
     private var bytes = 0L
     private var current = ""
+    /** The files on their way now, by their place in the pass. */
+    private val active = java.util.TreeMap<Int, String>()
+    private var node: AmanaClient? = null
     private var stage = SyncProgress.State.CONNECTING
     /** (time, bytes sent so far) after each file, over the last seconds: the speed is read from it. */
     private val samples = java.util.ArrayDeque<Pair<Long, Long>>()
@@ -256,9 +261,12 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         return if (ms < 1000) 0 else (last.second - first.second) * 1000 / ms
     }
 
+    /** Bytes handed to the connection so far, files still travelling included. */
+    private fun sent(): Long = node?.bytesSent()?.toLong() ?: bytes
+
     private fun sampled() {
         val now = System.currentTimeMillis()
-        samples.addLast(now to bytes)
+        samples.addLast(now to sent())
         while (samples.size > 2 && now - samples.peekFirst()!!.first > 15_000) samples.pollFirst()
     }
 
@@ -267,10 +275,48 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         val now = System.currentTimeMillis()
         if (!force && now - lastPublished < 250) return
         lastPublished = now
-        SyncProgress.update(SyncProgress.State(trigger, started, total, done, uploaded, bytes, current, stage, speed()))
+        SyncProgress.update(SyncProgress.State(trigger, started, total, done, uploaded, sent(), current, stage, speed(), active.values.toList()))
+        if (stage == SyncProgress.State.UPLOADING) notifyProgress(now)
+    }
+
+    private var lastNotified = 0L
+
+    private fun notification(): android.app.Notification {
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        nm.createNotificationChannel(android.app.NotificationChannel(CHANNEL, "Photo backup", android.app.NotificationManager.IMPORTANCE_LOW))
+        val open = android.app.PendingIntent.getActivity(
+            context, 0, android.content.Intent(context, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return android.app.Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_sync)
+            .setContentTitle("Backing up your photos")
+            .setContentText(if (total > 0) "$done of $total" else "Connecting to your node…")
+            .setProgress(total.coerceAtLeast(1), done, total == 0)
+            .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
+            .build()
+    }
+
+    /**
+     * A pass that runs in the foreground, with a notification, is not stopped by the system after a
+     * few minutes or when the screen goes off; without the permission, or when the system refuses
+     * to start it from the background, it runs as an ordinary job.
+     */
+    private fun foreground() {
+        runCatching {
+            val type = if (Build.VERSION.SDK_INT >= 29) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
+            setForegroundAsync(androidx.work.ForegroundInfo(NOTIFICATION, notification(), type))
+        }
+    }
+
+    private fun notifyProgress(now: Long) {
+        if (now - lastNotified < 2000) return
+        lastNotified = now
+        foreground()
     }
 
     override fun doWork(): Result {
+        foreground()
         val settings = PhotoSettings(context)
         if (!settings.enabled || !PhotoSync.hasPermission(context)) return Result.success()
         var outcome = SyncRun.DONE
@@ -278,6 +324,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         return try {
             publish(force = true)
             val node = Config.connect(context)
+            this.node = node
             ensureSpace(node, settings.space)
             stage = SyncProgress.State.LISTING
             publish(force = true)
@@ -357,7 +404,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                     input.use { src -> temp.outputStream().use { src.copyTo(it) } }
                     node.upload(settings.space, target, temp.path)
                     val length = temp.length()
-                    synchronized(lock) { uploaded++; bytes += length; sampled(); note(SyncFile(path, SyncFile.UPLOADED, length, "")); done++; publish() }
+                    synchronized(lock) { uploaded++; bytes += length; note(SyncFile(path, SyncFile.UPLOADED, length, "")); done++; publish() }
                     finish(i)
                 } catch (e: java.io.IOException) {
                     // This file cannot be read here: leave it, and carry on with the others.
@@ -371,8 +418,12 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                 // What the node says (network, not authorized, quota) leaves the pass and the mark as
                 // they are: it is retried later.
                 synchronized(lock) { if (failure == null) { failure = e; current = path } }
-            } finally { slots.release() }
+            } finally { synchronized(lock) { active.remove(i) }; slots.release() }
         }
+
+        // The speed and the bar move while the files travel, not only when one is complete.
+        val ticker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
+        ticker.scheduleWithFixedDelay({ synchronized(lock) { sampled(); publish(force = true) } }, 1, 1, java.util.concurrent.TimeUnit.SECONDS)
 
         try {
             for ((i, item) in items.withIndex()) {
@@ -391,15 +442,17 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                 val path = "$folder/$name"
                 synchronized(lock) {
                     current = path
-                    if (samples.isEmpty()) samples.addLast(System.currentTimeMillis() to bytes) // the speed counts from the first upload
+                    if (samples.isEmpty()) samples.addLast(System.currentTimeMillis() to sent()) // the speed counts from the first upload
                     publish(force = true) // the upload may take a while: say which file it is
                 }
                 slots.acquire() // wait for a free place
+                synchronized(lock) { active[i] = path }
                 pool.execute { send(i, item, path, path) }
             }
         } finally {
             pool.shutdown()
             pool.awaitTermination(1, java.util.concurrent.TimeUnit.DAYS)
+            ticker.shutdownNow()
         }
         synchronized(lock) { publish(force = true) }
         val failed = synchronized(lock) { failure }

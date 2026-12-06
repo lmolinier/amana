@@ -3,7 +3,15 @@
 //! Everything is blocking: Swift calls it from a background queue. Transfers go through file
 //! paths, because that is what a File Provider extension is handed and expects.
 
-use std::{fs::File, path::Path, sync::Arc};
+use std::{
+    fs::File,
+    io::Read,
+    path::Path,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+};
 
 use amana_client::{
     Client, ClientError, ClientKey, ClientOptions, EnrollToken, PairToken, RelayInfo, RelaySettings,
@@ -309,6 +317,22 @@ pub fn diagnose(ticket: String, key_path: String, relay: Option<RelayConfig>) ->
 #[derive(uniffi::Object)]
 pub struct AmanaClient {
     inner: Client,
+    /// Bytes of uploaded files handed to the connection so far, by all the uploads at once.
+    sent: Arc<AtomicU64>,
+}
+
+/// A file that counts the bytes read from it.
+struct Counting {
+    file: File,
+    sent: Arc<AtomicU64>,
+}
+
+impl Read for Counting {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.file.read(buf)?;
+        self.sent.fetch_add(n as u64, Ordering::Relaxed);
+        Ok(n)
+    }
 }
 
 #[uniffi::export]
@@ -325,7 +349,10 @@ impl AmanaClient {
             relay: relay.map(Into::into),
         };
         let inner = Client::connect(&ticket, &key, options)?;
-        Ok(Arc::new(Self { inner }))
+        Ok(Arc::new(Self {
+            inner,
+            sent: Arc::default(),
+        }))
     }
 
     /// The paths of the connection with the node: the selected one is in use (a direct address,
@@ -417,6 +444,12 @@ impl AmanaClient {
             .collect())
     }
 
+    /// Bytes of files sent so far, counted as they leave for the node: the uploads in progress
+    /// are included, partly sent.
+    pub fn bytes_sent(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
+    }
+
     /// Uploads the local file `source` as `path` in the space.
     pub fn upload(
         &self,
@@ -424,7 +457,11 @@ impl AmanaClient {
         path: String,
         source: String,
     ) -> Result<FileInfo, AmanaError> {
-        let f = self.inner.put(&space, &path, File::open(source)?)?;
+        let file = Counting {
+            file: File::open(source)?,
+            sent: self.sent.clone(),
+        };
+        let f = self.inner.put(&space, &path, file)?;
         Ok(FileInfo {
             size: f.size,
             modified: f.modified,
