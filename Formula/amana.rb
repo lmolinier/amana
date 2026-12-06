@@ -2,24 +2,24 @@
 class Amana < Formula
   desc "Self-hosted, end-to-end encrypted file store shared by a community"
   homepage "https://github.com/lmolinier/amana"
-  version "0.8.3"
+  version "0.8.4"
   license "AGPL-3.0-or-later"
 
   on_macos do
     on_arm do
-      url "https://github.com/lmolinier/amana/releases/download/v0.8.3/amana-v0.8.3-aarch64-apple-darwin.tar.gz"
-      sha256 "4610e713e1026c9159604f39e3fefb20e1e6f4142d829146074e44e646220de8"
+      url "https://github.com/lmolinier/amana/releases/download/v0.8.4/amana-v0.8.4-aarch64-apple-darwin.tar.gz"
+      sha256 "e77cad0a0b5bd2a33950c5ab30b1157b03cdd23680d598dc5dbf5526010ca0b5"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/lmolinier/amana/releases/download/v0.8.3/amana-v0.8.3-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "32486ffb9656aadad78f48a105d5c243cbe7f80e9c2555ab7c261268ad5fa939"
+      url "https://github.com/lmolinier/amana/releases/download/v0.8.4/amana-v0.8.4-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "350c01b92a3e9c26d486950205e4fa6beffeef192b88f4213731c39f40ee2749"
     end
     on_intel do
-      url "https://github.com/lmolinier/amana/releases/download/v0.8.3/amana-v0.8.3-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "e3ae44b89a3c4b2e47db34c89cb81aa06c7bfba946043dc10f023b671c293a9c"
+      url "https://github.com/lmolinier/amana/releases/download/v0.8.4/amana-v0.8.4-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "2acc6c9ff1a0e03fa186782cc100aa8f4d190e96d790f8bd11b75f14c2e7da71"
     end
   end
 
