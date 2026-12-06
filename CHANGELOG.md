@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.4 — 2026-12-06
+
+#### Changed
+
+- **Uploads are several times faster when the data is on a network disk** (CIFS, NFS), which is
+  where the time went, not in the LAN: a store makes each chunk durable (a sync) before
+  acknowledging it, a few hundred milliseconds each on a network share, and chunks were written one
+  after the other. They are now written by 16 threads while the next ones are cut and sealed (the
+  file is still acknowledged only once all its chunks are stored, so durability is unchanged), and
+  the folders of the path of a new version are stored together. Measured on the test VM, whose
+  data is on the box's CIFS share: 7 MiB/s became 25-30 MiB/s for a large file.
+- **Publishing a version no longer lists the folder of versions.** The newest version of a space
+  is kept in memory (and checked against the next number on disk), where finding it listed every
+  version of the space twice per file added: 7,000 entries after a photo backup, so each photo
+  became slower than the one before on a network disk.
+
 ## 0.8.3 — 2026-12-05
 
 #### Added

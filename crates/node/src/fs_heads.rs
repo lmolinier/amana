@@ -1,11 +1,13 @@
 use std::{
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 use amana_crypto::{random_bytes, Hash};
 use amana_library::{Head, HeadStore, HeadStoreError, SpaceId};
-use amana_shared_kernel::canonical;
+use amana_shared_kernel::{canonical, LockExt};
 
 use amana_store_fs::private::{create_new_private, create_private_dir};
 
@@ -19,16 +21,27 @@ use amana_store_fs::private::{create_new_private, create_private_dir};
 /// Appending is **exclusive and atomic**: the head is first written to a temporary
 /// file, then published through a hard link to its final name. If two writers
 /// target the same number, only one succeeds and the other gets `Conflict`.
+///
+/// The newest head of each space is kept in memory (checked against the next number on disk
+/// at each read): finding the newest one by listing the folder cost a full listing (thousands of entries
+/// after a photo backup, each a round trip on a network disk) for every file added.
 #[derive(Debug, Clone)]
 pub struct FsHeadStore {
     root: PathBuf,
+    tips: Arc<Mutex<HashMap<SpaceId, Head>>>,
+    /// One append at a time: the check of the tip, the publication and the update of the tip.
+    appending: Arc<Mutex<()>>,
 }
 
 impl FsHeadStore {
     pub fn open(root: impl Into<PathBuf>) -> io::Result<Self> {
         let root = root.into();
         create_private_dir(&root)?;
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            tips: Arc::default(),
+            appending: Arc::default(),
+        })
     }
 
     /// Spaces for which at least one head is held.
@@ -52,6 +65,7 @@ impl FsHeadStore {
 
     /// Deletes every version of a space held here.
     pub fn remove_space(&self, space: &SpaceId) -> io::Result<()> {
+        self.tips.locked().remove(space);
         match fs::remove_dir_all(self.space_dir(space)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -111,25 +125,68 @@ fn backend(e: io::Error) -> HeadStoreError {
 impl HeadStore for FsHeadStore {
     fn latest(&self, space: &SpaceId) -> Result<Option<Head>, HeadStoreError> {
         let dir = self.space_dir(space);
-        match Self::sequence_numbers(&dir)?.last() {
-            Some(seq) => Self::read_head(&dir, *seq).map(Some),
-            None => Ok(None),
+        let cached = self.tips.locked().get(space).cloned();
+        if let Some(head) = cached {
+            // One look for the next number instead of a listing: files put in the folder by
+            // something else (a restored backup, a copy) are still noticed.
+            if !Self::head_path(&dir, head.body.seq + 1).exists() {
+                return Ok(Some(head));
+            }
+            self.tips.locked().remove(space);
+        }
+        let head = match Self::sequence_numbers(&dir)?.last() {
+            Some(seq) => Self::read_head(&dir, *seq)?,
+            None => return Ok(None),
+        };
+        // An append may have finished while the disk was being read: never go back.
+        let mut tips = self.tips.locked();
+        match tips.get(space) {
+            Some(known) if known.body.seq >= head.body.seq => Ok(Some(known.clone())),
+            _ => {
+                tips.insert(*space, head.clone());
+                Ok(Some(head))
+            }
         }
     }
 
     fn append(&self, head: &Head) -> Result<(), HeadStoreError> {
         head.verify().map_err(|_| HeadStoreError::Malformed)?;
+        let _one_at_a_time = self.appending.locked();
+        let space = head.body.space;
+        let result = self.append_checked(head);
+        match &result {
+            Ok(()) => {
+                self.tips.locked().insert(space, head.clone());
+            }
+            // Whatever happened, the next read looks at the disk again.
+            Err(_) => {
+                self.tips.locked().remove(&space);
+            }
+        }
+        result
+    }
+
+    fn history(&self, space: &SpaceId) -> Result<Vec<Head>, HeadStoreError> {
+        let dir = self.space_dir(space);
+        Self::sequence_numbers(&dir)?
+            .into_iter()
+            .map(|seq| Self::read_head(&dir, seq))
+            .collect()
+    }
+}
+
+impl FsHeadStore {
+    fn append_checked(&self, head: &Head) -> Result<(), HeadStoreError> {
         let dir = self.space_dir(&head.body.space);
         create_private_dir(&dir).map_err(backend)?;
 
-        match Self::sequence_numbers(&dir)?.last() {
+        match self.latest(&head.body.space)? {
             None => {
                 if head.body.seq != 0 || head.body.prev.is_some() {
                     return Err(HeadStoreError::Conflict);
                 }
             }
-            Some(last_seq) => {
-                let last = Self::read_head(&dir, *last_seq)?;
+            Some(last) => {
                 if head.body.seq != last.body.seq + 1 || head.body.prev != Some(last.hash()) {
                     return Err(HeadStoreError::Conflict);
                 }
@@ -172,14 +229,6 @@ impl HeadStore for FsHeadStore {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(HeadStoreError::Conflict),
             Err(e) => Err(backend(e)),
         }
-    }
-
-    fn history(&self, space: &SpaceId) -> Result<Vec<Head>, HeadStoreError> {
-        let dir = self.space_dir(space);
-        Self::sequence_numbers(&dir)?
-            .into_iter()
-            .map(|seq| Self::read_head(&dir, seq))
-            .collect()
     }
 }
 
@@ -296,7 +345,11 @@ mod tests {
         let mid = bytes.len() / 2;
         bytes[mid] ^= 1;
         fs::write(&path, bytes).unwrap();
-        assert!(store.latest(&space).is_err());
+        // The running store knows the newest head it wrote; a store opened afterwards (the
+        // daemon restarting) reads the file and notices.
+        let reopened = FsHeadStore::open(dir.path()).unwrap();
+        assert!(reopened.latest(&space).is_err());
+        assert!(reopened.history(&space).is_err());
     }
 
     #[test]

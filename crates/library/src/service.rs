@@ -6,12 +6,12 @@
 use std::{
     collections::{HashMap, HashSet},
     io::{Read, Write},
-    sync::Arc,
+    sync::{mpsc, Arc, Mutex},
 };
 
 use amana_crypto::{aead, Hash, Hasher, SymmetricKey};
 use amana_identity::{MemberId, MemberIdentity};
-use amana_shared_kernel::{canonical, Clock, Timestamp};
+use amana_shared_kernel::{canonical, Clock, LockExt, Timestamp};
 use amana_storage::{ChunkId, ChunkStore, StorageError};
 use fastcdc::v2020::{
     StreamCDC, AVERAGE_MAX, AVERAGE_MIN, MAXIMUM_MAX, MAXIMUM_MIN, MINIMUM_MAX, MINIMUM_MIN,
@@ -24,6 +24,8 @@ use crate::{
 
 const KIND_DIRECTORY: &[u8] = b"amana/v1/directory";
 const CHUNK_AAD: &[u8] = b"amana/v1/chunk";
+/// Chunks written at the same time.
+const PUT_THREADS: usize = 16;
 
 /// Parameters for content-defined chunking (FastCDC).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -514,6 +516,46 @@ impl Library {
         source: impl Read,
         previous: Option<&FileRecord>,
     ) -> Result<FileRecord, LibraryError> {
+        // Chunks are written by several threads while the next ones are cut, hashed and sealed:
+        // a store makes each chunk durable before acknowledging it (a sync), which costs a
+        // network round trip or more on a network disk, and written one by one that was the whole
+        // time of an upload. The file is not acknowledged before every chunk is stored, so
+        // durability is unchanged.
+        let (jobs, queue) = mpsc::sync_channel::<(ChunkId, Vec<u8>)>(PUT_THREADS);
+        let queue = Mutex::new(queue);
+        let failure: Mutex<Option<StorageError>> = Mutex::new(None);
+        let produced = std::thread::scope(|scope| {
+            for _ in 0..PUT_THREADS {
+                scope.spawn(|| loop {
+                    let job = queue.locked().recv();
+                    let Ok((id, bytes)) = job else { break };
+                    if failure.locked().is_some() {
+                        continue; // drain: the file is lost already
+                    }
+                    if let Err(e) = self.chunks.put(id, &bytes) {
+                        failure.locked().get_or_insert(e);
+                    }
+                });
+            }
+            let produced = self.cut_and_seal(source, previous, &jobs, &failure);
+            drop(jobs); // the workers finish what is queued, then stop
+            produced
+        });
+        let record = produced?;
+        if let Some(e) = failure.into_inner().unwrap_or_else(|p| p.into_inner()) {
+            return Err(e.into());
+        }
+        Ok(record)
+    }
+
+    /// Cuts the source into chunks, seals them, and hands the new ones to the writers.
+    fn cut_and_seal(
+        &self,
+        source: impl Read,
+        previous: Option<&FileRecord>,
+        jobs: &mpsc::SyncSender<(ChunkId, Vec<u8>)>,
+        failure: &Mutex<Option<StorageError>>,
+    ) -> Result<FileRecord, LibraryError> {
         let mut known: HashMap<Hash, ChunkRef> = previous
             .map(|r| r.chunks.iter().map(|c| (c.plain_hash, c.clone())).collect())
             .unwrap_or_default();
@@ -528,6 +570,9 @@ impl Library {
             self.chunking.max,
         );
         for item in cdc {
+            if failure.locked().is_some() {
+                break; // reported by the caller
+            }
             let data = item
                 .map_err(|e| match e {
                     fastcdc::v2020::Error::IoError(io) => LibraryError::Io(io),
@@ -547,13 +592,14 @@ impl Library {
             let key = SymmetricKey::generate();
             let sealed = aead::seal(&key, &data, CHUNK_AAD);
             let id = ChunkId::of(&sealed);
-            self.chunks.put(id, &sealed)?;
             let chunk = ChunkRef {
                 id,
                 key,
                 plain_len: u32::try_from(data.len()).map_err(|_| LibraryError::InvalidChunking)?,
                 plain_hash,
             };
+            jobs.send((id, sealed))
+                .map_err(|_| LibraryError::Corrupted("the chunk writers stopped".into()))?;
             known.insert(plain_hash, chunk.clone());
             chunks.push(chunk);
         }
@@ -636,6 +682,46 @@ impl Library {
         components: &[String],
         node: Option<Node>,
     ) -> Result<ChunkId, LibraryError> {
+        // The folders of the path are sealed first and stored together afterwards: each store is
+        // durable before it returns, and one after the other they cost a round trip each on a
+        // network disk (several per file). Nothing refers to them before this returns.
+        let mut sealed = Vec::new();
+        let id = self.set_node_into(space, dir_id, components, node, &mut sealed)?;
+        self.put_all(sealed)?;
+        Ok(id)
+    }
+
+    fn put_all(&self, items: Vec<(ChunkId, Vec<u8>)>) -> Result<(), LibraryError> {
+        if let [(id, bytes)] = items.as_slice() {
+            self.chunks.put(*id, bytes)?;
+            return Ok(());
+        }
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = items
+                .iter()
+                .map(|(id, bytes)| scope.spawn(|| self.chunks.put(*id, bytes)))
+                .collect();
+            let mut result = Ok(());
+            for handle in handles {
+                match handle.join() {
+                    Ok(Ok(_)) => {}
+                    Ok(Err(e)) if result.is_ok() => result = Err(e.into()),
+                    Ok(Err(_)) => {}
+                    Err(panic) => std::panic::resume_unwind(panic),
+                }
+            }
+            result
+        })
+    }
+
+    fn set_node_into(
+        &self,
+        space: &Space,
+        dir_id: Option<ChunkId>,
+        components: &[String],
+        node: Option<Node>,
+        sealed: &mut Vec<(ChunkId, Vec<u8>)>,
+    ) -> Result<ChunkId, LibraryError> {
         let mut dir = match dir_id {
             Some(id) => self.load_dir(space, &id)?,
             None => Directory::default(),
@@ -665,10 +751,14 @@ impl Library {
                 None if node.is_none() => return Err(LibraryError::NotFound(name.clone())),
                 None => None,
             };
-            let new_child = self.set_node(space, child, rest, node)?;
+            let new_child = self.set_node_into(space, child, rest, node, sealed)?;
             dir.entries.insert(name.clone(), Node::Dir(new_child));
         }
-        self.store_dir(space, &dir)
+        let plain = canonical::encode(&dir)?;
+        let bytes = space.seal_object(KIND_DIRECTORY, &plain);
+        let id = ChunkId::of(&bytes);
+        sealed.push((id, bytes));
+        Ok(id)
     }
 
     fn load_dir(&self, space: &Space, id: &ChunkId) -> Result<Directory, LibraryError> {

@@ -1,17 +1,17 @@
 [package]
 name = "amana-net"
-version = "0.8.3"
+version = "0.8.4"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-amana-community = { version = "0.8.3", path = "../community" }
-amana-crypto = { version = "0.8.3", path = "../crypto" }
-amana-identity = { version = "0.8.3", path = "../identity" }
-amana-library = { version = "0.8.3", path = "../library" }
-amana-shared-kernel = { version = "0.8.3", path = "../shared-kernel" }
-amana-storage = { version = "0.8.3", path = "../storage" }
+amana-community = { version = "0.8.4", path = "../community" }
+amana-crypto = { version = "0.8.4", path = "../crypto" }
+amana-identity = { version = "0.8.4", path = "../identity" }
+amana-library = { version = "0.8.4", path = "../library" }
+amana-shared-kernel = { version = "0.8.4", path = "../shared-kernel" }
+amana-storage = { version = "0.8.4", path = "../storage" }
 iroh = "1.6.0"
 iroh-relay = "1.6.0"
 noq-proto = "1.6.0"

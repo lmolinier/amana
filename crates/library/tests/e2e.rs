@@ -920,3 +920,55 @@ fn rename_refuses_what_would_lose_or_loop() {
     assert_eq!(w.library.history(&space).unwrap().len(), n);
     assert_eq!(read(&w, &space, "one").unwrap(), b"1");
 }
+
+/// A store that cannot write any more after a few chunks (a full disk, a lost network share).
+struct FailsAfter {
+    inner: MemoryChunkStore,
+    left: std::sync::atomic::AtomicIsize,
+}
+
+impl ChunkStore for FailsAfter {
+    fn put(&self, id: ChunkId, bytes: &[u8]) -> Result<bool, amana_storage::StorageError> {
+        if self.left.fetch_sub(1, std::sync::atomic::Ordering::SeqCst) <= 0 {
+            return Err(std::io::Error::other("no space left").into());
+        }
+        self.inner.put(id, bytes)
+    }
+    fn get(&self, id: &ChunkId) -> Result<Vec<u8>, amana_storage::StorageError> {
+        self.inner.get(id)
+    }
+    fn has(&self, id: &ChunkId) -> Result<bool, amana_storage::StorageError> {
+        self.inner.has(id)
+    }
+    fn delete(&self, id: &ChunkId) -> Result<bool, amana_storage::StorageError> {
+        self.inner.delete(id)
+    }
+    fn ids(&self) -> Result<Vec<ChunkId>, amana_storage::StorageError> {
+        self.inner.ids()
+    }
+}
+
+#[test]
+fn a_chunk_that_cannot_be_written_fails_the_whole_file() {
+    // Chunks are written while the following ones are cut: a failure in the middle must still
+    // be reported, and nothing is published.
+    let store = Arc::new(FailsAfter {
+        inner: MemoryChunkStore::new(),
+        left: std::sync::atomic::AtomicIsize::new(5),
+    });
+    let library = Library::new(
+        store,
+        Arc::new(MemoryHeadStore::new()),
+        Arc::new(FixedClock::new(Timestamp::from_secs(1_000))),
+        ChunkingConfig::new(1024, 4096, 16384).unwrap(),
+    );
+    let alice = person();
+    let space = Space::create(&alice);
+    let result = library.add_file(&space, &alice, "big.bin", data(300_000, 3).as_slice());
+    assert!(
+        matches!(&result, Err(LibraryError::Storage(_))),
+        "{result:?}"
+    );
+    let mut out = Vec::new();
+    assert!(library.read_file(&space, "big.bin", &mut out).is_err());
+}
