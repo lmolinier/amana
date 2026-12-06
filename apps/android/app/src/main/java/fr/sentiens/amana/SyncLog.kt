@@ -129,7 +129,17 @@ object SyncProgress {
         val bytes: Long,
         /** The file being dealt with. */
         val current: String,
-    )
+        /** What the pass is at: [CONNECTING], [LISTING] or [UPLOADING]. */
+        val stage: String = UPLOADING,
+        /** Bytes per second over the last seconds of the pass; 0 until it can be told. */
+        val speed: Long = 0,
+    ) {
+        companion object {
+            const val CONNECTING = "connecting"
+            const val LISTING = "listing"
+            const val UPLOADING = "uploading"
+        }
+    }
 
     @Volatile
     var state: State? = null

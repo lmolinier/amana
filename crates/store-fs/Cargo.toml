@@ -1,14 +1,14 @@
 [package]
 name = "amana-store-fs"
-version = "0.8.4"
+version = "0.8.5"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-amana-shared-kernel = { version = "0.8.4", path = "../shared-kernel" }
-amana-crypto = { version = "0.8.4", path = "../crypto" }
-amana-storage = { version = "0.8.4", path = "../storage" }
+amana-shared-kernel = { version = "0.8.5", path = "../shared-kernel" }
+amana-crypto = { version = "0.8.5", path = "../crypto" }
+amana-storage = { version = "0.8.5", path = "../storage" }
 hex = "0.4.3"
 rustix = { version = "1", features = ["fs"] }
 

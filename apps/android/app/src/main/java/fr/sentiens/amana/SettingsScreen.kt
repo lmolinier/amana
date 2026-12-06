@@ -14,12 +14,10 @@ import android.widget.Switch
 import android.widget.TextView
 import kotlin.concurrent.thread
 
-/** Connecting to the node (pairing code, or by hand), and the photo backup. */
+/** Connecting to the node (pairing code, or by hand). The photo backup has its own tab. */
 class SettingsScreen(act: MainActivity) : Screen(act) {
     private val ctx = act
-    private val photos = PhotoSettings(ctx)
     private val status: TextView = ctx.muted("")
-    private val photoStatus: TextView = ctx.muted(photos.lastRun)
     private val ticket = ctx.field("amana-peer:…", Config.loadTicket(ctx) ?: "", multiline = true)
     private val key = ctx.text("", 12f, R.color.muted).apply { setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE }
     private var pairFromScan: (String) -> Unit = {}
@@ -137,58 +135,6 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             status.apply { setPadding(0, ctx.dp(8), 0, 0) },
         ), gap())
 
-        // --- Connection diagnostics ---
-        val report = ctx.text("", 12f, R.color.muted).apply { setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE }
-        val test = ctx.pill("Test the connection", true) {
-            report.text = "Connecting… (up to a minute)"
-            thread {
-                val text = runCatching { Config.diagnosis(ctx) }.getOrElse { "Failed: ${it.message}" }
-                ctx.runOnUiThread { report.text = text }
-            }
-        }
-        val copyReport = ctx.pill("Copy") {
-            (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("amana diagnostics", report.text))
-            ctx.toast("Copied")
-        }
-        column.addView(ctx.card(
-            title("Connection diagnostics"),
-            note("Which network the phone is on, where the node is looked for (addresses, relay), whether the relay accepts the app, and the path taken. The last connections, including those of the photo backup, are listed."),
-            LinearLayout(ctx).apply { addView(test); addView(copyReport, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = ctx.dp(8) }) },
-            report.apply { setPadding(0, ctx.dp(10), 0, 0) },
-        ), gap())
-
-        // --- Photo backup ---
-        val enabled = Switch(ctx).apply { text = "Back up photos automatically"; isChecked = photos.enabled; setTextColor(ctx.col(R.color.text)); textSize = 15f }
-        val space = ctx.field("Space", photos.space)
-        val wifi = CheckBox(ctx).apply { text = "On Wi-Fi only"; isChecked = photos.wifiOnly; setTextColor(ctx.col(R.color.text)) }
-        val videos = CheckBox(ctx).apply { text = "Include videos"; isChecked = photos.videos; setTextColor(ctx.col(R.color.text)) }
-        fun apply() {
-            photos.space = space.text.toString(); photos.wifiOnly = wifi.isChecked
-            photos.videos = videos.isChecked; photos.enabled = enabled.isChecked
-            PhotoSync.apply(ctx)
-        }
-        enabled.setOnCheckedChangeListener { _, on ->
-            if (on && !PhotoSync.hasPermission(ctx)) ctx.requestPermissions(PhotoSync.permissions(), 1)
-            apply(); photoStatus.text = if (on) "Backup is on." else "Backup is off."
-        }
-        wifi.setOnCheckedChangeListener { _, _ -> apply() }
-        videos.setOnCheckedChangeListener { _, _ -> apply() }
-        space.setOnFocusChangeListener { _, focus -> if (!focus) apply() }
-        val now = ctx.pill("Back up now") {
-            apply()
-            if (!PhotoSync.hasPermission(ctx)) ctx.requestPermissions(PhotoSync.permissions(), 1)
-            else { PhotoSync.runNow(ctx); photoStatus.text = "Started: see the result here in a moment." }
-        }
-        column.addView(ctx.card(
-            title("Photo backup"),
-            note("New photos and videos of this phone are uploaded to a space of the node, as album/year/month/name. They appear in Photos."),
-            enabled,
-            ctx.text("Space", 13f, R.color.muted).apply { setPadding(0, ctx.dp(12), 0, ctx.dp(4)) },
-            space, wifi, videos,
-            LinearLayout(ctx).apply { setPadding(0, ctx.dp(8), 0, 0); addView(now) },
-            photoStatus.apply { setPadding(0, ctx.dp(8), 0, 0) },
-        ), gap())
-
         // --- Files app ---
         column.addView(ctx.card(
             title("Files app"),
@@ -212,5 +158,4 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         IntentIntegrator.parseActivityResult(requestCode, resultCode, data)?.contents?.let(pairFromScan)
     }
 
-    override fun onShow() { photoStatus.text = photos.lastRun.ifEmpty { photoStatus.text.toString() } }
 }

@@ -21,7 +21,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        screens = listOf(FilesScreen(this), PhotosScreen(this), SyncScreen(this), SettingsScreen(this))
+        screens = listOf(FilesScreen(this), PhotosScreen(this), BackupScreen(this), SettingsScreen(this))
         val labels = listOf(
             "Files" to R.drawable.ic_folder, "Photos" to R.drawable.ic_image,
             "Backup" to R.drawable.ic_sync, "Settings" to R.drawable.ic_settings,
@@ -89,6 +89,11 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (current >= 0 && screens[current].onBack()) return
         @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        screens.filterIsInstance<BackupScreen>().forEach { it.permissionAnswered() }
     }
 
     @Deprecated("Deprecated in Java")

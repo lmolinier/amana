@@ -46,9 +46,24 @@ class PhotoSettings(private val context: Context) {
     fun setMark(collection: String, added: Long, id: Long) =
         prefs.edit().putLong("$collection.added", added).putLong("$collection.id", id).apply()
 
-    var lastRun: String
-        get() = prefs.getString("lastRun", "") ?: ""
-        set(v) = prefs.edit().putString("lastRun", v).apply()
+    /** How the last pass ended: when, how ([SyncRun] outcome), what it said, how many it uploaded. */
+    class Last(val at: Long, val outcome: String, val message: String, val uploaded: Int)
+
+    var last: Last?
+        get() = prefs.getLong("lastAt", 0L).takeIf { it > 0 }?.let {
+            Last(it, prefs.getString("lastOutcome", SyncRun.DONE) ?: SyncRun.DONE, prefs.getString("lastMessage", "") ?: "", prefs.getInt("lastUploaded", 0))
+        }
+        set(v) {
+            val e = prefs.edit()
+            if (v == null) e.remove("lastAt") else e.putLong("lastAt", v.at).putString("lastOutcome", v.outcome)
+                .putString("lastMessage", v.message).putInt("lastUploaded", v.uploaded)
+            e.apply()
+        }
+
+    /** When a pass last went to its end without a problem (epoch ms), 0 if none yet. */
+    var lastGood: Long
+        get() = prefs.getLong("lastGood", 0L)
+        set(v) = prefs.edit().putLong("lastGood", v).apply()
 
     /** Forget the progress: everything is looked at again (what the node has is skipped). */
     fun resetProgress() {
@@ -66,8 +81,8 @@ object PhotoSync {
 
     fun hasPermission(c: Context) = permissions().all { c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
-    private fun constraints(s: PhotoSettings) = Constraints.Builder()
-        .setRequiredNetworkType(if (s.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+    private fun constraints(s: PhotoSettings, anyNetwork: Boolean = false) = Constraints.Builder()
+        .setRequiredNetworkType(if (s.wifiOnly && !anyNetwork) NetworkType.UNMETERED else NetworkType.CONNECTED)
         .setRequiresBatteryNotLow(true)
         .build()
 
@@ -103,11 +118,14 @@ object PhotoSync {
         )
     }
 
-    /** One pass now (the button), on top of the scheduled ones. */
-    fun runNow(c: Context) {
+    /**
+     * One pass now (the button), on top of the scheduled ones. `anyNetwork`: once, over mobile data
+     * too, although the backup is set to Wi-Fi only.
+     */
+    fun runNow(c: Context, anyNetwork: Boolean = false) {
         WorkManager.getInstance(c).enqueue(
             OneTimeWorkRequestBuilder<PhotoWorker>()
-                .setConstraints(constraints(PhotoSettings(c))).setInputData(trigger(MANUAL)).build(),
+                .setConstraints(constraints(PhotoSettings(c), anyNetwork)).setInputData(trigger(MANUAL)).build(),
         )
     }
 
@@ -216,6 +234,9 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
     private var skipped = 0
     private var bytes = 0L
     private var current = ""
+    private var stage = SyncProgress.State.CONNECTING
+    /** (time, bytes sent so far) after each file, over the last seconds: the speed is read from it. */
+    private val samples = java.util.ArrayDeque<Pair<Long, Long>>()
     private var lastPublished = 0L
     private val files = ArrayList<SyncFile>()
     private var filesCut = 0
@@ -224,12 +245,26 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         if (files.size < SyncLog.MAX_FILES) files += file else filesCut++
     }
 
+    /** Bytes per second over the last 15 seconds of uploading (the start of the pass counts from its first file). */
+    private fun speed(): Long {
+        val first = samples.peekFirst() ?: return 0
+        val last = samples.peekLast() ?: return 0
+        val ms = last.first - first.first
+        return if (ms < 1000) 0 else (last.second - first.second) * 1000 / ms
+    }
+
+    private fun sampled() {
+        val now = System.currentTimeMillis()
+        samples.addLast(now to bytes)
+        while (samples.size > 2 && now - samples.peekFirst()!!.first > 15_000) samples.pollFirst()
+    }
+
     /** Tells the screens where the pass is; at most a few times a second, unless forced. */
     private fun publish(force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastPublished < 250) return
         lastPublished = now
-        SyncProgress.update(SyncProgress.State(trigger, started, total, done, uploaded, bytes, current))
+        SyncProgress.update(SyncProgress.State(trigger, started, total, done, uploaded, bytes, current, stage, speed()))
     }
 
     override fun doWork(): Result {
@@ -241,25 +276,27 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             publish(force = true)
             val node = Config.connect(context)
             ensureSpace(node, settings.space)
+            stage = SyncProgress.State.LISTING
+            publish(force = true)
             val images = PhotoSync.query(context, settings, "images", MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
             val videos = if (settings.videos) PhotoSync.query(context, settings, "video", MediaStore.Video.Media.EXTERNAL_CONTENT_URI) else emptyList()
             total = images.size + videos.size
+            stage = SyncProgress.State.UPLOADING
             publish(force = true)
             upload(node, settings, "images", images)
             upload(node, settings, "video", videos)
             if (isStopped) outcome = SyncRun.STOPPED
-            settings.lastRun = "${SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())}: " +
-                (if (total == 0) "nothing new" else "$uploaded uploaded") +
-                (if (skipped > 0) ", $skipped skipped" else "")
+            settings.last = PhotoSettings.Last(System.currentTimeMillis(), outcome, "", uploaded)
+            if (outcome == SyncRun.DONE) settings.lastGood = System.currentTimeMillis()
             Result.success()
         } catch (e: AmanaException.Network) {
             outcome = SyncRun.WAITING; message = e.message ?: "the node cannot be reached"
             failed(message)
-            settings.lastRun = "waiting for the node: ${e.message}"; Result.retry()
+            settings.last = PhotoSettings.Last(System.currentTimeMillis(), outcome, message, uploaded); Result.retry()
         } catch (e: Exception) {
             outcome = SyncRun.FAILED; message = e.message ?: e.javaClass.simpleName
             failed(message)
-            settings.lastRun = "failed: ${e.message}"; Result.retry()
+            settings.last = PhotoSettings.Last(System.currentTimeMillis(), outcome, message, uploaded); Result.retry()
         } finally {
             record(outcome, message)
             SyncProgress.update(null)
@@ -307,6 +344,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             current = "$folder/$name"
             publish(force = true) // the upload may take a while: say which file it is
 
+            if (samples.isEmpty()) samples.addLast(System.currentTimeMillis() to bytes) // the speed counts from the first upload
             val temp = File.createTempFile("photo", null, context.cacheDir)
             try {
                 val input = context.contentResolver.openInputStream(item.uri)
@@ -316,6 +354,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                 known[folder] = there + (name to temp.length())
                 uploaded++
                 bytes += temp.length()
+                sampled()
                 note(SyncFile(current, SyncFile.UPLOADED, temp.length(), ""))
             } catch (e: java.io.IOException) {
                 skipped++ // this file cannot be read here: leave it, and carry on with the others

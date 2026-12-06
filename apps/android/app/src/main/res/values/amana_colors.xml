@@ -21,5 +21,6 @@
     <color name="accent_soft">#F4E1D6</color>
     <color name="saffron_soft">#FBEFD3</color>
     <color name="ok">#1A7F4B</color>
+    <color name="ok_soft">#DCEFE3</color>
     <color name="bad">#C0392B</color>
 </resources>

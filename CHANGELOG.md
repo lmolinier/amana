@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.8.5 — 2026-12-06
+
+#### Changed
+
+- **Android: the photo backup is one page.** The Backup tab now holds everything, in the order
+  people look for it: how it is doing (one sentence, one bar and the one thing to do about it:
+  turn on, allow photo access, try again, use mobile data this time, back up now), then the
+  settings (on or off, which space, mobile data, videos), then the recent activity. When all is well
+  the status is a green check. A line under the status always shows the state of the link to the
+  node (green dot "Connected to your node · direct · 19 ms", or a red dot with the reason), and the
+  "Recently backed up" lists the newest files on the node with a thumbnail, name, date and size
+  (tap to open). The
+  upload speed is shown while sending and in the last upload and each recent activity. The settings left the Settings tab, which keeps only the connection
+  to the node, and the connection test card of 0.8.3 is gone (the daemon still lists its clients and
+  their paths in `amana net info`).
+  Messages say what is wrong and what to do ("The node does not recognise this phone. Connect it
+  again in Settings.", "The space “photos” is read-only for you. Choose a space you own.") with the
+  raw error kept in the details of the pass. "Back up to" lists the spaces you own instead of a free
+  text field.
+
 ## 0.8.4 — 2026-12-06
 
 #### Changed
