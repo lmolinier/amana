@@ -158,7 +158,10 @@ impl Packs {
 
     /// Removes a chunk from the index (the bytes stay in the pack until compaction).
     pub(crate) fn remove(&mut self, id: &ChunkId) -> bool {
-        self.touched.get_mut().unwrap_or_else(|e| e.into_inner()).remove(id);
+        self.touched
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
         let Some(loc) = self.entries.remove(id) else {
             return false;
         };

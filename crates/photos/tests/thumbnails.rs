@@ -200,9 +200,7 @@ fn thumbnails_from_before_the_folders_are_kept_and_read_where_they_are() {
         .add_file("old", "a.png", png(300, 200, 7).as_slice())
         .unwrap();
     let new_jpg = thumbnail_path(&summary.content_hash);
-    wait_for("made", || {
-        names(&node, "old").contains(&relative(&new_jpg))
-    });
+    wait_for("made", || names(&node, "old").contains(&relative(&new_jpg)));
 
     // Put them back where the old versions kept them: flat, in the thumbnail folder.
     let legacy_jpg = amana_photos::legacy_thumbnail_path(&summary.content_hash);
