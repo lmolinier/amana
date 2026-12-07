@@ -171,6 +171,10 @@ pub enum Request {
         device: String,
     },
     RemoteList,
+    /// Removes only the secret with which a device unlocks its account (the device stays).
+    RemoteUnlockKeyRevoke {
+        device: String,
+    },
     /// A single-use code to connect one of the administrator's own devices (the phone app).
     RemotePair {
         #[serde(default)]
@@ -518,6 +522,10 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
         }
         Request::RemoteRevoke { device } => {
             node.remote_revoke(&device)?;
+            Reply::Done
+        }
+        Request::RemoteUnlockKeyRevoke { device } => {
+            node.remote_unlock_key_revoke(&device)?;
             Reply::Done
         }
         Request::RemoteList => Reply::RemoteClients {

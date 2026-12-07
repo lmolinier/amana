@@ -515,13 +515,16 @@ fn a_pairing_code_connects_a_new_device_once() {
 }
 
 #[test]
-fn without_a_waiting_code_nobody_can_even_try_one() {
+fn without_a_waiting_code_a_stranger_can_try_but_gets_nothing() {
     let s = setup();
     let alice = Member::new(&s.rt);
     let thief = key(&s, "thief");
     let client = Client::new(&alice.ticket(), &thief, ClientOptions::default()).unwrap();
+    // Any key may knock (it could be logging in with a passphrase); a wrong code gets nothing...
     let err = client.pair("0000-0000-0000-0000-0000", "x").unwrap_err();
-    assert!(matches!(err, ClientError::Refused), "{err:?}");
+    assert!(matches!(err, ClientError::Remote(_)), "{err:?}");
+    // ...and everything else is refused.
+    assert!(matches!(client.status().unwrap_err(), ClientError::Refused));
     assert!(alice.node.remote_clients().is_empty());
 }
 

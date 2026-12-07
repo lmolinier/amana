@@ -96,6 +96,15 @@ pub(crate) async fn pair_device(ctx: Ctx) -> ApiResult<amana_node::PairingInfo> 
     node_call(move || admin.pair_create(&account, None)).await
 }
 
+/// Removes only the secret a device unlocks the account with (it stays a device).
+pub(crate) async fn remove_unlock_key(
+    ctx: Ctx,
+    axum::extract::Path(prefix): axum::extract::Path<String>,
+) -> ApiResult<serde_json::Value> {
+    let node = ctx.node.clone();
+    node_call(move || node.remote_unlock_key_revoke(&prefix).map(|()| json!({}))).await
+}
+
 pub(crate) async fn remove_device(
     ctx: Ctx,
     axum::extract::Path(prefix): axum::extract::Path<String>,

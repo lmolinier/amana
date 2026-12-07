@@ -62,10 +62,14 @@ class AmanaDocumentsProvider : DocumentsProvider() {
     }
 
     private var client: AmanaClient? = null
+    private var clientAccount = ""
     private val writers by lazy { HandlerThread("amana-writers").apply { start() } }
 
     @Synchronized
     private fun node(): AmanaClient {
+        // The account in use may have changed since the connection was made.
+        val account = Accounts.activeId(context!!)
+        if (account != clientAccount) { client = null; clientAccount = account }
         client?.let { return it }
         return Config.connect(context!!).also { client = it }
     }
@@ -95,7 +99,7 @@ class AmanaDocumentsProvider : DocumentsProvider() {
             .add(Root.COLUMN_FLAGS, Root.FLAG_SUPPORTS_CREATE or Root.FLAG_SUPPORTS_IS_CHILD)
             .add(Root.COLUMN_ICON, R.drawable.ic_amana)
             .add(Root.COLUMN_TITLE, "Amana")
-            .add(Root.COLUMN_SUMMARY, "Encrypted community storage")
+            .add(Root.COLUMN_SUMMARY, context!!.getString(R.string.docs_root_summary))
             .add(Root.COLUMN_DOCUMENT_ID, ROOT_DOC)
         return c
     }
@@ -189,7 +193,7 @@ class AmanaDocumentsProvider : DocumentsProvider() {
         // A space that is only shared with this account is read-only: refuse at once, instead of
         // letting the app believe its save worked.
         if (writing && call { n -> n.spaces().firstOrNull { it.name == id.space }?.owned } != true) {
-            throw SecurityException("${id.space} is read-only here")
+            throw SecurityException(context!!.getString(R.string.docs_space_read_only, id.space))
         }
         val file = cacheFile()
         if (!writing || mode.contains('r') && !mode.contains('t')) {
@@ -208,7 +212,7 @@ class AmanaDocumentsProvider : DocumentsProvider() {
                     return@open
                 }
                 if (uploadWithRetries(id, file)) changed(Id(id.space, id.parentPath).documentId)
-                else tell("Amana could not save ${id.path.substringAfterLast('/')}: the change is lost")
+                else tell(context!!.getString(R.string.docs_save_lost, id.path.substringAfterLast('/')))
             } finally { file.delete() }
         }
     }
@@ -231,7 +235,7 @@ class AmanaDocumentsProvider : DocumentsProvider() {
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {
         val isDir = mimeType == Document.MIME_TYPE_DIR
         if (parentDocumentId == ROOT_DOC) {
-            if (!isDir) throw IOException("Only a space can be created here")
+            if (!isDir) throw IOException(context!!.getString(R.string.docs_only_space_here))
             val space = call { it.createSpace(displayName) }
             changed(ROOT_DOC)
             return "${space.name}/"
@@ -249,7 +253,7 @@ class AmanaDocumentsProvider : DocumentsProvider() {
 
     override fun renameDocument(documentId: String, displayName: String): String? {
         val id = Id.parse(documentId)
-        if (id.isSpaceRoot) throw UnsupportedOperationException("A space cannot be renamed yet")
+        if (id.isSpaceRoot) throw UnsupportedOperationException(context!!.getString(R.string.docs_space_no_rename))
         val target = Id(id.space, id.parentPath).child(displayName)
         call { it.rename(id.space, id.path, target.path) }
         changed(id.parent)
@@ -258,9 +262,9 @@ class AmanaDocumentsProvider : DocumentsProvider() {
 
     override fun moveDocument(sourceDocumentId: String, sourceParentDocumentId: String, targetParentDocumentId: String): String {
         val id = Id.parse(sourceDocumentId)
-        if (id.isSpaceRoot || targetParentDocumentId == ROOT_DOC) throw UnsupportedOperationException("Spaces cannot be moved")
+        if (id.isSpaceRoot || targetParentDocumentId == ROOT_DOC) throw UnsupportedOperationException(context!!.getString(R.string.docs_space_no_move))
         val parent = Id.parse(targetParentDocumentId)
-        if (parent.space != id.space) throw UnsupportedOperationException("A file cannot move to another space")
+        if (parent.space != id.space) throw UnsupportedOperationException(context!!.getString(R.string.docs_no_move_across))
         val target = parent.child(id.name)
         call { it.rename(id.space, id.path, target.path) }
         changed(sourceParentDocumentId)
@@ -270,7 +274,7 @@ class AmanaDocumentsProvider : DocumentsProvider() {
 
     override fun deleteDocument(documentId: String) {
         val id = Id.parse(documentId)
-        if (id.isSpaceRoot) throw UnsupportedOperationException("A space cannot be deleted yet")
+        if (id.isSpaceRoot) throw UnsupportedOperationException(context!!.getString(R.string.docs_space_no_delete))
         call { it.delete(id.space, id.path) }
         changed(id.parent)
     }

@@ -21,7 +21,12 @@
     The top of the tab is the one-look summary: a colour and one sentence (up to date, backing
     up, waiting for Wi-Fi or the battery, cannot reach the node, off), and a bar: the share of the
     phone's photos that is on the node.
-  - **Settings**: the node's ticket, this phone's key, photo backup.
+  - **Settings**: the accounts of this phone (switch, add, log out), the Files app shortcut, and
+    under "Advanced" this phone's key and the passphrase unlock.
+- **Accounts**: the phone keeps several accounts (of one node or of several), each with a key of its
+  own and its own photo backup. The one in use is in the top bar (its initial and name): a tap opens
+  a sheet to switch, add an account or log out. Logging out tells the node to forget the phone and
+  stops that account's backup; the other accounts' backups go on.
 - **A documents provider**: each Amana space is a folder in the system file picker and the Files
   app (like OneDrive or Nextcloud there). Files are downloaded from the swarm when opened, and
   uploaded when a writer closes them. Creating, renaming, moving (inside a space) and deleting
@@ -37,8 +42,9 @@ app closed and survives a restart of the phone. A pass is started every hour, an
 of minutes of a new photo, as long as the conditions are met (Wi-Fi if the backup is set to Wi-Fi
 only, battery not low). The system decides when exactly (battery saver, Doze and some makers'
 battery optimizations delay it) and limits a run to about ten minutes: a long first backup goes
-on by successive passes, each resuming where the last stopped. There is no notification while it
-runs: the Backup tab is where to look.
+on by successive passes, each resuming where the last stopped. While a pass runs a notification
+shows its progress (one per account); the Backup tab has the details. Every account with the
+backup on is scheduled, whichever one is in use.
 
 The app talks to the node through `crates/ffi` (UniFFI Kotlin bindings of `amana-client`), as an
 authorized remote device: with a local or a remote node, whichever the ticket points to.
@@ -57,19 +63,21 @@ It needs the Android SDK and NDK (Android Studio installs both); `local.properti
 
 ## Use
 
-1. Get a pairing code: on the web page, Devices, "Connect a phone" (for your account), or
-   `amana remote pair` on the node (for the administrator's own account). It works once and
-   lasts 10 minutes.
-2. In the app, Settings, "Connect this phone": tap "Scan the code" and point the camera at the QR
-   code on the web page (the camera permission is asked then; the scan works offline, with no Google
-   services), or paste the text of the code and tap "Connect". The code carries
-   the node's address and key: the app talks to that node only. After the node restarts, give
-   your passphrase in the same card to unlock the account.
-   (By hand, still possible under "Advanced": paste the node's ticket and authorize the key.)
-   **New person:** the administrator's invitation (web page, Accounts, "Invite a person") is also
-   a QR code: scanning it in the same place creates your account (you choose a passphrase and are
-   shown your 24-word recovery phrase, once), and connects the phone to it.
-3. Switch on "Back up photos automatically" and allow access to photos. Choose the space first.
+1. Open the app: with no account it shows the login page. Give the **server** (the web address of
+   your node: a domain name, `host:port` or a URL; it tells its address at `/.well-known/amana`),
+   your **account** and its **passphrase**, then Log in. The phone gives the node a secret of its
+   own (kept sealed by the Android Keystore) with which the node unlocks the account after a
+   restart: the passphrase is never stored.
+   - The QR button scans the code of the web page (Devices, "Connect a phone"), or an invitation
+     (Accounts, "Invite a person": you then choose a passphrase and are shown your 24-word recovery
+     phrase, once). The scan works offline, with no Google services.
+   - "Advanced" (top right of the box): the node's own `amana-peer:` address, for a node without a
+     web address, and a pairing code or an invitation to paste.
+   - http is accepted only for a node of your own network; for any other host, https.
+2. Add another account from the account sheet (top right) or from Settings.
+3. In the Backup tab, switch on "Back up photos automatically" and allow access to photos. Choose
+   the space first. The backup belongs to the account in use when you set it up, and goes on in the
+   background for every account that has it on.
 
 ## Tested
 

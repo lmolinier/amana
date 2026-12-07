@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="error_key_missing">La clé de ce téléphone pour le compte est absente. Déconnectez-vous puis reconnectez-vous.</string>
+    <string name="error_key_unreadable">La clé de ce téléphone pour le compte n’est plus lisible (le stockage sécurisé du téléphone a été réinitialisé ou restauré). Déconnectez-vous puis reconnectez-vous.</string>
+
+    <string name="security_title">Sécurité</string>
+    <string name="security_key_hardware_strongbox">Les clés de ce téléphone sont scellées par une puce de sécurité dédiée (StrongBox) : elles ne peuvent pas en sortir.</string>
+    <string name="security_key_hardware_tee">Les clés de ce téléphone sont scellées par le matériel sécurisé du téléphone (environnement d’exécution de confiance) : elles ne peuvent pas en sortir.</string>
+    <string name="security_key_software">Les clés de ce téléphone sont scellées par le magasin de clés du système, qui n’a pas de matériel sécurisé sur cet appareil.</string>
+</resources>

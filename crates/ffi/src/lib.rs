@@ -6,7 +6,6 @@
 use std::{
     fs::File,
     io::Read,
-    path::Path,
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc,
@@ -114,11 +113,18 @@ pub struct FileInfo {
     pub content_hash: String,
 }
 
-/// The key of this device, created on first use. Authorize it on the node with
+/// A new device key: 32 secret bytes. The app keeps them sealed by the phone's secure hardware
+/// (never in a plain file) and gives them back to each call below, which keeps nothing on disk.
+#[uniffi::export]
+pub fn generate_device_key() -> Vec<u8> {
+    ClientKey::generate().to_bytes().to_vec()
+}
+
+/// The public key of a device key. Authorize it on the node with
 /// `amana remote authorize <public_key>`.
 #[uniffi::export]
-pub fn device_public_key(key_path: String) -> Result<String, AmanaError> {
-    let key = ClientKey::load_or_create(Path::new(&key_path))?;
+pub fn device_public_key(key: Vec<u8>) -> Result<String, AmanaError> {
+    let key = ClientKey::from_bytes(&key)?;
     Ok(key.device_id().to_string())
 }
 
@@ -135,17 +141,54 @@ pub struct Paired {
 /// the web page or `amana remote pair`. The device key (created if needed) is authorized for
 /// that account; nothing needs to be typed on the node.
 #[uniffi::export]
-pub fn pair(token: String, key_path: String, label: String) -> Result<Paired, AmanaError> {
+pub fn pair(token: String, key: Vec<u8>, label: String) -> Result<Paired, AmanaError> {
     let token = PairToken::parse(&token).ok_or_else(|| {
         AmanaError::Other("this is not a pairing code (it starts with amana-pair:)".into())
     })?;
-    let key = ClientKey::load_or_create(Path::new(&key_path))?;
+    let key = ClientKey::from_bytes(&key)?;
     let client = Client::new(&token.ticket, &key, ClientOptions::default())?;
     let account = client.pair(&token.code, &label)?;
     Ok(Paired {
         ticket: token.ticket,
         account,
     })
+}
+
+/// Connects this device to an account with its name and passphrase, instead of a code: `ticket`
+/// is the node's address (`amana-peer:…`, as `amana net info` prints it). The device key (created
+/// if needed) is authorized for that account.
+#[uniffi::export]
+pub fn login(
+    ticket: String,
+    key: Vec<u8>,
+    account: String,
+    passphrase: String,
+    label: String,
+) -> Result<Paired, AmanaError> {
+    let key = ClientKey::from_bytes(&key)?;
+    let client = Client::new(&ticket, &key, ClientOptions::default())?;
+    let account = client.login(account.trim(), &passphrase, &label)?;
+    Ok(Paired {
+        ticket: ticket.split_whitespace().collect(),
+        account,
+    })
+}
+
+/// Unlocks the account of this device with its passphrase, after the node restarted. Unlike
+/// [`AmanaClient::connect`], it works while the account is locked.
+#[uniffi::export]
+pub fn unlock_account(
+    ticket: String,
+    key: Vec<u8>,
+    relay: Option<RelayConfig>,
+    passphrase: String,
+) -> Result<(), AmanaError> {
+    let key = ClientKey::from_bytes(&key)?;
+    let options = ClientOptions {
+        relay: relay.map(Into::into),
+    };
+    let client = Client::new(&ticket, &key, options)?;
+    Ok(client.unlock(&passphrase)?)
 }
 
 /// The `amana-enroll:` token behind what was scanned or pasted: that token itself, or the
@@ -167,10 +210,10 @@ pub struct Enrolled {
 /// Creates the account the invitation (`amana-enroll:` token) was issued for, with the passphrase
 /// the person chose, and authorizes this device's key for it.
 #[uniffi::export]
-pub fn enroll(token: String, key_path: String, passphrase: String) -> Result<Enrolled, AmanaError> {
+pub fn enroll(token: String, key: Vec<u8>, passphrase: String) -> Result<Enrolled, AmanaError> {
     let token = EnrollToken::parse(&token)
         .ok_or_else(|| AmanaError::Other("this is not an invitation".into()))?;
-    let key = ClientKey::load_or_create(Path::new(&key_path))?;
+    let key = ClientKey::from_bytes(&key)?;
     let client = Client::new(&token.ticket, &key, ClientOptions::default())?;
     let info = client.enroll(&token.code, &passphrase)?;
     Ok(Enrolled {
@@ -267,7 +310,7 @@ fn path_report(p: amana_client::PathInfo) -> PathReport {
 /// the relay used and how it answered, the path taken. Never raises: an unreachable node is the
 /// very thing it is there to explain.
 #[uniffi::export]
-pub fn diagnose(ticket: String, key_path: String, relay: Option<RelayConfig>) -> Diagnosis {
+pub fn diagnose(ticket: String, key: Vec<u8>, relay: Option<RelayConfig>) -> Diagnosis {
     let failed = |message: String| Diagnosis {
         node_device: String::new(),
         node_addresses: vec![],
@@ -279,7 +322,7 @@ pub fn diagnose(ticket: String, key_path: String, relay: Option<RelayConfig>) ->
         error: Some(message),
         elapsed_ms: 0,
     };
-    let key = match ClientKey::load_or_create(Path::new(&key_path)) {
+    let key = match ClientKey::from_bytes(&key) {
         Ok(key) => key,
         Err(e) => return failed(e.to_string()),
     };
@@ -337,14 +380,14 @@ impl Read for Counting {
 
 #[uniffi::export]
 impl AmanaClient {
-    /// Connects to the node behind `ticket` (`amana-peer:…`) with the key stored at `key_path`.
+    /// Connects to the node behind `ticket` (`amana-peer:…`) with the device `key` (see [`generate_device_key`]).
     #[uniffi::constructor]
     pub fn connect(
         ticket: String,
-        key_path: String,
+        key: Vec<u8>,
         relay: Option<RelayConfig>,
     ) -> Result<Arc<Self>, AmanaError> {
-        let key = ClientKey::load_or_create(Path::new(&key_path))?;
+        let key = ClientKey::from_bytes(&key)?;
         let options = ClientOptions {
             relay: relay.map(Into::into),
         };
@@ -353,6 +396,48 @@ impl AmanaClient {
             inner,
             sent: Arc::default(),
         }))
+    }
+
+    /// Like [`AmanaClient::connect`], and first unlocks the account with the secret this device
+    /// gave the node (see [`AmanaClient::set_device_secret`]) if there is one: the account may
+    /// be locked after a restart of the node, which `connect` alone would report as an error. A
+    /// secret the node refuses (the device was removed, an older node) is left to `connect`'s
+    /// own answer.
+    #[uniffi::constructor]
+    pub fn connect_unlocking(
+        ticket: String,
+        key: Vec<u8>,
+        relay: Option<RelayConfig>,
+        device_secret: Option<String>,
+    ) -> Result<Arc<Self>, AmanaError> {
+        let key = ClientKey::from_bytes(&key)?;
+        let options = ClientOptions {
+            relay: relay.map(Into::into),
+        };
+        let inner = Client::new(&ticket, &key, options)?;
+        if let Some(secret) = device_secret {
+            match inner.unlock_with_secret(&secret) {
+                Ok(()) | Err(ClientError::Remote(_) | ClientError::Refused) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        inner.status()?;
+        Ok(Arc::new(Self {
+            inner,
+            sent: Arc::default(),
+        }))
+    }
+
+    /// Gives the node a secret of this device (64 hexadecimal characters), with which it unlocks
+    /// the account for this device alone after a restart. The node forgets it when the device is
+    /// removed from it.
+    pub fn set_device_secret(&self, secret: String) -> Result<(), AmanaError> {
+        Ok(self.inner.set_device_secret(&secret)?)
+    }
+
+    /// Leaves the account: the node forgets this device and its unlock secret.
+    pub fn logout(&self) -> Result<(), AmanaError> {
+        Ok(self.inner.logout()?)
     }
 
     /// The paths of the connection with the node: the selected one is in use (a direct address,

@@ -115,6 +115,22 @@ pub(crate) struct SessionInfo {
     csrf: String,
 }
 
+/// What an app needs to find this node from its web address, before anybody has logged in: the
+/// node's `amana-peer:` ticket. It is public by nature (the node's key and where to reach it) and
+/// opens nothing: the node still refuses every request from a device it does not know.
+pub(crate) async fn well_known(
+    State(app): State<Shared>,
+) -> Result<Json<serde_json::Value>, axum::http::StatusCode> {
+    let admin = app.admin.clone();
+    let info = tokio::task::spawn_blocking(move || admin.net_info())
+        .await
+        .map_err(|_| axum::http::StatusCode::INTERNAL_SERVER_ERROR)?;
+    match info {
+        Ok(info) => Ok(Json(serde_json::json!({ "ticket": info.ticket }))),
+        Err(_) => Err(axum::http::StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
 pub(crate) async fn session_info(ctx: Ctx) -> Json<SessionInfo> {
     Json(SessionInfo {
         admin: ctx.is_admin(),

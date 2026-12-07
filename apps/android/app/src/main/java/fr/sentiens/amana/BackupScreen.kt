@@ -22,7 +22,9 @@ import kotlin.concurrent.thread
  */
 class BackupScreen(act: MainActivity) : Screen(act) {
     private val ctx = act
-    private val settings = PhotoSettings(ctx)
+    /** The backup of the account in use: each account has its own. */
+    private val settings: PhotoSettings get() = PhotoSettings(ctx)
+    private fun progress() = SyncProgress.of(Accounts.activeId(ctx))
 
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(18), ctx.dp(16), ctx.dp(32)) }
     private val main = ScrollView(ctx).apply { addView(column) }
@@ -57,7 +59,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private val barText = ctx.muted("", 13f).apply { setPadding(0, ctx.dp(6), 0, 0) }
     private val statusCurrent = ctx.muted("", 12f).apply { maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }
     /** The link with the node, always visible: a dot (green when it works), the path and the round trip. */
-    private val connection = ctx.muted("Checking the connection…", 13f).apply { setPadding(0, ctx.dp(12), 0, 0) }
+    private val connection = ctx.muted(ctx.s(R.string.backup_checking_connection), 13f).apply { setPadding(0, ctx.dp(12), 0, 0) }
     /** Pauses the backup, or resumes it when it is paused: right on the progress. */
     private val pauseButton = ImageView(ctx).apply {
         scaleType = ImageView.ScaleType.CENTER_INSIDE
@@ -72,16 +74,16 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8))
         setImageResource(R.drawable.ic_settings)
         setColorFilter(ctx.col(R.color.text))
-        contentDescription = "Backup settings"
+        contentDescription = ctx.s(R.string.backup_settings_title)
     }
     private val actions = LinearLayout(ctx).apply { setPadding(0, ctx.dp(14), 0, 0) }
 
     // --- What it does ---
-    private val enabled = Switch(ctx).apply { text = "Back up photos and videos"; setTextColor(ctx.col(R.color.text)); textSize = 15f }
+    private val enabled = Switch(ctx).apply { text = ctx.s(R.string.backup_switch_enabled); setTextColor(ctx.col(R.color.text)); textSize = 15f }
     private val destination = ctx.muted("", 14f)
     private val mobileNote = ctx.muted("", 13f).apply { setPadding(0, 0, 0, ctx.dp(8)) }
-    private val mobile = Switch(ctx).apply { text = "Use mobile data"; setTextColor(ctx.col(R.color.text)); textSize = 15f }
-    private val videos = Switch(ctx).apply { text = "Include videos"; setTextColor(ctx.col(R.color.text)); textSize = 15f }
+    private val mobile = Switch(ctx).apply { text = ctx.s(R.string.backup_switch_mobile); setTextColor(ctx.col(R.color.text)); textSize = 15f }
+    private val videos = Switch(ctx).apply { text = ctx.s(R.string.backup_switch_videos); setTextColor(ctx.col(R.color.text)); textSize = 15f }
     private var loading = false
 
     // --- What is there ---
@@ -102,8 +104,8 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private val listener: () -> Unit = {
         ctx.runOnUiThread {
             drawStatus()
-            SyncProgress.state?.let { drawLately(it.lately) }
-            if (SyncProgress.state == null) { drawHistory(); count(); probe(); drawRecent() }
+            progress()?.let { drawLately(it.lately) }
+            if (progress() == null) { drawHistory(); count(); probe(); drawRecent() }
         }
     }
 
@@ -114,7 +116,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private fun row(vararg views: View) = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; views.forEach { addView(it) } }
 
     init {
-        column.addView(ctx.heading("Backup").apply { setPadding(ctx.dp(4), 0, 0, ctx.dp(4)) })
+        column.addView(ctx.heading(ctx.s(R.string.backup_title)).apply { setPadding(ctx.dp(4), 0, 0, ctx.dp(4)) })
 
         // The status card.
         val head = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -138,28 +140,28 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         val spaceRow = row(
             LinearLayout(ctx).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(ctx.text("Back up to", 15f))
+                addView(ctx.text(ctx.s(R.string.backup_to), 15f))
                 addView(destination)
             }.also { it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
-            ctx.pill("Change") { chooseSpace() },
+            ctx.pill(ctx.s(R.string.backup_change)) { chooseSpace() },
         ).apply { setPadding(0, ctx.dp(12), 0, ctx.dp(12)) }
         enabled.setOnCheckedChangeListener { _, on ->
             if (loading) return@setOnCheckedChangeListener
-            if (on && !PhotoSync.hasPermission(ctx)) ctx.requestPermissions(PhotoSync.permissions(), 1)
+            if (on && !PhotoSync.hasPermission(ctx)) ctx.requestPhotoAccess()
             settings.enabled = on
             PhotoSync.apply(ctx)
             if (on && PhotoSync.hasPermission(ctx)) PhotoSync.runNow(ctx)
             drawStatus()
         }
         mobile.setOnCheckedChangeListener { _, on ->
-            mobileNote.text = if (on) "Photos also back up over mobile data." else "Photos wait for Wi-Fi."
+            mobileNote.text = if (on) ctx.s(R.string.backup_mobile_on) else ctx.s(R.string.backup_mobile_off)
             if (!loading) { settings.wifiOnly = !on; PhotoSync.apply(ctx); count() }
         }
         videos.setOnCheckedChangeListener { _, on -> if (!loading) { settings.videos = on; PhotoSync.apply(ctx); count() } }
         configColumn.addView(
             row(
                 ctx.iconButton(R.drawable.ic_back) { showConfig(false) }.also { it.layoutParams = LinearLayout.LayoutParams(ctx.dp(36), ctx.dp(36)) },
-                ctx.heading("Backup settings").apply { setPadding(ctx.dp(10), 0, 0, 0) },
+                ctx.heading(ctx.s(R.string.backup_settings_title)).apply { setPadding(ctx.dp(10), 0, 0, 0) },
             ).apply { setPadding(ctx.dp(4), 0, 0, ctx.dp(4)) },
         )
         configColumn.addView(ctx.card(
@@ -172,19 +174,19 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         ), gap())
 
         // The files that are on the node.
-        recentCard.addView(title("Recently backed up"))
+        recentCard.addView(title(ctx.s(R.string.backup_recent_title)))
         recentCard.addView(recent)
         recentCard.visibility = View.GONE
         column.addView(recentCard, gap())
 
         // The recent passes.
-        val clear = ctx.pill("Clear") {
-            ctx.confirm("Clear the history?", "Only the list is forgotten: the photos stay on the node, and nothing is uploaded twice.", "Clear") {
+        val clear = ctx.pill(ctx.s(R.string.backup_clear)) {
+            ctx.confirm(ctx.s(R.string.backup_clear_title), ctx.s(R.string.backup_clear_message), ctx.s(R.string.backup_clear)) {
                 SyncLog.clear(ctx); drawHistory()
             }
         }
         historyCard.addView(
-            row(ctx.text("Recent activity", 17f, display = true).also { it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }, clear)
+            row(ctx.text(ctx.s(R.string.backup_activity_title), 17f, display = true).also { it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f) }, clear)
                 .apply { setPadding(0, 0, 0, ctx.dp(6)) },
         )
         historyCard.addView(history)
@@ -199,10 +201,10 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         loading = true
         enabled.isChecked = settings.enabled
         mobile.isChecked = !settings.wifiOnly
-        mobileNote.text = if (mobile.isChecked) "Photos also back up over mobile data." else "Photos wait for Wi-Fi."
+        mobileNote.text = if (mobile.isChecked) ctx.s(R.string.backup_mobile_on) else ctx.s(R.string.backup_mobile_off)
         videos.isChecked = settings.videos
         loading = false
-        destination.text = "Space “${settings.space}”"
+        destination.text = ctx.s(R.string.backup_space_label, settings.space)
         drawStatus(); drawHistory(); count(); drawRecent()
     }
 
@@ -283,11 +285,11 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             probing = false
             r.onSuccess { (ms, paths) ->
                 val used = paths.firstOrNull { it.selected } ?: paths.firstOrNull()
-                val way = when (used?.kind) { "relay" -> "through the relay"; "direct" -> "direct"; else -> "" }
+                val way = when (used?.kind) { "relay" -> ctx.s(R.string.backup_via_relay); "direct" -> ctx.s(R.string.backup_via_direct); else -> "" }
                 val rtt = used?.rttMs?.takeIf { it > 0uL }?.toLong() ?: ms
-                dot(R.color.ok, "Connected to your node" + listOf(way, "$rtt ms").filter { it.isNotEmpty() }.joinToString(" · ", " · "))
+                dot(R.color.ok, ctx.s(R.string.backup_connected) + listOf(way, "$rtt ms").filter { it.isNotEmpty() }.joinToString(" · ", " · "))
             }.onFailure {
-                dot(R.color.bad, "Cannot reach your node: " + BackupText.explain(Node.message(it), settings.space))
+                dot(R.color.bad, ctx.s(R.string.backup_cannot_reach, BackupText.explain(ctx, Node.message(it), settings.space)))
             }
             // Looked at again while the page is open.
             if (shown) handler.postDelayed(refresh, 20_000)
@@ -313,15 +315,15 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         Node.async(ctx, { it.spaces() }) { r ->
             r.onSuccess { spaces ->
                 val mine = spaces.filter { it.owned }.map { it.name }
-                if (mine.isEmpty()) { ctx.toast("No space of yours on the node yet."); return@onSuccess }
-                ctx.menu("Back up to", mine.map { name ->
+                if (mine.isEmpty()) { ctx.toast(ctx.s(R.string.backup_no_space_yours)); return@onSuccess }
+                ctx.menu(ctx.s(R.string.backup_to), mine.map { name ->
                     (if (name == settings.space) "$name  ✓" else name) to {
                         settings.space = name
-                        destination.text = "Space “$name”"
+                        destination.text = ctx.s(R.string.backup_space_label, name)
                         drawStatus()
                     }
                 })
-            }.onFailure { ctx.toast(BackupText.explain(Node.message(it), settings.space)) }
+            }.onFailure { ctx.toast(BackupText.explain(ctx, Node.message(it), settings.space)) }
         }
     }
 
@@ -353,24 +355,24 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun startNow(anyNetwork: Boolean = false) {
-        if (!PhotoSync.hasPermission(ctx)) { ctx.requestPermissions(PhotoSync.permissions(), 1); return }
+        if (!PhotoSync.hasPermission(ctx)) { ctx.requestPhotoAccess(); return }
         PhotoSync.apply(ctx)
         PhotoSync.runNow(ctx, anyNetwork)
-        ctx.toast("Backup started")
+        ctx.toast(ctx.s(R.string.backup_started))
     }
 
     private fun drawStatus() {
         statusCurrent.visibility = View.GONE
-        val running = SyncProgress.state
+        val running = progress()
         if (running != null) {
             show(R.drawable.ic_sync, R.color.accent, R.color.accent_soft,
                 when {
-                    running.stage == SyncProgress.State.CONNECTING -> "Connecting to your node…"
-                    running.stage == SyncProgress.State.LISTING -> "Looking for new photos…"
-                    running.total == 0 -> "Nothing new to back up"
-                    else -> "Backing up…"
+                    running.stage == SyncProgress.State.CONNECTING -> ctx.s(R.string.backup_st_connecting)
+                    running.stage == SyncProgress.State.LISTING -> ctx.s(R.string.backup_st_listing)
+                    running.total == 0 -> ctx.s(R.string.backup_st_nothing_new)
+                    else -> ctx.s(R.string.backup_st_running)
                 },
-                if (running.stage != SyncProgress.State.UPLOADING || running.total == 0) "" else listOf("${running.done} of ${running.total}", "${size(running.bytes)} sent", if (running.speed > 0) BackupText.rate(running.speed) else "").filter { it.isNotEmpty() }.joinToString(" · "))
+                if (running.stage != SyncProgress.State.UPLOADING || running.total == 0) "" else listOf(ctx.s(R.string.backup_st_done_of, running.done, running.total), ctx.s(R.string.backup_st_sent, size(running.bytes)), if (running.speed > 0) BackupText.rate(running.speed) else "").filter { it.isNotEmpty() }.joinToString(" · "))
             bar.visibility = if (running.stage == SyncProgress.State.UPLOADING && running.total > 0) View.VISIBLE else View.GONE
             bar.progress = (1000L * running.done / running.total.coerceAtLeast(1)).toInt()
             barText.visibility = View.GONE
@@ -390,62 +392,62 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         if (settings.enabled && allowed && saved >= 0) {
             bar.visibility = View.VISIBLE
             bar.progress = (1000L * saved / total).toInt()
-            barText.text = "$saved of $total photos and videos backed up"
+            barText.text = ctx.s(R.string.backup_st_saved_of, saved, total)
             barText.visibility = View.VISIBLE
         } else { bar.visibility = View.GONE; barText.visibility = View.GONE }
 
         val last = settings.last
-        val leftText = if (pending > 0) "${BackupText.files(pending)} left to back up. " else ""
+        val leftText = if (pending > 0) ctx.s(R.string.backup_left, BackupText.files(ctx, pending)) + " " else ""
         when {
             Config.loadTicket(ctx) == null -> {
-                show(R.drawable.ic_info, R.color.accent, R.color.saffron_soft, "Not connected to a node", "Connect this phone to your node first.")
-                buttons("Open Settings" to { act.show(MainActivity.SETTINGS) })
+                show(R.drawable.ic_info, R.color.accent, R.color.saffron_soft, ctx.s(R.string.backup_st_no_account), ctx.s(R.string.backup_st_no_account_detail))
+                buttons(ctx.s(R.string.backup_open_settings) to { act.show(MainActivity.SETTINGS) })
             }
             !settings.enabled -> {
-                show(R.drawable.ic_info, R.color.muted, R.color.panel2, "Backup is off",
-                    "Turn it on to keep the photos and videos of this phone safe on your node.")
-                buttons("Turn on backup" to { enabled.isChecked = true })
+                show(R.drawable.ic_info, R.color.muted, R.color.panel2, ctx.s(R.string.backup_st_off),
+                    ctx.s(R.string.backup_st_off_detail))
+                buttons(ctx.s(R.string.backup_turn_on) to { enabled.isChecked = true })
             }
             !allowed -> {
-                show(R.drawable.ic_info, R.color.accent, R.color.saffron_soft, "Allow access to your photos",
-                    "Amana can only back up what it is allowed to see.")
-                buttons("Allow access" to { ctx.requestPermissions(PhotoSync.permissions(), 1) })
+                show(R.drawable.ic_info, R.color.accent, R.color.saffron_soft, ctx.s(R.string.backup_st_allow),
+                    ctx.s(R.string.backup_st_allow_detail))
+                buttons(ctx.s(R.string.backup_allow_access) to { ctx.requestPhotoAccess() })
             }
             settings.paused -> {
                 val until = settings.pausedUntil
-                show(R.drawable.ic_info, R.color.muted, R.color.panel2, "Backup paused",
-                    (if (until == Long.MAX_VALUE) "Nothing is sent until you resume it. " else "Resumes ${untilText(until)}. ") + leftText.trim())
+                show(R.drawable.ic_info, R.color.muted, R.color.panel2, ctx.s(R.string.backup_st_paused),
+                    (if (until == Long.MAX_VALUE) ctx.s(R.string.backup_paused_until_resume) + " " else ctx.s(R.string.backup_resumes, untilText(until)) + " ") + leftText.trim())
                 buttons()
             }
             last != null && (last.outcome == SyncRun.WAITING || last.outcome == SyncRun.FAILED) && System.currentTimeMillis() - last.at < 6 * 3600_000L -> {
-                val why = BackupText.explain(last.message, settings.space)
+                val why = BackupText.explain(ctx, last.message, settings.space)
                 show(R.drawable.ic_close, R.color.bad, R.color.accent_soft,
-                    if (last.outcome == SyncRun.WAITING) "Cannot reach your node" else "Backup stopped on a problem",
-                    "$why\n${leftText}Tried ${BackupText.when_(last.at)}; it is tried again by itself.")
-                buttons("Try again" to { startNow() }, "Details" to { SyncLog.runs(ctx).firstOrNull()?.let { details(it) } ?: ctx.toast("Nothing to show") })
+                    if (last.outcome == SyncRun.WAITING) ctx.s(R.string.backup_st_unreachable) else ctx.s(R.string.backup_st_problem),
+                    "$why\n${leftText}" + ctx.s(R.string.backup_tried, BackupText.when_(ctx, last.at)))
+                buttons(ctx.s(R.string.backup_try_again) to { startNow() }, ctx.s(R.string.backup_details) to { SyncLog.runs(ctx).firstOrNull()?.let { details(it) } ?: ctx.toast(ctx.s(R.string.backup_nothing_to_show)) })
             }
             pending > 0 && snap?.blocker != null -> {
-                show(R.drawable.ic_info, R.color.accent, R.color.saffron_soft, "Waiting for ${snap.blocker}",
-                    "${leftText}They will be backed up as soon as the phone has ${snap.blocker}.")
-                if (snap.blocker == "Wi-Fi") buttons("Use mobile data this time" to { startNow(anyNetwork = true) })
+                show(R.drawable.ic_info, R.color.accent, R.color.saffron_soft, ctx.s(when (snap.blocker) { PhotoSync.BLOCK_WIFI -> R.string.backup_wait_wifi; PhotoSync.BLOCK_BATTERY -> R.string.backup_wait_battery; else -> R.string.backup_wait_network }),
+                    leftText + ctx.s(when (snap.blocker) { PhotoSync.BLOCK_WIFI -> R.string.backup_wait_wifi_detail; PhotoSync.BLOCK_BATTERY -> R.string.backup_wait_battery_detail; else -> R.string.backup_wait_network_detail }))
+                if (snap.blocker == PhotoSync.BLOCK_WIFI) buttons(ctx.s(R.string.backup_use_mobile_once) to { startNow(anyNetwork = true) })
                 else buttons()
             }
             pending > 0 -> {
                 val next = snap?.next ?: 0L
-                val soon = if (next > System.currentTimeMillis()) "Next pass around ${SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(next))}." else "Next pass within the hour."
-                show(R.drawable.ic_sync, R.color.accent, R.color.accent_soft, "${BackupText.files(pending)} to back up", soon)
-                buttons("Back up now" to { startNow() })
+                val soon = if (next > System.currentTimeMillis()) ctx.s(R.string.backup_next_around, SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(next))) else ctx.s(R.string.backup_next_hour)
+                show(R.drawable.ic_sync, R.color.accent, R.color.accent_soft, ctx.s(R.string.backup_st_to_back_up, BackupText.files(ctx, pending)), soon)
+                buttons(ctx.s(R.string.backup_now) to { startNow() })
             }
             pending == 0 -> {
-                val when_ = settings.lastGood.takeIf { it > 0 }?.let { "Last backup ${BackupText.when_(it)}." } ?: "New photos are backed up as they appear."
-                show(R.drawable.ic_check, R.color.ok, R.color.ok_soft, "Backup complete",
-                    "All photos and videos of this phone are on “${settings.space}”. $when_" + (lastUpload?.takeIf { it.end - it.start >= 2000 }?.let {
-                        "\nLast upload: ${BackupText.files(it.uploaded)}, ${size(it.bytes)}, ${BackupText.rate(it.bytes * 1000 / (it.end - it.start))}."
+                val when_ = settings.lastGood.takeIf { it > 0 }?.let { ctx.s(R.string.backup_last_backup, BackupText.when_(ctx, it)) } ?: ctx.s(R.string.backup_new_as_appear)
+                show(R.drawable.ic_check, R.color.ok, R.color.ok_soft, ctx.s(R.string.backup_st_complete),
+                    ctx.s(R.string.backup_complete_detail, settings.space, when_) + (lastUpload?.takeIf { it.end - it.start >= 2000 }?.let {
+                        "\n" + ctx.s(R.string.backup_last_upload, BackupText.files(ctx, it.uploaded), size(it.bytes), BackupText.rate(it.bytes * 1000 / (it.end - it.start)))
                     } ?: ""))
-                buttons("Check for new photos" to { startNow() })
+                buttons(ctx.s(R.string.backup_check_new) to { startNow() })
             }
             else -> {
-                show(R.drawable.ic_sync, R.color.accent, R.color.accent_soft, "Backup is on", "Counting the photos of this phone…")
+                show(R.drawable.ic_sync, R.color.accent, R.color.accent_soft, ctx.s(R.string.backup_st_on), ctx.s(R.string.backup_st_counting))
                 buttons()
             }
         }
@@ -455,7 +457,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private fun untilText(at: Long): String {
         val day = SimpleDateFormat("yyyyMMdd", Locale.US)
         val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(at))
-        return if (day.format(Date(at)) == day.format(Date())) "at $time" else "${SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(at))} at $time"
+        return if (day.format(Date(at)) == day.format(Date())) ctx.s(R.string.backup_at_time, time) else ctx.s(R.string.backup_day_at_time, SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(at)), time)
     }
 
     /** The pause button: a pause sign, or a play sign while paused; only when there is a backup to pause. */
@@ -464,30 +466,30 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         pauseButton.visibility = if (on) View.VISIBLE else View.GONE
         val paused = settings.paused
         pauseButton.setImageResource(if (paused) R.drawable.ic_play else R.drawable.ic_pause)
-        pauseButton.contentDescription = if (paused) "Resume the backup" else "Pause the backup"
+        pauseButton.contentDescription = if (paused) ctx.s(R.string.backup_resume_description) else ctx.s(R.string.backup_pause_description)
         pauseButton.setOnClickListener {
-            if (paused) { PhotoSync.resume(ctx); ctx.toast("Backup resumed"); drawStatus() } else choosePause()
+            if (paused) { PhotoSync.resume(ctx); ctx.toast(ctx.s(R.string.backup_resumed)); drawStatus() } else choosePause()
         }
     }
 
     private fun choosePause() {
         fun start(millis: Long?) {
             PhotoSync.pause(ctx, millis)
-            ctx.toast(if (millis == null) "Backup paused" else "Backup paused until ${untilText(System.currentTimeMillis() + millis)}")
+            ctx.toast(if (millis == null) ctx.s(R.string.backup_paused_toast) else ctx.s(R.string.backup_paused_until_toast, untilText(System.currentTimeMillis() + millis)))
             drawStatus()
         }
         val hour = 3600_000L
-        ctx.menu("Pause the backup", listOf(
-            "15 minutes" to { start(15 * 60_000L) },
-            "1 hour" to { start(hour) },
-            "3 hours" to { start(3 * hour) },
-            "8 hours" to { start(8 * hour) },
-            "24 hours" to { start(24 * hour) },
-            "Until I resume it" to { start(null) },
-            "Other duration…" to {
-                ctx.askText("Pause for how many hours?", "2", "Pause") { v ->
+        ctx.menu(ctx.s(R.string.backup_pause_menu), listOf(
+            ctx.s(R.string.backup_pause_15m) to { start(15 * 60_000L) },
+            ctx.s(R.string.backup_pause_1h) to { start(hour) },
+            ctx.s(R.string.backup_pause_3h) to { start(3 * hour) },
+            ctx.s(R.string.backup_pause_8h) to { start(8 * hour) },
+            ctx.s(R.string.backup_pause_24h) to { start(24 * hour) },
+            ctx.s(R.string.backup_pause_until_resume) to { start(null) },
+            ctx.s(R.string.backup_pause_other) to {
+                ctx.askText(ctx.s(R.string.backup_pause_ask), "2", ctx.s(R.string.backup_pause_action)) { v ->
                     val hours = v.replace(',', '.').toDoubleOrNull()
-                    if (hours == null || hours <= 0 || hours > 24 * 60) ctx.toast("Give a number of hours, for instance 2 or 0.5")
+                    if (hours == null || hours <= 0 || hours > 24 * 60) ctx.toast(ctx.s(R.string.backup_pause_invalid))
                     else start((hours * hour).toLong())
                 }
             },
@@ -506,7 +508,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
                 val shown = if (showAll) runs else runs.take(5)
                 shown.forEach { history.addView(historyRow(it)) }
                 if (runs.size > shown.size) {
-                    history.addView(ctx.pill("Show ${runs.size - shown.size} older") { showAll = true; drawHistory() },
+                    history.addView(ctx.pill(ctx.s(R.string.backup_show_older, runs.size - shown.size)) { showAll = true; drawHistory() },
                         LinearLayout.LayoutParams(-2, -2).apply { topMargin = ctx.dp(8) })
                 }
             }
@@ -527,12 +529,12 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(12), 0, 0, 0) }
         texts.addView(ctx.text(summary(r), 15f, weight = 600))
         texts.addView(ctx.muted(listOfNotNull(
-            BackupText.when_(r.start), if (r.attempts > 1) "${r.attempts} attempts" else BackupText.duration(r.end - r.start),
+            BackupText.when_(ctx, r.start), if (r.attempts > 1) ctx.s(R.string.backup_attempts, r.attempts) else BackupText.duration(ctx, r.end - r.start),
             if (r.bytes > 0) size(r.bytes) else null,
             if (r.bytes > 0 && r.end - r.start >= 2000) BackupText.rate(r.bytes * 1000 / (r.end - r.start)) else null,
         ).joinToString(" · ")))
         if (problem && r.message.isNotEmpty()) {
-            texts.addView(ctx.muted(BackupText.explain(r.message, settings.space)).apply { setTextColor(ctx.col(R.color.bad)) })
+            texts.addView(ctx.muted(BackupText.explain(ctx, r.message, settings.space)).apply { setTextColor(ctx.col(R.color.bad)) })
         }
         return LinearLayout(ctx).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -545,23 +547,23 @@ class BackupScreen(act: MainActivity) : Screen(act) {
 
     private fun summary(r: SyncRun): String {
         val parts = ArrayList<String>()
-        if (r.uploaded > 0) parts += "${r.uploaded} backed up"
-        if (r.present > 0) parts += "${r.present} already there"
-        if (r.skipped > 0) parts += "${r.skipped} skipped"
+        if (r.uploaded > 0) parts += ctx.s(R.string.backup_sum_uploaded, r.uploaded)
+        if (r.present > 0) parts += ctx.s(R.string.backup_sum_present, r.present)
+        if (r.skipped > 0) parts += ctx.s(R.string.backup_sum_skipped, r.skipped)
         val counts = parts.joinToString(", ")
         return when (r.outcome) {
-            SyncRun.WAITING -> "Node not reachable" + if (counts.isEmpty()) "" else " · $counts"
-            SyncRun.FAILED -> "Problem" + if (counts.isEmpty()) "" else " · $counts"
-            SyncRun.STOPPED -> "Interrupted" + if (counts.isEmpty()) "" else " · $counts"
-            else -> counts.ifEmpty { "Nothing new" }
+            SyncRun.WAITING -> ctx.s(R.string.backup_sum_waiting) + if (counts.isEmpty()) "" else " · $counts"
+            SyncRun.FAILED -> ctx.s(R.string.backup_sum_failed) + if (counts.isEmpty()) "" else " · $counts"
+            SyncRun.STOPPED -> ctx.s(R.string.backup_sum_stopped) + if (counts.isEmpty()) "" else " · $counts"
+            else -> counts.ifEmpty { ctx.s(R.string.backup_sum_nothing) }
         }
     }
 
     private fun details(r: SyncRun) {
         val text = buildString {
             append(summary(r)).append('\n')
-            append(BackupText.when_(r.start)).append(" – ").append(BackupText.when_(r.end)).append('\n')
-            if (r.message.isNotEmpty()) append('\n').append(BackupText.explain(r.message, settings.space)).append("\n(").append(r.message).append(")\n")
+            append(BackupText.when_(ctx, r.start)).append(" – ").append(BackupText.when_(ctx, r.end)).append('\n')
+            if (r.message.isNotEmpty()) append('\n').append(BackupText.explain(ctx, r.message, settings.space)).append("\n(").append(r.message).append(")\n")
             if (r.files.isNotEmpty()) append('\n')
             r.files.forEach { f ->
                 when (f.status) {
@@ -570,9 +572,9 @@ class BackupScreen(act: MainActivity) : Screen(act) {
                     else -> append("✗ ${f.name}: ${f.detail}\n")
                 }
             }
-            if (r.filesCut > 0) append("… and ${r.filesCut} more\n")
+            if (r.filesCut > 0) append(ctx.s(R.string.backup_and_more, r.filesCut)).append("\n")
         }.trim()
         android.app.AlertDialog.Builder(ctx, R.style.Theme_Amana_Dialog)
-            .setTitle("Backup pass").setMessage(text).setPositiveButton("Close", null).show()
+            .setTitle(ctx.s(R.string.backup_pass_title)).setMessage(text).setPositiveButton(ctx.s(R.string.backup_close), null).show()
     }
 }

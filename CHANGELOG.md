@@ -1,5 +1,63 @@
 # Changelog
 
+## Unreleased
+
+## 0.9.0 — 2026-12-07
+
+#### Added
+
+- **Node: log in to an account from a new device with its name and passphrase**, as an alternative
+  to a pairing code (`RemoteRequest::Login`). Guesses are counted per device key and per account.
+  Any key may now open the control channel; it can do nothing but pair, enroll or log in until the
+  node knows it.
+- **Node: a secret of its own for each device.** A device gives the node a random 256-bit secret
+  (`DeviceSlot`); the node keeps the account's seed encrypted with it, in
+  `device-slots/<device>.slot`. After a restart the device unlocks its account with that secret
+  (`UnlockWithSecret`), with no passphrase on the device. Removing the device from the node
+  (`amana remote revoke`) removes its slot. The vault and the passphrase are unchanged.
+- **Web: `/.well-known/amana`** tells the node's `amana-peer:` ticket from its web address, without
+  a session (it opens nothing: the node still refuses devices it does not know). With it, the
+  Android app logs in from a domain name or `host:port`; the `amana-peer:` address still works.
+- **Node: a device can log out** (`RemoteRequest::Logout`): the node forgets the device and its
+  unlock secret, as if its owner had removed it.
+- **Android: several accounts, with log in and log out.** The phone keeps its accounts itself
+  (several nodes or several accounts of one node), with a key of its own for each; it asks for one
+  when it has none. A new account is added with the node's address and the account's name and
+  passphrase, a pairing code, an invitation, or a QR code. The passphrase is never stored: the phone
+  gives the node a random secret (sealed on the phone by the Android Keystore) that unlocks the
+  account after a restart. Switch between accounts in Settings; log out tells the node to forget the
+  phone.
+- **Android: a classic account experience.** A full-screen login page (brand logo, animated
+  background, server field, passphrase with an eye, a QR button, "Advanced" for the node address
+  and pairing code); an account chip at the top right opens a sheet to switch account, add one or
+  log out. Each account has its own photo backup, configured from the Backup tab while it is the
+  one in use, which keeps running in the background for every account (own settings, history,
+  progress and notification). The thumbnail and original caches are kept per account.
+  Under the hood: `ComponentActivity` with the back dispatcher and the activity result API (the
+  deprecated calls are gone), a call made for an account is never made on another after a switch,
+  the accounts file is read once and keeps a last good copy, the dark mode applies at once,
+  labels for screen readers, 48 dp touch targets and autofill hints on the login page.
+- **Android: groundwork for translation and view models.** The words of the login page, the
+  account sheet, the logout, Settings, the dialogs and the connection errors are in
+  `res/values/strings.xml` (English) with a French translation in `res/values-fr/`; `UiText` lets
+  code without a screen say what to tell in the phone's language. The tab, the login page and the
+  login itself live in view models (`MainViewModel`, `LoginViewModel`): a login in progress
+  survives the activity being recreated. The Backup, Files and Photos tabs, the documents provider
+  and the backup notification are now moved too: the whole app is in English and French.
+- **Android: the phone's keys are sealed by its secure hardware.** The device key of each account
+  is no longer a plain file: its 32 bytes are encrypted by an Android Keystore key (in the
+  StrongBox security chip when the phone has one, else in the trusted execution environment) and
+  only held in memory while a connection is made. A key written by an earlier version is sealed
+  the first time it is read. `amana-ffi` takes the key as bytes (`generate_device_key`, and `key`
+  in place of `key_path` in `device_public_key`, `pair`, `login`, `enroll`, `unlock_account`,
+  `diagnose` and `AmanaClient::connect`/`connect_unlocking`); `ClientKey::from_bytes`/`to_bytes`
+  are new. Settings, Security says where the keys live (secure chip, secure hardware or software).
+- **CLI and web: see and remove a device's unlock key.** `amana remote list` and the Devices page
+  say, for each device, whether it has an unlock key and since when. `amana remote revoke <key>
+  --unlock-key` and the page's "Remove unlock key" take away only that key: the device stays, and
+  the account asks for its passphrase again after the next restart. A wrong login is recorded in
+  the account's events ("login refused: wrong passphrase"), as the unlocks by a device are.
+
 ## 0.8.8 — 2026-12-07
 
 #### Added

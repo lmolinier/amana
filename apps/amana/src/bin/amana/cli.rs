@@ -354,8 +354,14 @@ pub(crate) enum RemoteCommand {
         #[arg(long, default_value_t = 10)]
         minutes: u64,
     },
-    /// On the node: remove a client (start of its key, at least 8 characters).
-    Revoke { key: String },
+    /// On the node: remove a client (start of its key, at least 8 characters), or with
+    /// `--unlock-key` only the secret it unlocks its account with.
+    Revoke {
+        key: String,
+        /// Remove only the device's way of unlocking the account without the passphrase.
+        #[arg(long)]
+        unlock_key: bool,
+    },
     /// On the node: list the authorized clients.
     List,
 }

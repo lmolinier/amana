@@ -1,3 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The words of the app. English is the default; res/values-fr/ has the French. A new text goes here
+  first, named by the screen it belongs to (login_, account_, settings_, dialog_, error_), and is
+  read with getString(R.string.x) or UiText. Screens written before the i18n are being moved here
+  one by one: what is not here yet is still in the code (the Backup, Files and Photos tabs, the
+  documents provider, the backup's notification).
+-->
 <resources>
-    <string name="app_name">Amana</string>
+    <string name="app_name" translatable="false">Amana</string>
+
+    <!-- Tabs and top bar -->
+    <string name="tab_files">Files</string>
+    <string name="tab_photos">Photos</string>
+    <string name="tab_backup">Backup</string>
+    <string name="tab_settings">Settings</string>
+    <string name="account_chip_description">Accounts. In use: %1$s</string>
+
+    <!-- Common -->
+    <string name="dialog_ok">OK</string>
+    <string name="dialog_cancel">Cancel</string>
+    <string name="dialog_copy">Copy</string>
+    <string name="dialog_copied">Copied</string>
+    <string name="dialog_passphrase">Passphrase</string>
+    <string name="dialog_passphrase_again">Passphrase again</string>
+    <string name="dialog_passphrase_choose">Choose a passphrase</string>
+    <string name="dialog_passphrases_differ">The two are different</string>
+    <string name="dialog_wrote_it_down">I wrote it down</string>
+
+    <!-- Accounts: the sheet, logging out -->
+    <string name="account_sheet_title">Accounts</string>
+    <string name="account_backup_on">Photo backup on</string>
+    <string name="account_backup_off">Photo backup off</string>
+    <string name="account_add">Add an account</string>
+    <string name="account_log_out_of">Log out of “%1$s”</string>
+    <string name="logout_title">Log out of “%1$s”?</string>
+    <string name="logout_message">The node forgets this phone and its unlock key, and the photo backup of this account stops. To use the account here again, log in with its passphrase.</string>
+    <string name="logout_action">Log out</string>
+    <string name="logout_busy">Logging out…</string>
+    <string name="logout_unanswered_title">The node did not answer</string>
+    <string name="logout_unanswered_message">%1$s\n\nLog out of this phone anyway? The node will still list this phone as a device: remove it there (Devices) to cut its access.</string>
+    <string name="logout_anyway">Log out anyway</string>
+    <string name="logout_done">Logged out</string>
+
+    <!-- Login page -->
+    <string name="login_server">Server</string>
+    <string name="login_server_hint" translatable="false">amana.example.org</string>
+    <string name="login_account">Account</string>
+    <string name="login_passphrase">Passphrase</string>
+    <string name="login_button">Log in</string>
+    <string name="login_advanced">Advanced</string>
+    <string name="login_advanced_address_note">The node’s own address, for a node without a web address. It replaces the server above.</string>
+    <string name="login_node_address">Node address</string>
+    <string name="login_peer_hint" translatable="false">amana-peer:…</string>
+    <string name="login_code_note">Or a code: the one of “Connect a phone” (web page, Devices; or amana remote pair on the node), or an invitation to create your account. A code works once.</string>
+    <string name="login_code_label">Code</string>
+    <string name="login_code_hint">Pairing code or invitation</string>
+    <string name="login_use_code">Use the code</string>
+    <string name="login_scan_description">Scan a QR code</string>
+    <string name="login_show_passphrase">Show the passphrase</string>
+    <string name="login_hide_passphrase">Hide the passphrase</string>
+    <string name="login_scan_prompt">Scan the code shown on the web page, or the node’s address</string>
+    <string name="login_address_read">Address read: give the account and its passphrase.</string>
+    <string name="login_need_server">Give the server: the web address of your node.</string>
+    <string name="login_need_credentials">Give the account and its passphrase.</string>
+    <string name="login_not_a_code">That is not a code: it starts with amana-pair: or is an invitation link.</string>
+    <string name="login_busy_login">Logging in…</string>
+    <string name="login_busy_create">Creating the account…</string>
+    <string name="login_busy_connect">Connecting…</string>
+    <string name="login_refused_code">The node refused: the code may have expired, or it is not for this node.</string>
+    <string name="login_refused_credentials">Wrong account or passphrase.</string>
+    <string name="login_failed">Failed: %1$s</string>
+    <string name="login_create_title">Create your account</string>
+    <string name="login_create_action">Create</string>
+    <string name="login_logged_in">Logged in as “%1$s”</string>
+    <string name="recovery_title">Recovery phrase</string>
+    <string name="recovery_message">Write these 24 words down and keep them safe: they recover your account if you forget your passphrase. They are shown only once.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_accounts">Accounts</string>
+    <string name="settings_accounts_note">Each account has its own photo backup, which goes on in the background. The one in use is the one the tabs show.</string>
+    <string name="settings_account_in_use">In use · %1$s</string>
+    <string name="settings_backup_on">photo backup on</string>
+    <string name="settings_backup_off">photo backup off</string>
+    <string name="settings_log_out">Log out</string>
+    <string name="settings_files_title">Files app</string>
+    <string name="settings_files_note">Your spaces also appear as a folder in the system file picker, for any app.</string>
+    <string name="settings_files_open">Open Amana in Files</string>
+    <string name="settings_files_failed">Open the Files app and choose Amana in its menu.</string>
+    <string name="settings_advanced">Advanced</string>
+    <string name="settings_key_note">This phone’s key for the account. To authorize it by hand on the node: amana remote authorize &lt;key&gt; --label phone</string>
+    <string name="settings_key_copy">Copy the key</string>
+    <string name="settings_key_copied">Key copied</string>
+    <string name="settings_unlock">Unlock with the passphrase</string>
+    <string name="settings_unlock_title">Unlock “%1$s”</string>
+    <string name="settings_unlock_message">Needed when the node restarted and this phone has no unlock key for it.</string>
+    <string name="settings_unlock_action">Unlock</string>
+    <string name="settings_unlocking">Unlocking…</string>
+    <string name="settings_unlocked">Account unlocked.</string>
+    <string name="settings_unlock_failed">Failed: %1$s</string>
+
+    <!-- Errors that reach the person -->
+    <string name="error_no_account">No account on this phone: add one in Settings.</string>
+    <string name="error_server_missing">Give the server’s web address (or its amana-peer: address).</string>
+    <string name="error_http_public">Plain http is only for a node on your own network: use https.</string>
+    <string name="error_not_a_node">this is not an Amana node (HTTP %1$d)</string>
+    <string name="error_unexpected_answer">unexpected answer</string>
+    <string name="error_no_answer">no answer</string>
+    <string name="error_server_unreachable">Could not reach “%1$s”: %2$s. A node without a web address: use Advanced, Node address.</string>
+
+    <!-- Pictogram buttons, for screen readers -->
+    <string name="action_back">Back</string>
+    <string name="action_add">Add</string>
+    <string name="action_more">More</string>
+    <string name="action_close">Close</string>
+    <string name="action_add_to_album">Add to an album</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_details">Details</string>
 </resources>

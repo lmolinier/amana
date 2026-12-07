@@ -126,9 +126,75 @@ pub fn open_seed(bytes: &[u8], passphrase: &str) -> Result<MemberSeed, NodeError
     Ok(MemberSeed::from_bytes(seed))
 }
 
+// ----- Device slots ---------------------------------------------------------------------------
+//
+// A second way to open the same seed, for one device: the seed encrypted with a random 256-bit
+// secret that only that device keeps. The secret cannot be guessed, so the key is derived from it
+// with a fast function (no Argon2). Deleting the slot takes the way away; the vault and the
+// passphrase are untouched.
+
+const SLOT_MAGIC: &[u8; 4] = b"AMDS";
+const SLOT_VERSION: u8 = 1;
+
+fn slot_key(secret: &[u8; 32]) -> SymmetricKey {
+    amana_crypto::kdf::derive_symmetric_key(secret, "amana/v1/device-slot")
+}
+
+fn slot_header(device: &str) -> Vec<u8> {
+    let mut header = Vec::with_capacity(5 + device.len());
+    header.extend_from_slice(SLOT_MAGIC);
+    header.push(SLOT_VERSION);
+    header.extend_from_slice(device.as_bytes());
+    header
+}
+
+/// Encrypts the seed for one device (`device`: its key in hexadecimal, authenticated with it, so
+/// that a slot cannot be moved to another device's name).
+pub(crate) fn seal_seed_for_device(seed: &MemberSeed, secret: &[u8; 32], device: &str) -> Vec<u8> {
+    let header = slot_header(device);
+    let sealed = aead::seal(&slot_key(secret), seed.expose_secret(), &header);
+    let mut out = header[..5].to_vec();
+    out.extend_from_slice(&sealed);
+    out
+}
+
+pub(crate) fn open_seed_for_device(
+    bytes: &[u8],
+    secret: &[u8; 32],
+    device: &str,
+) -> Result<MemberSeed, NodeError> {
+    if bytes.len() < 5 || &bytes[..4] != SLOT_MAGIC || bytes[4] != SLOT_VERSION {
+        return Err(NodeError::Corrupted("device slot: unknown header".into()));
+    }
+    let plain = aead::open(&slot_key(secret), &bytes[5..], &slot_header(device))
+        .map_err(|_| NodeError::WrongPassphrase)?;
+    let seed: [u8; 32] = plain
+        .try_into()
+        .map_err(|_| NodeError::Corrupted("device slot: seed of unexpected size".into()))?;
+    Ok(MemberSeed::from_bytes(seed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_device_slot_opens_with_its_secret_and_for_its_device_only() {
+        let seed = MemberSeed::generate();
+        let secret = [7u8; 32];
+        let slot = seal_seed_for_device(&seed, &secret, "aa11");
+        let back = open_seed_for_device(&slot, &secret, "aa11").unwrap();
+        assert_eq!(back.identity().id(), seed.identity().id());
+        assert!(matches!(
+            open_seed_for_device(&slot, &[8u8; 32], "aa11"),
+            Err(NodeError::WrongPassphrase)
+        ));
+        assert!(matches!(
+            open_seed_for_device(&slot, &secret, "bb22"),
+            Err(NodeError::WrongPassphrase)
+        ));
+        assert!(!slot.windows(8).any(|w| w == &seed.expose_secret()[..8]));
+    }
 
     const P: KdfParams = KdfParams::INSECURE_FAST;
 

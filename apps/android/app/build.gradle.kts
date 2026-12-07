@@ -44,6 +44,11 @@ dependencies {
     // UniFFI's Kotlin bindings load the Rust library through JNA.
     implementation("net.java.dev.jna:jna:5.14.0@aar")
     implementation("androidx.core:core-ktx:1.15.0")
+    // ComponentActivity: the back dispatcher and the activity result API, in place of the deprecated calls.
+    implementation("androidx.activity:activity:1.8.0")
+    // View models (state that outlives the activity) and live data, already part of the activity library.
+    implementation("androidx.lifecycle:lifecycle-viewmodel:2.6.2")
+    implementation("androidx.lifecycle:lifecycle-livedata:2.6.2")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     // Periodic and event-triggered background work for the photo backup.
     implementation("androidx.work:work-runtime-ktx:2.10.0")

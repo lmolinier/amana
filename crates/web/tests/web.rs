@@ -207,6 +207,23 @@ fn the_page_is_served_with_a_strict_policy_and_the_api_needs_a_session() {
 }
 
 #[test]
+fn the_node_tells_its_address_from_its_web_address_without_a_session() {
+    let daemon = Daemon::start();
+    let client = daemon.client();
+    let response = client
+        .agent
+        .get(&format!("{}/.well-known/amana", daemon.base))
+        .call()
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body: Value =
+        serde_json::from_str(&response.into_body().read_to_string().unwrap()).unwrap();
+    let ticket = body["ticket"].as_str().expect("a ticket");
+    assert!(ticket.starts_with("amana-peer:"), "{ticket}");
+    assert_eq!(ticket, daemon.admin.net_info().unwrap().ticket);
+}
+
+#[test]
 fn the_brand_files_are_served_without_a_session() {
     let daemon = Daemon::start();
     let client = daemon.client();
@@ -443,6 +460,15 @@ fn devices_are_registered_per_account_and_a_key_has_one_owner() {
     );
     let (_, list) = admin.call("GET", "/api/devices", None);
     assert_eq!(list.as_array().unwrap().len(), 2);
+    // No unlock key for these (a device gives one itself): the list says nothing of it, and there
+    // is nothing to remove.
+    assert!(list[0].get("unlock_key").is_none(), "{list}");
+    let (status, _) = admin.call(
+        "DELETE",
+        &format!("/api/devices/{}/unlock-key", &DEVICE_A[..16]),
+        None,
+    );
+    assert_eq!(status, 400);
     assert!(daemon
         .admin
         .remote_clients()

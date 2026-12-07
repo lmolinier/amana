@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Backup: reasons a pass failed, and what to do -->
+    <string name="backup_err_ticket">The node’s address is unreadable. Connect this phone again in Settings.</string>
+    <string name="backup_err_locked">Your account is locked on the node. Unlock it in Settings.</string>
+    <string name="backup_err_unknown_device">The node does not recognise this phone. Connect it again in Settings.</string>
+    <string name="backup_err_readonly">The space “%1$s” is read-only for you. Choose a space you own, below.</string>
+    <string name="backup_err_quota">The node’s storage quota is reached. Free some space or raise the quota.</string>
+    <string name="backup_err_disk">The node’s disk is full or unavailable.</string>
+    <string name="backup_err_no_space">The space “%1$s” does not exist on the node.</string>
+    <string name="backup_err_timeout">The node did not answer in time. It may be asleep, or the network too slow.</string>
+    <string name="backup_err_unreachable">The node cannot be reached from here.</string>
+
+    <!-- Backup: dates, durations, counts -->
+    <string name="backup_today">Today %1$s</string>
+    <string name="backup_yesterday">Yesterday %1$s</string>
+    <string name="backup_seconds">%1$d s</string>
+    <string name="backup_minutes">%1$d min %2$d s</string>
+    <plurals name="backup_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="backup_at_time">at %1$s</string>
+    <string name="backup_day_at_time">%1$s at %2$s</string>
+
+    <!-- Backup page -->
+    <string name="backup_title">Backup</string>
+    <string name="backup_settings_title">Backup settings</string>
+    <string name="backup_checking_connection">Checking the connection…</string>
+    <string name="backup_connected">Connected to your node</string>
+    <string name="backup_via_relay">through the relay</string>
+    <string name="backup_via_direct">direct</string>
+    <string name="backup_cannot_reach">Cannot reach your node: %1$s</string>
+    <string name="backup_switch_enabled">Back up photos and videos</string>
+    <string name="backup_switch_mobile">Use mobile data</string>
+    <string name="backup_switch_videos">Include videos</string>
+    <string name="backup_mobile_on">Photos also back up over mobile data.</string>
+    <string name="backup_mobile_off">Photos wait for Wi-Fi.</string>
+    <string name="backup_to">Back up to</string>
+    <string name="backup_change">Change</string>
+    <string name="backup_space_label">Space “%1$s”</string>
+    <string name="backup_no_space_yours">No space of yours on the node yet.</string>
+    <string name="backup_recent_title">Recently backed up</string>
+    <string name="backup_activity_title">Recent activity</string>
+    <string name="backup_clear">Clear</string>
+    <string name="backup_clear_title">Clear the history?</string>
+    <string name="backup_clear_message">Only the list is forgotten: the photos stay on the node, and nothing is uploaded twice.</string>
+    <string name="backup_started">Backup started</string>
+    <string name="backup_nothing_to_show">Nothing to show</string>
+    <string name="backup_default_account_name">My account</string>
+    <string name="backup_album_untitled">Untitled</string>
+
+    <!-- Backup status -->
+    <string name="backup_st_connecting">Connecting to your node…</string>
+    <string name="backup_st_listing">Looking for new photos…</string>
+    <string name="backup_st_nothing_new">Nothing new to back up</string>
+    <string name="backup_st_running">Backing up…</string>
+    <string name="backup_st_done_of">%1$d of %2$d</string>
+    <string name="backup_st_sent">%1$s sent</string>
+    <string name="backup_st_saved_of">%1$d of %2$d photos and videos backed up</string>
+    <string name="backup_left">%1$s left to back up.</string>
+    <string name="backup_st_no_account">No account yet</string>
+    <string name="backup_st_no_account_detail">Add an account in Settings first.</string>
+    <string name="backup_open_settings">Open Settings</string>
+    <string name="backup_st_off">Backup is off</string>
+    <string name="backup_st_off_detail">Turn it on to keep the photos and videos of this phone safe on your node.</string>
+    <string name="backup_turn_on">Turn on backup</string>
+    <string name="backup_st_allow">Allow access to your photos</string>
+    <string name="backup_st_allow_detail">Amana can only back up what it is allowed to see.</string>
+    <string name="backup_allow_access">Allow access</string>
+    <string name="backup_st_paused">Backup paused</string>
+    <string name="backup_paused_until_resume">Nothing is sent until you resume it.</string>
+    <string name="backup_resumes">Resumes %1$s.</string>
+    <string name="backup_st_unreachable">Cannot reach your node</string>
+    <string name="backup_st_problem">Backup stopped on a problem</string>
+    <string name="backup_tried">Tried %1$s; it is tried again by itself.</string>
+    <string name="backup_try_again">Try again</string>
+    <string name="backup_details">Details</string>
+    <string name="backup_wait_network">Waiting for a network</string>
+    <string name="backup_wait_wifi">Waiting for Wi-Fi</string>
+    <string name="backup_wait_battery">Waiting for the battery to charge</string>
+    <string name="backup_wait_network_detail">They will be backed up as soon as the phone has a network.</string>
+    <string name="backup_wait_wifi_detail">They will be backed up as soon as the phone has Wi-Fi.</string>
+    <string name="backup_wait_battery_detail">They will be backed up as soon as the phone has the battery to charge.</string>
+    <string name="backup_use_mobile_once">Use mobile data this time</string>
+    <string name="backup_next_around">Next pass around %1$s.</string>
+    <string name="backup_next_hour">Next pass within the hour.</string>
+    <string name="backup_st_to_back_up">%1$s to back up</string>
+    <string name="backup_now">Back up now</string>
+    <string name="backup_st_complete">Backup complete</string>
+    <string name="backup_complete_detail">All photos and videos of this phone are on “%1$s”. %2$s</string>
+    <string name="backup_last_backup">Last backup %1$s.</string>
+    <string name="backup_new_as_appear">New photos are backed up as they appear.</string>
+    <string name="backup_last_upload">Last upload: %1$s, %2$s, %3$s.</string>
+    <string name="backup_check_new">Check for new photos</string>
+    <string name="backup_st_on">Backup is on</string>
+    <string name="backup_st_counting">Counting the photos of this phone…</string>
+
+    <!-- Backup pause -->
+    <string name="backup_resume_description">Resume the backup</string>
+    <string name="backup_pause_description">Pause the backup</string>
+    <string name="backup_resumed">Backup resumed</string>
+    <string name="backup_paused_toast">Backup paused</string>
+    <string name="backup_paused_until_toast">Backup paused. Resumes %1$s.</string>
+    <string name="backup_pause_menu">Pause the backup</string>
+    <string name="backup_pause_15m">15 minutes</string>
+    <string name="backup_pause_1h">1 hour</string>
+    <string name="backup_pause_3h">3 hours</string>
+    <string name="backup_pause_8h">8 hours</string>
+    <string name="backup_pause_24h">24 hours</string>
+    <string name="backup_pause_until_resume">Until I resume it</string>
+    <string name="backup_pause_other">Other duration…</string>
+    <string name="backup_pause_ask">Pause for how many hours?</string>
+    <string name="backup_pause_action">Pause</string>
+    <string name="backup_pause_invalid">Give a number of hours, for instance 2 or 0.5</string>
+
+    <!-- Backup history -->
+    <string name="backup_show_older">Show %1$d older</string>
+    <string name="backup_attempts">%1$d attempts</string>
+    <string name="backup_sum_uploaded">%1$d backed up</string>
+    <string name="backup_sum_present">%1$d already there</string>
+    <string name="backup_sum_skipped">%1$d skipped</string>
+    <string name="backup_sum_waiting">Node not reachable</string>
+    <string name="backup_sum_failed">Problem</string>
+    <string name="backup_sum_stopped">Interrupted</string>
+    <string name="backup_sum_nothing">Nothing new</string>
+    <string name="backup_pass_title">Backup pass</string>
+    <string name="backup_close">Close</string>
+    <string name="backup_and_more">… and %1$d more</string>
+
+    <!-- Backup: details written in the history of a pass -->
+    <string name="sync_unreachable">The node cannot be reached</string>
+    <string name="sync_file_unreadable">cannot be read on this phone: %1$s</string>
+    <string name="sync_io_error">I/O error</string>
+    <string name="sync_file_denied">not allowed to read it</string>
+
+    <!-- Backup notification -->
+    <string name="notif_channel">Photo backup</string>
+    <string name="notif_title">Backing up your photos</string>
+    <string name="notif_progress">%1$d of %2$d</string>
+    <string name="notif_connecting">Connecting to your node…</string>
+</resources>

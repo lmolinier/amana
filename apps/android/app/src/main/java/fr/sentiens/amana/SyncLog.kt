@@ -51,20 +51,20 @@ class SyncRun(
 object SyncLog {
     const val MAX_RUNS = 100
     const val MAX_FILES = 100
-    private const val FILE = "photosync-history.json"
+    internal fun fileName(account: String) = "photosync-history-$account.json"
 
     /** Newest first. */
     @Synchronized
-    fun runs(c: Context): List<SyncRun> = try {
-        val array = JSONArray(File(c.filesDir, FILE).takeIf { it.exists() }?.readText() ?: "[]")
+    fun runs(c: Context, account: String = Accounts.activeId(c)): List<SyncRun> = try {
+        val array = JSONArray(File(c.filesDir, fileName(account)).takeIf { it.exists() }?.readText() ?: "[]")
         (0 until array.length()).map { read(array.getJSONObject(it)) }
     } catch (_: Exception) {
         emptyList() // unreadable: start again rather than fail
     }
 
     @Synchronized
-    fun add(c: Context, run: SyncRun) {
-        val before = runs(c)
+    fun add(c: Context, run: SyncRun, account: String) {
+        val before = runs(c, account)
         val last = before.firstOrNull()
         // The system retries a pass that failed again and again: that is one line, not a hundred.
         val merged = if (last != null && run.outcome != SyncRun.DONE && last.outcome == run.outcome &&
@@ -73,13 +73,14 @@ object SyncLog {
             SyncRun(last.start, run.end, last.trigger, 0, run.present, run.skipped, run.bytes, run.outcome, run.message,
                 run.files, run.filesCut, last.attempts + 1)
         } else run
-        save(c, (listOf(merged) + (if (merged === run) before else before.drop(1))).take(MAX_RUNS))
+        save(c, account, (listOf(merged) + (if (merged === run) before else before.drop(1))).take(MAX_RUNS))
     }
 
     @Synchronized
-    fun clear(c: Context) { File(c.filesDir, FILE).delete() }
+    fun clear(c: Context, account: String = Accounts.activeId(c)) { File(c.filesDir, fileName(account)).delete() }
 
-    private fun save(c: Context, runs: List<SyncRun>) {
+    private fun save(c: Context, account: String, runs: List<SyncRun>) {
+        val FILE = fileName(account)
         val array = JSONArray()
         runs.forEach { array.put(write(it)) }
         val file = File(c.filesDir, FILE)
@@ -147,17 +148,18 @@ object SyncProgress {
         }
     }
 
-    @Volatile
-    var state: State? = null
-        private set
+    private val states = java.util.concurrent.ConcurrentHashMap<String, State>()
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+    /** The pass of this account, if one is running: each account has its own, and they may overlap. */
+    fun of(account: String): State? = states[account]
 
     fun listen(l: () -> Unit) { listeners.add(l) }
     fun unlisten(l: () -> Unit) { listeners.remove(l) }
 
-    /** `null`: no pass is running (any more). Called from the worker's thread. */
-    fun update(s: State?) {
-        state = s
+    /** `null`: no pass of this account is running (any more). Called from the worker's thread. */
+    fun update(account: String, s: State?) {
+        if (s == null) states.remove(account) else states[account] = s
         listeners.forEach { it() }
     }
 }

@@ -1,6 +1,5 @@
 package fr.sentiens.amana
 
-import android.content.Intent
 import android.view.View
 import android.view.ViewGroup
 import androidx.recyclerview.widget.RecyclerView
@@ -14,7 +13,6 @@ abstract class Screen(val act: MainActivity) {
     open fun onHide() {}
     /** Back was pressed: true if the screen used it (to go up a folder, close a selection…). */
     open fun onBack(): Boolean = false
-    open fun onResult(code: Int, result: Int, data: Intent?) {}
 }
 
 class Holder(view: View) : RecyclerView.ViewHolder(view)

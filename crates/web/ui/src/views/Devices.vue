@@ -58,6 +58,15 @@ async function revoke(d) {
       && await act(() => api('DELETE', '/api/devices/' + short(d.device)), 'Device revoked')) await load();
 }
 
+// The device keeps its place; only the secret it unlocks the account with goes (it will ask for the
+// passphrase the next time the node restarts).
+async function removeUnlockKey(d) {
+  if (await ask(`Remove the unlock key of “${d.label}”?`,
+      'After a restart of the node it must be given the passphrase again to unlock this account. It stays a device.',
+      'Remove', true)
+      && await act(() => api('DELETE', '/api/devices/' + short(d.device) + '/unlock-key'), 'Unlock key removed')) await load();
+}
+
 onMounted(load);
 </script>
 
@@ -80,6 +89,13 @@ onMounted(load);
         <button class="iconbtn danger" title="Revoke" @click="revoke(d)"><Icon name="trash" :size="18" /></button>
       </div>
       <div class="muted">Added {{ ago(d.added) }}</div>
+      <div class="row">
+        <div class="grow muted" :title="'Lets this device unlock the account after a restart of the node, without the passphrase'">
+          <Icon name="lock" :size="14" />
+          {{ d.unlock_key ? 'Unlock key since ' + ago(d.unlock_key) : 'No unlock key' }}
+        </div>
+        <button v-if="d.unlock_key" class="btn" type="button" @click="removeUnlockKey(d)">Remove unlock key</button>
+      </div>
     </div>
     <div v-if="loaded && !devices.length" class="tile muted">No device registered yet.</div>
   </div>

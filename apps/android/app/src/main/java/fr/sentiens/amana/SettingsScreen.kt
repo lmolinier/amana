@@ -6,21 +6,20 @@ import android.content.Context
 import android.content.Intent
 import android.provider.DocumentsContract
 import android.view.View
-import com.google.zxing.integration.android.IntentIntegrator
-import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import kotlin.concurrent.thread
 
-/** Connecting to the node (pairing code, or by hand). The photo backup has its own tab. */
+/**
+ * The account in use (switch to another, log out), and the rest: this phone's key, the system
+ * file picker. Logging in is the login page's job ([LoginScreen]). The photo backup has its own tab.
+ */
 class SettingsScreen(act: MainActivity) : Screen(act) {
     private val ctx = act
-    private val status: TextView = ctx.muted("")
-    private val ticket = ctx.field("amana-peer:…", Config.loadTicket(ctx) ?: "", multiline = true)
+    private val accountsBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private val key = ctx.text("", 12f, R.color.muted).apply { setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE }
-    private var pairFromScan: (String) -> Unit = {}
+    private val copy: TextView
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(18), ctx.dp(16), ctx.dp(32)) }
     override val root: View = ScrollView(ctx).apply { addView(column) }
 
@@ -29,133 +28,103 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     private fun note(s: String) = ctx.muted(s, 13f).apply { setPadding(0, 0, 0, ctx.dp(8)) }
 
     init {
-        column.addView(ctx.heading("Settings").apply { setPadding(ctx.dp(4), 0, 0, ctx.dp(4)) })
+        column.addView(ctx.heading(ctx.s(R.string.settings_title)).apply { setPadding(ctx.dp(4), 0, 0, ctx.dp(4)) })
 
-        // --- Connect with a pairing code ---
-        val code = ctx.field("amana-pair:…", multiline = true)
-        val pairStatus = ctx.muted("")
-        val passphrase = ctx.field("Passphrase").apply {
-            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        fun pairWith(text: String) {
-            pairStatus.text = "Connecting…"
-            thread {
-                val r = runCatching { val account = Config.pairWith(ctx, text); Node.reset(); account }
-                ctx.runOnUiThread {
-                    r.onSuccess {
-                        code.setText("")
-                        ticket.setText(Config.loadTicket(ctx) ?: "")
-                        pairStatus.text = "Connected to the account “$it”."
-                        ctx.show(0)
-                    }.onFailure {
-                        pairStatus.text = if (it is uniffi.amana_ffi.AmanaException.NotAuthorized)
-                            "The node expects no pairing code: it may have expired. Ask for a new one."
-                        else "Failed: ${Node.message(it)}"
-                    }
-                }
-            }
-        }
-        // What was scanned or pasted is an invitation to create an account, or a code to connect
-        // this phone to an existing one.
-        fun connectWith(text: String) {
-            val invitation = Config.invitation(text)
-            if (invitation == null) { pairWith(text); return }
-            ctx.askNewPassphrase("Create your account", "Create") { passphrase ->
-                pairStatus.text = "Creating the account…"
-                thread {
-                    val r = runCatching { val e = Config.enrollWith(ctx, invitation, passphrase); Node.reset(); e }
-                    ctx.runOnUiThread {
-                        r.onSuccess { e ->
-                            code.setText("")
-                            ticket.setText(Config.loadTicket(ctx) ?: "")
-                            pairStatus.text = "Account “${e.account}” created."
-                            ctx.showSecretOnce(
-                                "Recovery phrase",
-                                "Write these 24 words down and keep them safe: they recover your account if you forget your passphrase. They are shown only once.",
-                                e.recoveryPhrase,
-                            ) { ctx.show(0) }
-                        }.onFailure { pairStatus.text = "Failed: ${Node.message(it)}" }
-                    }
-                }
-            }
-        }
-        pairFromScan = { text -> code.setText(text); connectWith(text) }
-        val scan = ctx.pill("Scan the code", true) {
-            IntentIntegrator(ctx).setPrompt("Scan the pairing code shown on the web page").setBeepEnabled(false)
-                .setOrientationLocked(false).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).initiateScan()
-        }
-        val pairNow = ctx.pill("Connect") { connectWith(code.text.toString()) }
-        val unlock = ctx.pill("Unlock") {
-            val pass = passphrase.text.toString()
-            pairStatus.text = "Unlocking…"
-            thread {
-                val r = runCatching { Node.reset(); Config.connect(ctx).unlock(pass) }
-                ctx.runOnUiThread {
-                    passphrase.setText("")
-                    pairStatus.text = r.fold({ "Account unlocked." }, { "Failed: ${Node.message(it)}" })
-                }
-            }
-        }
+        // --- Accounts ---
         column.addView(ctx.card(
-            title("Connect this phone"),
-            note("Scan an invitation to create your account, or the code of “Connect a phone” (web page, Devices; or amana remote pair on the node) to connect to your account. Both work once. You can also paste the text."),
-            code,
-            LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(scan); addView(pairNow, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = ctx.dp(8) }) },
-            ctx.text("After the node restarted", 13f, R.color.muted).apply { setPadding(0, ctx.dp(14), 0, ctx.dp(4)) },
-            note("Your account stays locked until you give its passphrase."),
-            passphrase,
-            LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(unlock) },
-            pairStatus.apply { setPadding(0, ctx.dp(8), 0, 0) },
-        ), gap())
-
-        // --- Node, by hand ---
-        val copy = ctx.pill("Copy the key") {
-            (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("amana key", key.text))
-            ctx.toast("Key copied")
-        }
-        val connect = ctx.pill("Save and connect", true) {
-            val text = ticket.text.toString()
-            status.text = "Connecting…"
-            thread {
-                val r = runCatching { Config.saveTicket(ctx, text); Node.reset(); Config.connect(ctx).spaces().size }
-                ctx.runOnUiThread { status.text = r.fold({ "Connected: $it space(s)." }, { "Failed: ${Node.message(it)}" }) }
-            }
-        }
-        column.addView(ctx.card(
-            title("Advanced: connect by hand"),
-            note("Paste the ticket of your node (amana net info), then authorize the key below on the node."),
-            ticket,
-            ctx.text("This phone's key", 13f, R.color.muted).apply { setPadding(0, ctx.dp(14), 0, ctx.dp(4)) },
-            note("Authorize it on the node: amana remote authorize <key> --label phone"),
-            key,
-            LinearLayout(ctx).apply {
-                setPadding(0, ctx.dp(12), 0, 0)
-                addView(connect); addView(copy, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = ctx.dp(8) })
-            },
-            status.apply { setPadding(0, ctx.dp(8), 0, 0) },
+            title(ctx.s(R.string.settings_accounts)),
+            note(ctx.s(R.string.settings_accounts_note)),
+            accountsBox,
+            LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(ctx.pill(ctx.s(R.string.account_add)) { ctx.showLogin(false) }) },
         ), gap())
 
         // --- Files app ---
         column.addView(ctx.card(
-            title("Files app"),
-            note("Your spaces also appear as a folder in the system file picker, for any app."),
+            title(ctx.s(R.string.settings_files_title)),
+            note(ctx.s(R.string.settings_files_note)),
             LinearLayout(ctx).apply {
-                addView(ctx.pill("Open Amana in Files") {
+                addView(ctx.pill(ctx.s(R.string.settings_files_open)) {
                     val uri = DocumentsContract.buildRootUri(AmanaDocumentsProvider.AUTHORITY, AmanaDocumentsProvider.ROOT_ID)
                     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, DocumentsContract.Root.MIME_TYPE_ITEM)) }
-                        .onFailure { ctx.toast("Open the Files app and choose Amana in its menu.") }
+                        .onFailure { ctx.toast(ctx.s(R.string.settings_files_failed)) }
                 })
             },
         ), gap())
 
+        // --- Security ---
+        column.addView(ctx.card(
+            title(ctx.s(R.string.security_title)),
+            note(ctx.s(when (SecretBox.protection()) {
+                SecretBox.STRONGBOX -> R.string.security_key_hardware_strongbox
+                SecretBox.TEE -> R.string.security_key_hardware_tee
+                else -> R.string.security_key_software
+            })),
+        ), gap())
+
+        // --- Advanced ---
+        copy = ctx.pill(ctx.s(R.string.settings_key_copy)) {
+            (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("amana key", key.text))
+            ctx.toast(ctx.s(R.string.settings_key_copied))
+        }
+        column.addView(ctx.card(
+            title(ctx.s(R.string.settings_advanced)),
+            note(ctx.s(R.string.settings_key_note)),
+            key,
+            LinearLayout(ctx).apply {
+                setPadding(0, ctx.dp(12), 0, 0)
+                addView(copy)
+                addView(ctx.pill(ctx.s(R.string.settings_unlock)) { unlock() }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = ctx.dp(8) })
+            },
+        ), gap())
+    }
+
+    private fun draw() {
+        val active = Accounts.active(ctx) ?: return
+        accountsBox.removeAllViews()
+        Accounts.list(ctx).forEach { a ->
+            accountsBox.addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                background = ctx.shape(ctx.col(R.color.bg), 12, ctx.col(if (a.id == active.id) R.color.accent else R.color.line))
+                setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(12), ctx.dp(10))
+                addView(ctx.avatar(a.name, 34))
+                addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(ctx.text(a.name, 15f))
+                    addView(ctx.muted(
+                        ctx.s(if (PhotoSettings(ctx, a.id).enabled) R.string.settings_backup_on else R.string.settings_backup_off).let {
+                        if (a.id == active.id) ctx.s(R.string.settings_account_in_use, it) else it.replaceFirstChar { c -> c.uppercase() }
+                    },
+                        12f,
+                    ))
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = ctx.dp(12) })
+                addView(ctx.text(ctx.s(R.string.settings_log_out), 13f, R.color.accent).apply {
+                    setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(4), ctx.dp(8))
+                    setOnClickListener { ctx.logout(a) }
+                })
+                if (a.id != active.id) setOnClickListener { Accounts.setActive(ctx, a.id); ctx.accountChanged() }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(6) })
+        }
+        key.text = ""
         thread {
-            val k = runCatching { Config.deviceKey(ctx) }
-            ctx.runOnUiThread { key.text = k.getOrElse { it.message ?: "error" }; copy.isEnabled = k.isSuccess }
+            val k = runCatching { Config.deviceKey(ctx, active) }
+            ctx.runOnUiThread {
+                key.text = k.getOrElse { it.message ?: "error" }
+                copy.isEnabled = k.isSuccess
+            }
         }
     }
 
-    override fun onResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        IntentIntegrator.parseActivityResult(requestCode, resultCode, data)?.contents?.let(pairFromScan)
+    private fun unlock() {
+        val a = Accounts.active(ctx) ?: return
+        ctx.askPassphrase(ctx.s(R.string.settings_unlock_title, a.name), ctx.s(R.string.settings_unlock_message), ctx.s(R.string.settings_unlock_action)) { pass ->
+            ctx.toast(ctx.s(R.string.settings_unlocking))
+            thread {
+                val r = runCatching { Config.unlock(ctx, a, pass) }
+                ctx.runOnUiThread { ctx.toast(r.fold({ ctx.s(R.string.settings_unlocked) }, { ctx.s(R.string.settings_unlock_failed, Node.message(it)) })) }
+            }
+        }
     }
 
+    override fun onShow() = draw()
 }

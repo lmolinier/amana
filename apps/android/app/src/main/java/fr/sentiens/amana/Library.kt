@@ -73,16 +73,16 @@ object Library {
     fun albums(ctx: Context, c: AmanaClient, space: String): List<Album> {
         val files = try { c.list(space, ALBUMS) } catch (e: AmanaException.NotFound) { return emptyList() }
         return files.filter { !it.isDir && it.name.endsWith(".json") }.mapNotNull { f ->
-            runCatching { parse(f.name.removeSuffix(".json"), read(ctx, c, space, "$ALBUMS/${f.name}")) }.getOrNull()
+            runCatching { parse(ctx, f.name.removeSuffix(".json"), read(ctx, c, space, "$ALBUMS/${f.name}")) }.getOrNull()
         }.sortedBy { it.name.lowercase() }
     }
 
-    private fun parse(id: String, bytes: ByteArray): Album {
+    private fun parse(ctx: Context, id: String, bytes: ByteArray): Album {
         val json = JSONObject(String(bytes))
         val items = json.optJSONArray("items") ?: JSONArray()
         return Album(
             id,
-            if (json.isNull("name")) "Untitled" else json.optString("name", "").ifEmpty { "Untitled" },
+            if (json.isNull("name")) ctx.s(R.string.backup_album_untitled) else json.optString("name", "").ifEmpty { ctx.s(R.string.backup_album_untitled) },
             json.optLong("created"),
             json.optString("cover").takeIf { it.isNotEmpty() && !json.isNull("cover") },
             // As the web does: what is not a string is ignored, the album is kept.
@@ -96,7 +96,7 @@ object Library {
      * undo their change. (Two changes at the very same moment can still cross.)
      */
     fun update(ctx: Context, c: AmanaClient, space: String, id: String, change: (Album) -> Album) {
-        val fresh = parse(id, read(ctx, c, space, "$ALBUMS/$id.json"))
+        val fresh = parse(ctx, id, read(ctx, c, space, "$ALBUMS/$id.json"))
         save(ctx, c, space, change(fresh))
     }
 
@@ -143,20 +143,23 @@ object Thumbs {
     fun forget(space: String) { missing.keys.removeAll { it.startsWith("$space/") } }
 
     fun load(ctx: Context, space: String, stem: String, into: ImageView, placeholder: Drawable?) {
-        val key = "$space/$stem"
+        val account = Accounts.activeId(ctx)
+        val key = "$account/$space/$stem"
         into.tag = key
         mem.get(key)?.let { into.setImageBitmap(it); return }
         into.setImageDrawable(placeholder)
         if (missing[key]?.let { System.currentTimeMillis() - it < RETRY_MISSING_MS } == true) return
         val app = ctx.applicationContext
         pool.execute {
-            val bitmap = fetch(app, space, stem, key)
+            val bitmap = fetch(app, account, space, stem, key)
             if (bitmap != null) into.post { if (into.tag == key) into.setImageBitmap(bitmap) }
         }
     }
 
-    private fun fetch(ctx: Context, space: String, stem: String, key: String): Bitmap? {
-        val file = File(ctx.cacheDir, "thumbs/${space.replace('/', '_')}/$stem.jpg")
+    private fun fetch(ctx: Context, account: String, space: String, stem: String, key: String): Bitmap? {
+        // Asked for another account than the one in use now: not fetched from the wrong node.
+        if (Accounts.activeId(ctx) != account) return null
+        val file = File(ctx.cacheDir, "thumbs/$account/${space.replace('/', '_')}/$stem.jpg")
         if (!file.exists()) {
             file.parentFile?.mkdirs()
             trimThumbsSometimes(File(ctx.cacheDir, "thumbs"))
@@ -183,7 +186,7 @@ object Thumbs {
 
     /** A picture at screen size, from the original, turned the way the camera meant. */
     fun original(ctx: Context, c: AmanaClient, space: String, photo: Photo, max: Int = 2048): Bitmap? {
-        val file = File(ctx.cacheDir, "orig/${photo.stem}")
+        val file = File(ctx.cacheDir, "orig/${Accounts.activeId(ctx)}/${photo.stem}")
         if (!file.exists()) {
             file.parentFile?.mkdirs()
             val part = File.createTempFile(".${photo.stem}", ".part", file.parentFile)

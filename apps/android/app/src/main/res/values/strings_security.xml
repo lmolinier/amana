@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="error_key_missing">This phone’s key for the account is missing. Log out and log in again.</string>
+    <string name="error_key_unreadable">This phone’s key for the account can no longer be read (the phone’s secure storage was reset or restored). Log out and log in again.</string>
+
+    <string name="security_title">Security</string>
+    <string name="security_key_hardware_strongbox">This phone’s keys are sealed by a dedicated security chip (StrongBox): they cannot be taken out of it.</string>
+    <string name="security_key_hardware_tee">This phone’s keys are sealed by the secure hardware of the phone (trusted execution environment): they cannot be taken out of it.</string>
+    <string name="security_key_software">This phone’s keys are sealed by the system’s key store, which has no secure hardware on this device.</string>
+</resources>

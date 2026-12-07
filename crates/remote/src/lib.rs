@@ -377,6 +377,30 @@ pub enum RemoteRequest {
     /// Asks how to reach this node through its relay, for a device that cannot connect directly
     /// (a phone on mobile data). Only devices authorized on the node itself get an answer.
     RelayInfo,
+    /// A new device claims an account with its name and passphrase, as an alternative to a pairing
+    /// code. Accepted from any key, but only with the right passphrase. The reply is `Paired`.
+    /// Added after the others: the variants are positional.
+    Login {
+        account: String,
+        passphrase: String,
+        /// How the account's owner will recognize this device.
+        label: String,
+    },
+    /// A device of the account gives the node a secret of its own (64 hexadecimal characters,
+    /// random, kept by the device): the node can then unlock the account for this device alone,
+    /// after a restart, without the passphrase. Removing the device from the node removes it.
+    DeviceSlot {
+        secret: String,
+    },
+    /// Unlocks the account of this client key after a daemon restart, with the secret given to
+    /// [`RemoteRequest::DeviceSlot`] instead of the passphrase. Succeeds when it is already
+    /// unlocked.
+    UnlockWithSecret {
+        secret: String,
+    },
+    /// The device leaves the account: the node forgets its authorization and its unlock secret,
+    /// as if its owner had removed it from the node's devices. The reply is `Done`.
+    Logout,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

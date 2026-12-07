@@ -45,14 +45,11 @@ pub(crate) struct RemoteHandler {
 }
 
 impl ControlHandler for RemoteHandler {
-    fn authorize(&self, device: &DeviceId) -> bool {
-        self.node.upgrade().is_some_and(|node| {
-            node.remote_is_authorized(device)
-                || node.pairings.any_pending(node.clock.now().as_secs())
-                || node
-                    .accounts()
-                    .is_some_and(|accounts| accounts.admits(device))
-        })
+    /// Any key may open the control channel: it can then do nothing but what `route` allows a
+    /// stranger (use a pairing code, an enrollment code, or log in with an account's passphrase).
+    /// Guesses are limited per key and per account, not by keeping strangers out.
+    fn authorize(&self, _device: &DeviceId) -> bool {
+        self.node.upgrade().is_some()
     }
 
     fn handle(
@@ -90,6 +87,17 @@ fn route(
         return on_plain_thread(|| node.pair_redeem(&device.to_string(), &code, &label))
             .map(RemoteReply::Paired);
     }
+    if let RemoteRequest::Login {
+        account,
+        passphrase,
+        label,
+    } = request
+    {
+        return on_plain_thread(|| {
+            node.remote_login(&device.to_string(), &account, &passphrase, &label)
+        })
+        .map(RemoteReply::Paired);
+    }
     if node.remote_is_authorized(device) {
         if matches!(request, RemoteRequest::RelayInfo) {
             return Ok(RemoteReply::Relay(node.relay_info()));
@@ -113,6 +121,15 @@ fn route(
         (None, RemoteRequest::Unlock { passphrase }) => {
             on_plain_thread(|| accounts.unlock(&name, &passphrase).map(|_| ()))
                 .map(|()| RemoteReply::Done)
+        }
+        (None, RemoteRequest::UnlockWithSecret { secret }) => {
+            let secret = parse_secret(&secret)?;
+            on_plain_thread(|| {
+                accounts
+                    .unlock_with_secret(&name, device, &secret)
+                    .map(|_| ())
+            })
+            .map(|()| RemoteReply::Done)
         }
         (None, _) => Err(NodeError::AccountLocked(name)),
     }
@@ -232,8 +249,19 @@ impl Node {
             RemoteRequest::RelayInfo => {
                 return Err(NodeError::NotAuthorized);
             }
+            RemoteRequest::DeviceSlot { secret } => {
+                self.device_slot_set(device, &parse_secret(&secret)?)?;
+                RemoteReply::Done
+            }
+            RemoteRequest::Logout => {
+                self.remote_revoke(&device.to_string())?;
+                RemoteReply::Done
+            }
+            // Already unlocked: what the device wanted.
+            RemoteRequest::UnlockWithSecret { .. } => RemoteReply::Done,
             RemoteRequest::Enroll { .. }
             | RemoteRequest::Unlock { .. }
+            | RemoteRequest::Login { .. }
             | RemoteRequest::Pair { .. } => {
                 return Err(NodeError::Invalid(
                     "not applicable: this account is already enrolled and unlocked".into(),
@@ -429,6 +457,7 @@ impl Node {
             device: device.to_string(),
             label: label.to_string(),
             added: self.clock.now().as_secs(),
+            unlock_key: None,
         };
         let mut clients = self.remote_clients.locked();
         let mut updated = clients.clone();
@@ -442,42 +471,175 @@ impl Node {
     /// Removes a client (start of its device key, at least 8 characters). Its control
     /// connections are cut at their next request.
     pub fn remote_revoke(&self, device_prefix: &str) -> Result<(), NodeError> {
+        let mut clients = self.remote_clients.locked();
+        let target = Self::match_client(&clients, device_prefix)?;
+        let mut updated = clients.clone();
+        updated.retain(|c| c.device != target);
+        crate::config_file::save(self.dir(), REMOTE_CLIENTS_FILE, &updated)?;
+        *clients = updated;
+        // Its way of unlocking the account goes with it.
+        self.device_slot_remove(&target);
+        Ok(())
+    }
+
+    /// The one client whose key starts with `device_prefix` (at least 8 characters).
+    fn match_client(
+        clients: &[RemoteClientInfo],
+        device_prefix: &str,
+    ) -> Result<String, NodeError> {
         let prefix = device_prefix.trim().to_lowercase();
         if prefix.len() < 8 || !prefix.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(NodeError::Invalid(
                 "invalid identifier: at least 8 hexadecimal characters".into(),
             ));
         }
-        let mut clients = self.remote_clients.locked();
-        let matching: Vec<String> = clients
+        let matching: Vec<&RemoteClientInfo> = clients
             .iter()
             .filter(|c| c.device.starts_with(&prefix))
-            .map(|c| c.device.clone())
             .collect();
-        let target = match matching.as_slice() {
-            [one] => one.clone(),
-            [] => return Err(NodeError::Invalid(format!("no client matches {prefix}"))),
-            _ => {
-                return Err(NodeError::Invalid(
-                    "several clients match: type more characters".into(),
-                ))
+        match matching.as_slice() {
+            [one] => Ok(one.device.clone()),
+            [] => Err(NodeError::Invalid(format!("no client matches {prefix}"))),
+            _ => Err(NodeError::Invalid(
+                "several clients match: type more characters".into(),
+            )),
+        }
+    }
+
+    /// Takes away the way a device unlocks the account without the passphrase, and nothing else:
+    /// the device stays a client, and the account's passphrase is unchanged.
+    pub fn remote_unlock_key_revoke(&self, device_prefix: &str) -> Result<(), NodeError> {
+        let target = Self::match_client(&self.remote_clients.locked(), device_prefix)?;
+        if self.device_slot_since(&target).is_none() {
+            return Err(NodeError::Invalid(
+                "this device has no unlock key on this node".into(),
+            ));
+        }
+        self.device_slot_remove(&target);
+        if let Some(accounts) = self.accounts() {
+            if let Some(account) = accounts.account_of(&parse_device(&target)?) {
+                accounts.log(&account, "a device's unlock key was removed");
             }
-        };
-        let mut updated = clients.clone();
-        updated.retain(|c| c.device != target);
-        crate::config_file::save(self.dir(), REMOTE_CLIENTS_FILE, &updated)?;
-        *clients = updated;
+        }
         Ok(())
     }
 
+    /// The clients, with whether each has an unlock key (see [`Node::device_slot_set`]).
     pub fn remote_clients(&self) -> Vec<RemoteClientInfo> {
-        self.remote_clients.locked().clone()
+        let mut clients = self.remote_clients.locked().clone();
+        for client in &mut clients {
+            client.unlock_key = self.device_slot_since(&client.device);
+        }
+        clients
     }
 
     pub(crate) fn load_remote_clients(
         dir: &std::path::Path,
     ) -> Result<Vec<RemoteClientInfo>, NodeError> {
         crate::config_file::load(dir, REMOTE_CLIENTS_FILE)
+    }
+}
+
+/// A device's secret: 64 hexadecimal characters.
+fn parse_secret(hex_secret: &str) -> Result<[u8; 32], NodeError> {
+    hex::decode(hex_secret.trim())
+        .ok()
+        .and_then(|b| <[u8; 32]>::try_from(b).ok())
+        .ok_or_else(|| {
+            NodeError::Invalid("invalid secret (64 hexadecimal characters expected)".into())
+        })
+}
+
+impl Node {
+    // ----- Login by passphrase, and device slots ----------------------------------------------
+
+    /// A device without any right gives an account's name and passphrase: it becomes a client of
+    /// that account, as with a pairing code. Failures are counted per device key.
+    pub fn remote_login(
+        self: &Arc<Self>,
+        device: &str,
+        account: &str,
+        passphrase: &str,
+        label: &str,
+    ) -> Result<String, NodeError> {
+        let device = &parse_device(device)?;
+        let label = check_label(label)?;
+        // Counted per key, and per account: a guesser can make as many keys as they like, and an
+        // account whose node is already unlocked is not slowed down by the unlocking.
+        let key = format!("login:{device}");
+        let account_key = format!("login-account:{account}");
+        self.login_attempts.check(&key)?;
+        self.login_attempts.check(&account_key)?;
+        if device == &self.device.id()
+            || self.remote_is_authorized(device)
+            || self
+                .accounts()
+                .is_some_and(|accounts| accounts.account_of(device).is_some())
+        {
+            return Err(NodeError::Invalid(
+                "this device is already connected to an account".into(),
+            ));
+        }
+        let target = match self.login(account, passphrase) {
+            Ok(target) => target,
+            Err(e) => {
+                if matches!(e, NodeError::WrongPassphrase) {
+                    self.login_attempts.record(&key);
+                    self.login_attempts.record(&account_key);
+                    // Only for an account that exists: the name is the stranger's to choose.
+                    if let Some(accounts) = self.accounts().filter(|a| a.knows(account)) {
+                        accounts.log(account, "login refused: wrong passphrase");
+                    }
+                }
+                return Err(e);
+            }
+        };
+        target.remote_authorize(&device.to_string(), label)?;
+        let name = account.to_string();
+        if let Some(accounts) = self.accounts() {
+            accounts.log(&name, format!("device \"{label}\" logged in"));
+        }
+        Ok(name)
+    }
+
+    pub(crate) fn device_slot_path(dir: &std::path::Path, device: &str) -> std::path::PathBuf {
+        dir.join("device-slots").join(format!("{device}.slot"))
+    }
+
+    /// Gives this device a way to unlock the account without the passphrase: its seed, encrypted
+    /// with `secret`, which only the device keeps. Replaces the device's slot if it had one.
+    pub(crate) fn device_slot_set(
+        &self,
+        device: &DeviceId,
+        secret: &[u8; 32],
+    ) -> Result<(), NodeError> {
+        let Some(seed) = &self.seed else {
+            return Err(NodeError::Invalid(
+                "this node was not opened with its seed".into(),
+            ));
+        };
+        let device = device.to_string();
+        let dir = self.dir().join("device-slots");
+        amana_store_fs::private::create_private_dir(&dir)?;
+        amana_store_fs::private::write_atomic_private(
+            &Self::device_slot_path(self.dir(), &device),
+            &crate::vault::seal_seed_for_device(seed, secret, &device),
+        )?;
+        Ok(())
+    }
+
+    /// When this device's slot was made (Unix seconds), if it has one.
+    pub(crate) fn device_slot_since(&self, device: &str) -> Option<u64> {
+        std::fs::metadata(Self::device_slot_path(self.dir(), device))
+            .and_then(|m| m.modified())
+            .ok()?
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .map(|d| d.as_secs())
+    }
+
+    pub(crate) fn device_slot_remove(&self, device: &str) {
+        let _ = std::fs::remove_file(Self::device_slot_path(self.dir(), device));
     }
 }
 

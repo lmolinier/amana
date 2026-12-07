@@ -1,5 +1,6 @@
 package fr.sentiens.amana
 
+import android.content.Context
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -11,48 +12,48 @@ object BackupText {
      * A reason a pass failed, in a sentence that says what is wrong and what to do. The raw text
      * stays in the details of the pass, for whoever has to dig.
      */
-    fun explain(raw: String, space: String): String {
+    fun explain(c: Context, raw: String, space: String): String {
         val t = raw.lowercase()
         return when {
-            "unreadable ticket" in t -> "The node's address is unreadable. Connect this phone again in Settings."
-            "locked" in t -> "Your account is locked on the node. Unlock it in Settings."
+            "unreadable ticket" in t -> c.s(R.string.backup_err_ticket)
+            "locked" in t -> c.s(R.string.backup_err_locked)
             "not authorized" in t || "key authorized" in t || "closed the connection" in t ->
-                "The node does not recognise this phone. Connect it again in Settings."
+                c.s(R.string.backup_err_unknown_device)
             "only the space owner" in t || "forbidden" in t ->
-                "The space “$space” is read-only for you. Choose a space you own, below."
-            "quota" in t -> "The node's storage quota is reached. Free some space or raise the quota."
-            "no space left" in t || "i/o error" in t && "node" in t -> "The node's disk is full or unavailable."
+                c.s(R.string.backup_err_readonly, space)
+            "quota" in t -> c.s(R.string.backup_err_quota)
+            "no space left" in t || "i/o error" in t && "node" in t -> c.s(R.string.backup_err_disk)
             "unknown space" in t || "not found" in t && "space" in t ->
-                "The space “$space” does not exist on the node."
+                c.s(R.string.backup_err_no_space, space)
             "timeout" in t || "timed out" in t ->
-                "The node did not answer in time. It may be asleep, or the network too slow."
+                c.s(R.string.backup_err_timeout)
             "unreachable" in t || "refused" in t || "connect" in t || "network" in t ->
-                "The node cannot be reached from here."
+                c.s(R.string.backup_err_unreachable)
             else -> raw
         }
     }
 
     /** `Today 14:32`, `Yesterday 09:10`, `3 Dec 18:20`. */
-    fun when_(ms: Long): String {
+    fun when_(c: Context, ms: Long): String {
         val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ms))
         val then = Calendar.getInstance().apply { timeInMillis = ms }
         val now = Calendar.getInstance()
         fun sameDay(a: Calendar, b: Calendar) = a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
         val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
         return when {
-            sameDay(then, now) -> "Today $time"
-            sameDay(then, yesterday) -> "Yesterday $time"
+            sameDay(then, now) -> c.s(R.string.backup_today, time)
+            sameDay(then, yesterday) -> c.s(R.string.backup_yesterday, time)
             else -> SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(ms))
         }
     }
 
-    fun duration(ms: Long): String {
+    fun duration(c: Context, ms: Long): String {
         val s = (ms / 1000).coerceAtLeast(0)
-        return if (s < 60) "$s s" else "${s / 60} min ${s % 60} s"
+        return if (s < 60) c.s(R.string.backup_seconds, s.toInt()) else c.s(R.string.backup_minutes, (s / 60).toInt(), (s % 60).toInt())
     }
 
     /** `3.2 MB/s`. */
     fun rate(bytesPerSecond: Long): String = size(bytesPerSecond) + "/s"
 
-    fun files(n: Int) = if (n == 1) "1 file" else "$n files"
+    fun files(c: Context, n: Int): String = c.resources.getQuantityString(R.plurals.backup_files, n, n)
 }

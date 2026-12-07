@@ -86,37 +86,37 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         val title = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
         if (selected.isNotEmpty()) {
             title.addView(ctx.iconButton(R.drawable.ic_close) { selected.clear(); draw() })
-            title.addView(ctx.text("${selected.size} selected", 20f, display = true), LinearLayout.LayoutParams(0, -2, 1f))
+            title.addView(ctx.text(ctx.resources.getQuantityString(R.plurals.photos_selected, selected.size, selected.size), 20f, display = true), LinearLayout.LayoutParams(0, -2, 1f))
             title.addView(ctx.iconButton(R.drawable.ic_album, R.color.accent) { addToAlbum() })
             if (album != null) title.addView(ctx.iconButton(R.drawable.ic_close, R.color.accent) { removeFromAlbum() })
             title.addView(ctx.iconButton(R.drawable.ic_delete, R.color.bad) { deleteSelected() })
         } else {
             if (album != null) title.addView(ctx.iconButton(R.drawable.ic_back) { onBack() })
-            title.addView(ctx.heading(album?.name ?: "Photos"), LinearLayout.LayoutParams(0, -2, 1f))
+            title.addView(ctx.heading(album?.name ?: ctx.s(R.string.tab_photos)), LinearLayout.LayoutParams(0, -2, 1f))
             if (album != null) title.addView(ctx.iconButton(R.drawable.ic_more) { albumMenu(album!!) })
             else if (view == "albums") title.addView(ctx.iconButton(R.drawable.ic_plus, R.color.accent) { newAlbum() })
         }
         head.addView(title)
         if (selected.isEmpty() && album == null) {
-            val tabs = mutableListOf("Library" to (view == null), "Albums" to (view == "albums"))
+            val tabs = mutableListOf(ctx.s(R.string.photos_tab_library) to (view == null), ctx.s(R.string.photos_tab_albums) to (view == "albums"))
             head.addView(ctx.chips(tabs) { i -> view = if (i == 0) null else "albums"; draw() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
             if (spaces.size > 1) head.addView(ctx.chips(spaces.map { it to (it == space) }) { i -> space = spaces[i]; view = null; load(true) },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
         }
         val shown = if (album != null) list().size else photos.size
-        if (loaded && selected.isEmpty()) head.addView(ctx.muted(if (view == "albums") "${albums.size} album(s)" else "$shown photo(s)", 13f).apply { setPadding(0, ctx.dp(8), 0, 0) })
+        if (loaded && selected.isEmpty()) head.addView(ctx.muted(if (view == "albums") ctx.resources.getQuantityString(R.plurals.photos_album_count, albums.size, albums.size) else ctx.resources.getQuantityString(R.plurals.photos_count, shown, shown), 13f).apply { setPadding(0, ctx.dp(8), 0, 0) })
         column.addView(head)
 
         when {
-            Config.loadTicket(ctx) == null -> column.addView(ctx.empty(R.drawable.ic_image, "No node yet", "Paste your node's ticket in Settings to see your photos.",
-                ctx.pill("Open Settings", true) { act.show(MainActivity.SETTINGS) }))
-            error != null -> column.addView(ctx.empty(R.drawable.ic_info, "Cannot reach the node", error!!, ctx.pill("Try again", true) { load(true) }))
-            !loaded -> column.addView(ctx.muted("Loading…").apply { setPadding(ctx.dp(20), ctx.dp(20), 0, 0) })
-            space == null -> column.addView(ctx.empty(R.drawable.ic_image, "No space yet", "Create a space in Files, or turn on photo backup in Settings."))
-            view == "albums" && albums.isEmpty() -> column.addView(ctx.empty(R.drawable.ic_album, "No album yet", "Albums group pictures without moving them.",
-                ctx.pill("New album", true) { newAlbum() }))
-            view == null && photos.isEmpty() -> column.addView(ctx.empty(R.drawable.ic_image, "No pictures yet", "Turn on photo backup in Settings, or add pictures to this space.",
-                ctx.pill("Photo backup", true) { act.show(MainActivity.SETTINGS) }))
+            Config.loadTicket(ctx) == null -> column.addView(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_account_title), ctx.s(R.string.photos_no_account_hint),
+                ctx.pill(ctx.s(R.string.photos_open_settings), true) { act.show(MainActivity.SETTINGS) }))
+            error != null -> column.addView(ctx.empty(R.drawable.ic_info, ctx.s(R.string.photos_unreachable_title), error!!, ctx.pill(ctx.s(R.string.photos_try_again), true) { load(true) }))
+            !loaded -> column.addView(ctx.muted(ctx.s(R.string.photos_loading)).apply { setPadding(ctx.dp(20), ctx.dp(20), 0, 0) })
+            space == null -> column.addView(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_space_title), ctx.s(R.string.photos_no_space_hint)))
+            view == "albums" && albums.isEmpty() -> column.addView(ctx.empty(R.drawable.ic_album, ctx.s(R.string.photos_no_album_title), ctx.s(R.string.photos_no_album_hint),
+                ctx.pill(ctx.s(R.string.photos_new_album), true) { newAlbum() }))
+            view == null && photos.isEmpty() -> column.addView(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_pictures_title), ctx.s(R.string.photos_no_pictures_hint),
+                ctx.pill(ctx.s(R.string.photos_photo_backup), true) { act.show(MainActivity.SETTINGS) }))
             else -> { buildItems(); column.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f)) }
         }
     }
@@ -180,7 +180,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 if (cover != null) Thumbs.load(ctx, s, cover.stem, img, ctx.getDrawable(R.drawable.ic_image)?.also { it.setTint(ctx.col(R.color.muted)) })
                 else { img.tag = null; img.setImageResource(R.drawable.ic_album); img.scaleType = ImageView.ScaleType.CENTER; img.setColorFilter(ctx.col(R.color.muted)) }
                 v.findViewById<android.widget.TextView>(2).text = a.name
-                v.findViewById<android.widget.TextView>(3).text = "${a.items.count { it in by }} photo(s)"
+                v.findViewById<android.widget.TextView>(3).text = ctx.resources.getQuantityString(R.plurals.photos_count, a.items.count { it in by }, a.items.count { it in by })
                 v.setOnClickListener { view = a.id; draw() }
             }
             is Item.Pic -> {
@@ -211,7 +211,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
 
     private fun newAlbum(with: List<String> = emptyList()) {
         val s = space ?: return
-        ctx.askText("New album", "", "Create") { name ->
+        ctx.askText(ctx.s(R.string.photos_new_album), "", ctx.s(R.string.photos_create)) { name ->
             Node.async(ctx, { c -> Library.create(ctx, c, s, name, with) }) { r ->
                 r.onFailure { ctx.toast(Node.message(it)) }
                 r.onSuccess { selected.clear(); view = if (with.isEmpty()) "albums" else view }
@@ -233,8 +233,8 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                     }
                 }
             }
-        } + ("New album…" to { newAlbum(hashes) })
-        ctx.menu("Add to album", options)
+        } + (ctx.s(R.string.photos_new_album_menu) to { newAlbum(hashes) })
+        ctx.menu(ctx.s(R.string.photos_add_to_album), options)
     }
 
     private fun removeFromAlbum() {
@@ -253,9 +253,9 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     private fun albumMenu(a: Album) {
         val s = space ?: return
         ctx.menu(a.name, listOf(
-            "Rename" to { ctx.askText("Rename album", a.name, "Rename") { n -> change { c -> Library.update(ctx, c, s, a.id) { it.copy(name = n) } } } },
-            "Delete album" to {
-                ctx.confirm("Delete \"${a.name}\"?", "The pictures stay in the space.", "Delete") {
+            ctx.s(R.string.photos_menu_rename) to { ctx.askText(ctx.s(R.string.photos_rename_album), a.name, ctx.s(R.string.photos_menu_rename)) { n -> change { c -> Library.update(ctx, c, s, a.id) { it.copy(name = n) } } } },
+            ctx.s(R.string.photos_menu_delete_album) to {
+                ctx.confirm(ctx.s(R.string.photos_delete_album_title, a.name), ctx.s(R.string.photos_delete_album_message), ctx.s(R.string.photos_delete)) {
                     view = "albums"; change { c -> Library.delete(c, s, a) }
                 }
             },
@@ -265,7 +265,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     private fun deleteSelected() {
         val s = space ?: return
         val victims = photos.filter { it.hash in selected }
-        ctx.confirm("Delete ${victims.size} picture(s)?", "The files are deleted from the space.", "Delete") {
+        ctx.confirm(ctx.resources.getQuantityString(R.plurals.photos_delete_title, victims.size, victims.size), ctx.s(R.string.photos_delete_message), ctx.s(R.string.photos_delete)) {
             selected.clear()
             change { c -> victims.forEach { c.delete(s, it.path) } }
         }

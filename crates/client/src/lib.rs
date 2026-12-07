@@ -213,6 +213,9 @@ impl Client {
             .map_err(|e| ClientError::Invalid(e.to_string()))?
         {
             RemoteResponse::Ok(reply) => Ok(reply),
+            // A key the node does not know used to be turned away at the connection, which the
+            // callers know as `Refused` (and what to do about it): it is now answered here.
+            RemoteResponse::Err(message) if message == NOT_AUTHORIZED => Err(ClientError::Refused),
             RemoteResponse::Err(message) => Err(ClientError::Remote(message)),
         }
     }
@@ -248,6 +251,59 @@ impl Client {
     pub fn unlock(&self, passphrase: &str) -> Result<(), ClientError> {
         let request = RemoteRequest::Unlock {
             passphrase: passphrase.to_string(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Done => Ok(()),
+            other => unexpected(other),
+        }
+    }
+
+    /// Connects this device to an account with its name and passphrase, instead of a pairing
+    /// code. Authorizes this client's key for that account, and returns the account's name.
+    pub fn login(
+        &self,
+        account: &str,
+        passphrase: &str,
+        label: &str,
+    ) -> Result<String, ClientError> {
+        let request = RemoteRequest::Login {
+            account: account.to_string(),
+            passphrase: passphrase.to_string(),
+            label: label.to_string(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Paired(account) => Ok(account),
+            other => unexpected(other),
+        }
+    }
+
+    /// Gives the node a secret of this device (64 hexadecimal characters), with which it can
+    /// unlock the account for this device alone after a restart. Gone when the device is removed
+    /// from the node.
+    pub fn set_device_secret(&self, secret: &str) -> Result<(), ClientError> {
+        let request = RemoteRequest::DeviceSlot {
+            secret: secret.to_string(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::Done => Ok(()),
+            other => unexpected(other),
+        }
+    }
+
+    /// Leaves the account: the node forgets this device and its unlock secret. The key can no
+    /// longer be used without logging in again.
+    pub fn logout(&self) -> Result<(), ClientError> {
+        match self.call(&RemoteRequest::Logout, None)? {
+            RemoteReply::Done => Ok(()),
+            other => unexpected(other),
+        }
+    }
+
+    /// Unlocks this key's account after a restart with the secret given to
+    /// [`Client::set_device_secret`]. Succeeds when the account is already unlocked.
+    pub fn unlock_with_secret(&self, secret: &str) -> Result<(), ClientError> {
+        let request = RemoteRequest::UnlockWithSecret {
+            secret: secret.to_string(),
         };
         match self.call(&request, None)? {
             RemoteReply::Done => Ok(()),
@@ -500,6 +556,9 @@ fn unexpected<T>(reply: RemoteReply) -> Result<T, ClientError> {
         "unexpected answer from the node: {reply:?}"
     )))
 }
+
+/// What the node answers to a key it does not know (`NodeError::NotAuthorized`'s message).
+const NOT_AUTHORIZED: &str = "not authorized";
 
 /// A refused control request looks like a closed connection: say what to do about it.
 fn refine(e: NetError) -> ClientError {

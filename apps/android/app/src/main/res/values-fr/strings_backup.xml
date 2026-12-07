@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sauvegarde : raisons d’un échec, et quoi faire -->
+    <string name="backup_err_ticket">L’adresse du nœud est illisible. Reconnectez ce téléphone dans les Réglages.</string>
+    <string name="backup_err_locked">Votre compte est verrouillé sur le nœud. Déverrouillez-le dans les Réglages.</string>
+    <string name="backup_err_unknown_device">Le nœud ne reconnaît pas ce téléphone. Reconnectez-le dans les Réglages.</string>
+    <string name="backup_err_readonly">L’espace « %1$s » est en lecture seule pour vous. Choisissez un espace qui vous appartient, ci-dessous.</string>
+    <string name="backup_err_quota">Le quota de stockage du nœud est atteint. Libérez de la place ou augmentez le quota.</string>
+    <string name="backup_err_disk">Le disque du nœud est plein ou indisponible.</string>
+    <string name="backup_err_no_space">L’espace « %1$s » n’existe pas sur le nœud.</string>
+    <string name="backup_err_timeout">Le nœud n’a pas répondu à temps. Il est peut-être en veille, ou le réseau trop lent.</string>
+    <string name="backup_err_unreachable">Le nœud est injoignable d’ici.</string>
+
+    <!-- Sauvegarde : dates, durées, nombres -->
+    <string name="backup_today">Aujourd’hui %1$s</string>
+    <string name="backup_yesterday">Hier %1$s</string>
+    <string name="backup_seconds">%1$d s</string>
+    <string name="backup_minutes">%1$d min %2$d s</string>
+    <plurals name="backup_files">
+        <item quantity="one">%1$d fichier</item>
+        <item quantity="many">%1$d fichiers</item>
+        <item quantity="other">%1$d fichiers</item>
+    </plurals>
+    <string name="backup_at_time">à %1$s</string>
+    <string name="backup_day_at_time">%1$s à %2$s</string>
+
+    <!-- Page Sauvegarde -->
+    <string name="backup_title">Sauvegarde</string>
+    <string name="backup_settings_title">Réglages de la sauvegarde</string>
+    <string name="backup_checking_connection">Vérification de la connexion…</string>
+    <string name="backup_connected">Connecté à votre nœud</string>
+    <string name="backup_via_relay">via le relais</string>
+    <string name="backup_via_direct">direct</string>
+    <string name="backup_cannot_reach">Impossible de joindre votre nœud : %1$s</string>
+    <string name="backup_switch_enabled">Sauvegarder les photos et les vidéos</string>
+    <string name="backup_switch_mobile">Utiliser les données mobiles</string>
+    <string name="backup_switch_videos">Inclure les vidéos</string>
+    <string name="backup_mobile_on">Les photos sont aussi sauvegardées en données mobiles.</string>
+    <string name="backup_mobile_off">Les photos attendent le Wi-Fi.</string>
+    <string name="backup_to">Sauvegarder dans</string>
+    <string name="backup_change">Changer</string>
+    <string name="backup_space_label">Espace « %1$s »</string>
+    <string name="backup_no_space_yours">Aucun espace à vous sur le nœud pour l’instant.</string>
+    <string name="backup_recent_title">Sauvegardé récemment</string>
+    <string name="backup_activity_title">Activité récente</string>
+    <string name="backup_clear">Effacer</string>
+    <string name="backup_clear_title">Effacer l’historique ?</string>
+    <string name="backup_clear_message">Seule la liste est oubliée : les photos restent sur le nœud, et rien n’est envoyé deux fois.</string>
+    <string name="backup_started">Sauvegarde lancée</string>
+    <string name="backup_nothing_to_show">Rien à afficher</string>
+    <string name="backup_default_account_name">Mon compte</string>
+    <string name="backup_album_untitled">Sans titre</string>
+
+    <!-- État de la sauvegarde -->
+    <string name="backup_st_connecting">Connexion à votre nœud…</string>
+    <string name="backup_st_listing">Recherche de nouvelles photos…</string>
+    <string name="backup_st_nothing_new">Rien de nouveau à sauvegarder</string>
+    <string name="backup_st_running">Sauvegarde en cours…</string>
+    <string name="backup_st_done_of">%1$d sur %2$d</string>
+    <string name="backup_st_sent">%1$s envoyés</string>
+    <string name="backup_st_saved_of">%1$d sur %2$d photos et vidéos sauvegardées</string>
+    <string name="backup_left">%1$s à sauvegarder.</string>
+    <string name="backup_st_no_account">Aucun compte pour l’instant</string>
+    <string name="backup_st_no_account_detail">Ajoutez d’abord un compte dans les Réglages.</string>
+    <string name="backup_open_settings">Ouvrir les Réglages</string>
+    <string name="backup_st_off">La sauvegarde est désactivée</string>
+    <string name="backup_st_off_detail">Activez-la pour garder les photos et les vidéos de ce téléphone en sécurité sur votre nœud.</string>
+    <string name="backup_turn_on">Activer la sauvegarde</string>
+    <string name="backup_st_allow">Autorisez l’accès à vos photos</string>
+    <string name="backup_st_allow_detail">Amana ne peut sauvegarder que ce qu’il a le droit de voir.</string>
+    <string name="backup_allow_access">Autoriser l’accès</string>
+    <string name="backup_st_paused">Sauvegarde en pause</string>
+    <string name="backup_paused_until_resume">Rien n’est envoyé tant que vous ne la reprenez pas.</string>
+    <string name="backup_resumes">Reprise %1$s.</string>
+    <string name="backup_st_unreachable">Impossible de joindre votre nœud</string>
+    <string name="backup_st_problem">La sauvegarde s’est arrêtée sur un problème</string>
+    <string name="backup_tried">Essai %1$s ; elle est retentée automatiquement.</string>
+    <string name="backup_try_again">Réessayer</string>
+    <string name="backup_details">Détails</string>
+    <string name="backup_wait_network">En attente d’un réseau</string>
+    <string name="backup_wait_wifi">En attente du Wi-Fi</string>
+    <string name="backup_wait_battery">En attente de la recharge de la batterie</string>
+    <string name="backup_wait_network_detail">Ils seront sauvegardés dès que le téléphone aura un réseau.</string>
+    <string name="backup_wait_wifi_detail">Ils seront sauvegardés dès que le téléphone aura le Wi-Fi.</string>
+    <string name="backup_wait_battery_detail">Ils seront sauvegardés dès que la batterie sera en charge.</string>
+    <string name="backup_use_mobile_once">Utiliser les données mobiles cette fois</string>
+    <string name="backup_next_around">Prochain passage vers %1$s.</string>
+    <string name="backup_next_hour">Prochain passage dans l’heure.</string>
+    <string name="backup_st_to_back_up">%1$s à sauvegarder</string>
+    <string name="backup_now">Sauvegarder maintenant</string>
+    <string name="backup_st_complete">Sauvegarde terminée</string>
+    <string name="backup_complete_detail">Toutes les photos et vidéos de ce téléphone sont dans « %1$s ». %2$s</string>
+    <string name="backup_last_backup">Dernière sauvegarde %1$s.</string>
+    <string name="backup_new_as_appear">Les nouvelles photos sont sauvegardées dès qu’elles apparaissent.</string>
+    <string name="backup_last_upload">Dernier envoi : %1$s, %2$s, %3$s.</string>
+    <string name="backup_check_new">Chercher de nouvelles photos</string>
+    <string name="backup_st_on">La sauvegarde est activée</string>
+    <string name="backup_st_counting">Comptage des photos de ce téléphone…</string>
+
+    <!-- Pause de la sauvegarde -->
+    <string name="backup_resume_description">Reprendre la sauvegarde</string>
+    <string name="backup_pause_description">Mettre la sauvegarde en pause</string>
+    <string name="backup_resumed">Sauvegarde reprise</string>
+    <string name="backup_paused_toast">Sauvegarde en pause</string>
+    <string name="backup_paused_until_toast">Sauvegarde en pause. Reprise %1$s.</string>
+    <string name="backup_pause_menu">Mettre la sauvegarde en pause</string>
+    <string name="backup_pause_15m">15 minutes</string>
+    <string name="backup_pause_1h">1 heure</string>
+    <string name="backup_pause_3h">3 heures</string>
+    <string name="backup_pause_8h">8 heures</string>
+    <string name="backup_pause_24h">24 heures</string>
+    <string name="backup_pause_until_resume">Jusqu’à la reprise</string>
+    <string name="backup_pause_other">Autre durée…</string>
+    <string name="backup_pause_ask">Pause pendant combien d’heures ?</string>
+    <string name="backup_pause_action">Pause</string>
+    <string name="backup_pause_invalid">Indiquez un nombre d’heures, par exemple 2 ou 0,5</string>
+
+    <!-- Historique de la sauvegarde -->
+    <string name="backup_show_older">Afficher les %1$d plus anciens</string>
+    <string name="backup_attempts">%1$d tentatives</string>
+    <string name="backup_sum_uploaded">%1$d sauvegardés</string>
+    <string name="backup_sum_present">%1$d déjà présents</string>
+    <string name="backup_sum_skipped">%1$d ignorés</string>
+    <string name="backup_sum_waiting">Nœud injoignable</string>
+    <string name="backup_sum_failed">Problème</string>
+    <string name="backup_sum_stopped">Interrompu</string>
+    <string name="backup_sum_nothing">Rien de nouveau</string>
+    <string name="backup_pass_title">Passage de sauvegarde</string>
+    <string name="backup_close">Fermer</string>
+    <string name="backup_and_more">… et %1$d autres</string>
+
+    <!-- Sauvegarde : détails écrits dans l’historique d’un passage -->
+    <string name="sync_unreachable">Le nœud est injoignable</string>
+    <string name="sync_file_unreadable">illisible sur ce téléphone : %1$s</string>
+    <string name="sync_io_error">erreur d’entrée/sortie</string>
+    <string name="sync_file_denied">lecture non autorisée</string>
+
+    <!-- Notification de sauvegarde -->
+    <string name="notif_channel">Sauvegarde des photos</string>
+    <string name="notif_title">Sauvegarde de vos photos</string>
+    <string name="notif_progress">%1$d sur %2$d</string>
+    <string name="notif_connecting">Connexion à votre nœud…</string>
+</resources>

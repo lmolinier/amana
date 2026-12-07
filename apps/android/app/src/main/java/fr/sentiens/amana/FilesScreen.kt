@@ -69,7 +69,7 @@ class FilesScreen(act: MainActivity) : Screen(act) {
         column.removeAllViews()
         val head = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(20), ctx.dp(18), ctx.dp(20), ctx.dp(8)) }
         val title = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
-        title.addView(ctx.heading("Files"), LinearLayout.LayoutParams(0, -2, 1f))
+        title.addView(ctx.heading(ctx.s(R.string.tab_files)), LinearLayout.LayoutParams(0, -2, 1f))
         if (space != null) title.addView(ctx.iconButton(R.drawable.ic_plus, R.color.accent) { addMenu() })
         head.addView(title)
         if (spaces.size > 1) {
@@ -85,14 +85,14 @@ class FilesScreen(act: MainActivity) : Screen(act) {
         column.addView(head)
 
         when {
-            Config.loadTicket(ctx) == null -> column.addView(ctx.empty(R.drawable.ic_folder, "No node yet", "Paste your node's ticket in Settings to see your files.",
-                ctx.pill("Open Settings", true) { act.show(MainActivity.SETTINGS) }))
-            error != null -> column.addView(ctx.empty(R.drawable.ic_info, "Cannot reach the node", error!!,
-                ctx.pill("Try again", true) { load(true) }))
-            space == null -> column.addView(if (loading) ctx.muted("Loading…").apply { setPadding(ctx.dp(20), ctx.dp(20), 0, 0) }
-                else ctx.empty(R.drawable.ic_folder, "No space yet", "Create a space to start storing files.",
-                    ctx.pill("Create a space", true) { newSpace() }))
-            entries.isEmpty() && !loading -> column.addView(ctx.empty(R.drawable.ic_folder, "Nothing here", "Add a file or make a folder with the + button."))
+            Config.loadTicket(ctx) == null -> column.addView(ctx.empty(R.drawable.ic_folder, ctx.s(R.string.files_no_account_title), ctx.s(R.string.files_no_account_hint),
+                ctx.pill(ctx.s(R.string.files_open_settings), true) { act.show(MainActivity.SETTINGS) }))
+            error != null -> column.addView(ctx.empty(R.drawable.ic_info, ctx.s(R.string.files_unreachable_title), error!!,
+                ctx.pill(ctx.s(R.string.files_try_again), true) { load(true) }))
+            space == null -> column.addView(if (loading) ctx.muted(ctx.s(R.string.files_loading)).apply { setPadding(ctx.dp(20), ctx.dp(20), 0, 0) }
+                else ctx.empty(R.drawable.ic_folder, ctx.s(R.string.files_no_space_title), ctx.s(R.string.files_no_space_hint),
+                    ctx.pill(ctx.s(R.string.files_create_space), true) { newSpace() }))
+            entries.isEmpty() && !loading -> column.addView(ctx.empty(R.drawable.ic_folder, ctx.s(R.string.files_empty_title), ctx.s(R.string.files_empty_hint)))
             else -> {
                 rows.items = entries
                 column.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -137,21 +137,21 @@ class FilesScreen(act: MainActivity) : Screen(act) {
         val id = "$space/${child(e.name)}"
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(e.name.substringAfterLast('.', "").lowercase()) ?: "*/*"
         val uri = DocumentsContract.buildDocumentUri(AmanaDocumentsProvider.AUTHORITY, id)
-        ctx.toast("Opening ${e.name}…")
+        ctx.toast(ctx.s(R.string.files_opening, e.name))
         runCatching {
             ctx.startActivity(Intent.createChooser(
                 Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-        }.onFailure { ctx.toast("No app can open this file.") }
+        }.onFailure { ctx.toast(ctx.s(R.string.files_no_app)) }
     }
 
     private fun rowMenu(e: EntryInfo) {
         val items = mutableListOf<Pair<String, () -> Unit>>()
-        if (!e.isDir) items += "Open" to { open(e) }
-        items += "Rename" to {
-            ctx.askText("Rename", e.name, "Rename") { name -> act2({ it.rename(space!!, child(e.name), (if (path.isEmpty()) "" else "$path/") + name) }) }
+        if (!e.isDir) items += ctx.s(R.string.files_menu_open) to { open(e) }
+        items += ctx.s(R.string.files_menu_rename) to {
+            ctx.askText(ctx.s(R.string.files_menu_rename), e.name, ctx.s(R.string.files_menu_rename)) { name -> act2({ it.rename(space!!, child(e.name), (if (path.isEmpty()) "" else "$path/") + name) }) }
         }
-        items += "Delete" to {
-            ctx.confirm("Delete ${e.name}?", if (e.isDir) "The folder and everything in it will be deleted." else "The file will be deleted.", "Delete") {
+        items += ctx.s(R.string.files_menu_delete) to {
+            ctx.confirm(ctx.s(R.string.files_delete_title, e.name), ctx.s(if (e.isDir) R.string.files_delete_folder else R.string.files_delete_file), ctx.s(R.string.files_menu_delete)) {
                 act2({ it.delete(space!!, child(e.name)) })
             }
         }
@@ -159,16 +159,16 @@ class FilesScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun addMenu() = ctx.menu(null, listOf(
-        "Upload a file" to {
-            act.startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
-                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), UPLOAD)
+        ctx.s(R.string.files_menu_upload) to {
+            act.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)) { uploaded(it.resultCode, it.data) }
         },
-        "New folder" to { ctx.askText("New folder", "", "Create") { name -> act2({ it.makeDir(space!!, child(name)) }) } },
-        "New space" to { newSpace() },
-        "Refresh" to { load(true) },
+        ctx.s(R.string.files_menu_new_folder) to { ctx.askText(ctx.s(R.string.files_menu_new_folder), "", ctx.s(R.string.files_create)) { name -> act2({ it.makeDir(space!!, child(name)) }) } },
+        ctx.s(R.string.files_menu_new_space) to { newSpace() },
+        ctx.s(R.string.files_menu_refresh) to { load(true) },
     ))
 
-    private fun newSpace() = ctx.askText("New space", "", "Create") { name ->
+    private fun newSpace() = ctx.askText(ctx.s(R.string.files_menu_new_space), "", ctx.s(R.string.files_create)) { name ->
         Node.async(ctx, { it.createSpace(name) }) { r ->
             r.onSuccess { space = name; path = ""; load(true) }.onFailure { ctx.toast(Node.message(it)) }
         }
@@ -178,16 +178,16 @@ class FilesScreen(act: MainActivity) : Screen(act) {
     private fun act2(work: (uniffi.amana_ffi.AmanaClient) -> Unit) =
         Node.async(ctx, work) { r -> r.onFailure { ctx.toast(Node.message(it)) }; load() }
 
-    override fun onResult(code: Int, result: Int, data: Intent?) {
-        if (code != UPLOAD || result != Activity.RESULT_OK || data == null) return
+    private fun uploaded(result: Int, data: Intent?) {
+        if (result != Activity.RESULT_OK || data == null) return
         val uris = data.clipData?.let { c -> List(c.itemCount) { c.getItemAt(it).uri } } ?: listOfNotNull(data.data)
         val target = space ?: return
         val folder = path
-        ctx.toast("Uploading ${uris.size} file(s)…")
+        ctx.toast(ctx.resources.getQuantityString(R.plurals.files_uploading, uris.size, uris.size))
         Node.async(ctx, { c ->
             uris.forEach { uri -> copyUp(c, target, folder, uri) }
         }) { r ->
-            r.onFailure { ctx.toast(Node.message(it)) }.onSuccess { ctx.toast("Uploaded.") }
+            r.onFailure { ctx.toast(Node.message(it)) }.onSuccess { ctx.toast(ctx.s(R.string.files_uploaded)) }
             load()
         }
     }
@@ -203,5 +203,4 @@ class FilesScreen(act: MainActivity) : Screen(act) {
         } finally { tmp.delete() }
     }
 
-    private companion object { const val UPLOAD = 11 }
 }

@@ -185,6 +185,7 @@ fn router(app: Shared) -> Router {
             get(|| async { asset(APP_JS, "text/javascript") }),
         )
         .route("/app.css", get(|| async { asset(APP_CSS, "text/css") }))
+        .route("/.well-known/amana", get(well_known))
         .route("/api/session", get(session_info))
         .route("/api/login", post(login))
         .route("/api/logout", post(logout))
@@ -193,6 +194,10 @@ fn router(app: Shared) -> Router {
         .route("/api/devices", get(devices).post(add_device))
         .route("/api/devices/pair", post(pair_device))
         .route("/api/devices/{prefix}", delete(remove_device))
+        .route(
+            "/api/devices/{prefix}/unlock-key",
+            delete(remove_unlock_key),
+        )
         .route("/api/spaces", get(spaces).post(create_space))
         .route("/api/files", get(list_files).delete(remove_file))
         .route("/api/files/mkdir", post(mkdir))

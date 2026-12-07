@@ -61,9 +61,19 @@ fun Context.icon(res: Int, tint: Int = R.color.muted, size: Number = 24) = Image
     layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
 }
 
+/** What a pictogram button does, for screen readers. */
+private fun Context.describe(res: Int) = when (resources.getResourceEntryName(res)) {
+    "ic_back" -> getString(R.string.action_back); "ic_plus" -> getString(R.string.action_add)
+    "ic_more" -> getString(R.string.action_more); "ic_close" -> getString(R.string.action_close)
+    "ic_album" -> getString(R.string.action_add_to_album); "ic_delete" -> getString(R.string.action_delete)
+    "ic_info" -> getString(R.string.action_details)
+    else -> null
+}
+
 fun Context.iconButton(res: Int, tint: Int = R.color.muted, onClick: () -> Unit) = FrameLayout(this).apply {
-    layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
-    background = pressable(0, 22)
+    layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+    contentDescription = describe(res)
+    background = pressable(0, 24)
     addView(icon(res, tint).apply { layoutParams = FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER) })
     isClickable = true
     setOnClickListener { onClick() }
@@ -124,16 +134,30 @@ fun Context.field(hint: String, value: String = "", multiline: Boolean = false) 
     setPadding(dp(13), dp(10), dp(13), dp(10))
     inputType = InputType.TYPE_CLASS_TEXT or if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
     if (!multiline) setSingleLine()
+    importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
 }
 
 fun Context.toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
-fun Context.askText(title: String, initial: String = "", ok: String = "OK", then: (String) -> Unit) {
+fun Context.askText(title: String, initial: String = "", ok: String = getString(R.string.dialog_ok), then: (String) -> Unit) {
     val input = field("", initial).apply { setSelection(text.length) }
     val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
     AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
-        .setTitle(title).setView(box).setNegativeButton("Cancel", null)
+        .setTitle(title).setView(box).setNegativeButton(R.string.dialog_cancel, null)
         .setPositiveButton(ok) { _, _ -> input.text.toString().trim().takeIf { it.isNotEmpty() }?.let(then) }
+        .show()
+}
+
+/** Asks for a passphrase. */
+fun Context.askPassphrase(title: String, message: String?, ok: String, then: (String) -> Unit) {
+    val input = field(getString(R.string.dialog_passphrase)).apply {
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+    }
+    val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
+    AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
+        .setTitle(title).apply { if (message != null) setMessage(message) }.setView(box)
+        .setNegativeButton(R.string.dialog_cancel, null)
+        .setPositiveButton(ok) { _, _ -> input.text.toString().takeIf { it.isNotEmpty() }?.let(then) }
         .show()
 }
 
@@ -142,8 +166,8 @@ fun Context.askNewPassphrase(title: String, ok: String, then: (String) -> Unit) 
     fun secret(hint: String) = field(hint).apply {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
     }
-    val first = secret("Passphrase")
-    val again = secret("Passphrase again")
+    val first = secret(getString(R.string.dialog_passphrase))
+    val again = secret(getString(R.string.dialog_passphrase_again))
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(20), dp(8), dp(20), 0)
@@ -151,14 +175,14 @@ fun Context.askNewPassphrase(title: String, ok: String, then: (String) -> Unit) 
         addView(again, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
     }
     val dialog = AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
-        .setTitle(title).setView(box).setNegativeButton("Cancel", null)
+        .setTitle(title).setView(box).setNegativeButton(R.string.dialog_cancel, null)
         .setPositiveButton(ok, null).show()
     // Kept open when the two do not match: what was typed is not lost.
     dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
         val a = first.text.toString()
         when {
-            a.isEmpty() -> first.error = "Choose a passphrase"
-            a != again.text.toString() -> again.error = "The two are different"
+            a.isEmpty() -> first.error = getString(R.string.dialog_passphrase_choose)
+            a != again.text.toString() -> again.error = getString(R.string.dialog_passphrases_differ)
             else -> { dialog.dismiss(); then(a) }
         }
     }
@@ -169,20 +193,20 @@ fun Context.showSecretOnce(title: String, message: String, secret: String, then:
     val phrase = text(secret, 16f).apply { setTextIsSelectable(true); setPadding(dp(20), dp(8), dp(20), 0) }
     AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
         .setTitle(title).setMessage(message).setView(phrase).setCancelable(false)
-        .setNeutralButton("Copy", null)
-        .setPositiveButton("I wrote it down") { _, _ -> then() }
+        .setNeutralButton(R.string.dialog_copy, null)
+        .setPositiveButton(R.string.dialog_wrote_it_down) { _, _ -> then() }
         .show().also { d ->
             d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
                     .setPrimaryClip(android.content.ClipData.newPlainText("recovery phrase", secret))
-                toast("Copied")
+                toast(getString(R.string.dialog_copied))
             }
         }
 }
 
 fun Context.confirm(title: String, message: String, action: String, then: () -> Unit) {
     AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
-        .setTitle(title).setMessage(message).setNegativeButton("Cancel", null)
+        .setTitle(title).setMessage(message).setNegativeButton(R.string.dialog_cancel, null)
         .setPositiveButton(action) { _, _ -> then() }.show()
 }
 

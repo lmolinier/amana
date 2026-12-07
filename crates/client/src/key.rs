@@ -23,6 +23,19 @@ impl ClientKey {
         *self.0.expose_seed()
     }
 
+    /// The key from its 32 bytes (what [`ClientKey::to_bytes`] gave): for an app that keeps the key
+    /// itself, sealed by the system's secure hardware, instead of in a file.
+    pub fn from_bytes(bytes: &[u8]) -> io::Result<Self> {
+        let seed = <[u8; 32]>::try_from(bytes)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a device key is 32 bytes"))?;
+        Ok(Self(DeviceIdentity::from_seed(seed)))
+    }
+
+    /// The 32 bytes of the key. Secret: whoever has them is this device.
+    pub fn to_bytes(&self) -> [u8; 32] {
+        self.seed()
+    }
+
     /// Reads the key file, or creates it (mode `0600`) if it does not exist.
     pub fn load_or_create(path: &Path) -> io::Result<Self> {
         match Self::load(path) {

@@ -21,6 +21,10 @@ pub struct RemoteClientInfo {
     pub label: String,
     /// Unix seconds.
     pub added: u64,
+    /// When this device gave the node a secret to unlock the account with (Unix seconds), if it
+    /// did. Filled in when listing; not part of what is stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlock_key: Option<u64>,
 }
 
 pub(crate) fn space_summary(name: &str, space: &Space, me: &MemberId) -> SpaceSummary {

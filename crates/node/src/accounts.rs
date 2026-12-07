@@ -230,9 +230,13 @@ impl Accounts {
 
     // ----- Who may reach what --------------------------------------------------------------
 
-    /// Is this client key one of an account's, or may it try an enrollment code?
-    pub(crate) fn admits(&self, device: &DeviceId) -> bool {
-        self.account_of(device).is_some() || !self.registry.locked().pending.is_empty()
+    /// Is there an account of this name?
+    pub(crate) fn knows(&self, name: &str) -> bool {
+        self.registry
+            .locked()
+            .accounts
+            .iter()
+            .any(|e| e.name == name)
     }
 
     /// The account this client key was enrolled for.
@@ -490,6 +494,39 @@ impl Accounts {
         let node = self.adopt(name, node)?;
         self.link_all();
         self.log(name, "unlocked");
+        Ok(node)
+    }
+
+    /// Unlocks an account for one of its devices, with the secret that device gave the node
+    /// (instead of the passphrase). A device without a slot, or with the wrong secret, is refused.
+    pub(crate) fn unlock_with_secret(
+        &self,
+        name: &str,
+        device: &DeviceId,
+        secret: &[u8; 32],
+    ) -> Result<Arc<Node>, NodeError> {
+        if let Some(node) = self.node(name) {
+            return Ok(node);
+        }
+        let key = format!("device-unlock:{device}");
+        self.throttle(&key)?;
+        let node = match Node::open_with_device_secret(
+            &self.account_dir(name),
+            &device.to_string(),
+            secret,
+        ) {
+            Ok(node) => node,
+            Err(e) => {
+                if matches!(e, NodeError::WrongPassphrase) {
+                    self.failed(&key);
+                    self.log(name, "unlock refused: wrong device secret");
+                }
+                return Err(e);
+            }
+        };
+        let node = self.adopt(name, node)?;
+        self.link_all();
+        self.log(name, "unlocked by a device");
         Ok(node)
     }
 

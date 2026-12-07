@@ -131,6 +131,11 @@ pub struct Node {
     pub(crate) host_strikes: Mutex<HashMap<MemberId, u32>>,
     /// Pairing codes waiting to be used (on the administrator's node, for every account).
     pub(crate) pairings: crate::pairing::Pairings,
+    /// Failed logins of devices that claim an account with its passphrase.
+    pub(crate) login_attempts: crate::attempts::Attempts,
+    /// The seed this node was opened with, wiped when it is dropped: what a device slot seals.
+    /// The identity's keys, which are derived from it, are in memory all the same.
+    pub(crate) seed: Option<MemberSeed>,
     /// Other accounts of this daemon (set on the administrator's node only).
     pub(crate) accounts: std::sync::OnceLock<Arc<crate::accounts::Accounts>>,
     /// Quotas: own storage, hosting for others.
@@ -174,7 +179,8 @@ impl Node {
             &dir.join(VAULT_FILE),
             &vault::seal_seed(&seed, passphrase, kdf)?,
         )?;
-        let node = Self::build(dir, seed.identity(), lock)?;
+        let mut node = Self::build(dir, seed.identity(), lock)?;
+        node.seed = Some(seed);
         Ok((node, mnemonic))
     }
 
@@ -200,7 +206,8 @@ impl Node {
             &dir.join(VAULT_FILE),
             &vault::seal_seed(&seed, passphrase, kdf)?,
         )?;
-        let node = Self::build(dir, seed.identity(), lock)?;
+        let mut node = Self::build(dir, seed.identity(), lock)?;
+        node.seed = Some(seed);
         node.rediscover_spaces()?;
         Ok(node)
     }
@@ -217,7 +224,31 @@ impl Node {
         };
         let lock = acquire_lock(dir)?;
         let seed = vault::open_seed(&bytes, passphrase)?;
-        Self::build(dir, seed.identity(), lock)
+        let mut node = Self::build(dir, seed.identity(), lock)?;
+        node.seed = Some(seed);
+        Ok(node)
+    }
+
+    /// Opens an existing node with the secret of a device slot (see [`Node::device_slot_set`])
+    /// instead of the passphrase.
+    pub(crate) fn open_with_device_secret(
+        dir: &Path,
+        device: &str,
+        secret: &[u8; 32],
+    ) -> Result<Node, NodeError> {
+        let bytes = match fs::read(Self::device_slot_path(dir, device)) {
+            Ok(b) => b,
+            // No slot: this device was never given one, or it was revoked.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(NodeError::NotAuthorized)
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let lock = acquire_lock(dir)?;
+        let seed = vault::open_seed_for_device(&bytes, secret, device)?;
+        let mut node = Self::build(dir, seed.identity(), lock)?;
+        node.seed = Some(seed);
+        Ok(node)
     }
 
     fn build(dir: &Path, identity: MemberIdentity, lock: File) -> Result<Node, NodeError> {
@@ -300,6 +331,8 @@ impl Node {
             maint_stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             host_strikes: Mutex::new(HashMap::new()),
             pairings: crate::pairing::Pairings::default(),
+            login_attempts: crate::attempts::Attempts::default(),
+            seed: None,
             accounts: std::sync::OnceLock::new(),
             quotas: Mutex::new(quotas),
             stored: Mutex::new(None),

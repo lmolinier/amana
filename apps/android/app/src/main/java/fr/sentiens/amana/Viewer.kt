@@ -84,13 +84,13 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
     private fun describe(photo: Photo, meta: JSONObject?) {
         facts.removeAllViews()
         val rows = listOfNotNull(
-            meta?.optString("taken")?.takeIf { it.isNotEmpty() }?.let { "Taken" to it.replace('T', ' ') },
-            meta?.takeIf { it.has("width") }?.let { "Size" to "${it.optInt("width")} × ${it.optInt("height")}" },
-            meta?.optString("camera")?.takeIf { it.isNotEmpty() }?.let { "Camera" to it },
-            meta?.optString("lens")?.takeIf { it.isNotEmpty() }?.let { "Lens" to it },
+            meta?.optString("taken")?.takeIf { it.isNotEmpty() }?.let { ctx.s(R.string.viewer_taken) to it.replace('T', ' ') },
+            meta?.takeIf { it.has("width") }?.let { ctx.s(R.string.viewer_size) to "${it.optInt("width")} × ${it.optInt("height")}" },
+            meta?.optString("camera")?.takeIf { it.isNotEmpty() }?.let { ctx.s(R.string.viewer_camera) to it },
+            meta?.optString("lens")?.takeIf { it.isNotEmpty() }?.let { ctx.s(R.string.viewer_lens) to it },
             listOfNotNull(meta?.optString("focal_length"), meta?.optString("aperture"), meta?.optString("exposure"), meta?.optInt("iso", 0)?.takeIf { it > 0 }?.let { "ISO $it" })
-                .filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { "Exposure" to it.joinToString(" · ") },
-            "File" to "${photo.path} · ${size(photo.size)}",
+                .filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { ctx.s(R.string.viewer_exposure) to it.joinToString(" · ") },
+            ctx.s(R.string.viewer_file) to "${photo.path} · ${size(photo.size)}",
         )
         rows.forEach { (k, v) ->
             facts.addView(LinearLayout(ctx).apply {

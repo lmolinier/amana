@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Onglets et barre du haut -->
+    <string name="tab_files">Fichiers</string>
+    <string name="tab_photos">Photos</string>
+    <string name="tab_backup">Sauvegarde</string>
+    <string name="tab_settings">Réglages</string>
+    <string name="account_chip_description">Comptes. En cours : %1$s</string>
+
+    <!-- Commun -->
+    <string name="dialog_ok">OK</string>
+    <string name="dialog_cancel">Annuler</string>
+    <string name="dialog_copy">Copier</string>
+    <string name="dialog_copied">Copié</string>
+    <string name="dialog_passphrase">Phrase secrète</string>
+    <string name="dialog_passphrase_again">Phrase secrète, encore une fois</string>
+    <string name="dialog_passphrase_choose">Choisissez une phrase secrète</string>
+    <string name="dialog_passphrases_differ">Les deux sont différentes</string>
+    <string name="dialog_wrote_it_down">Je l’ai notée</string>
+
+    <!-- Comptes : la feuille, la déconnexion -->
+    <string name="account_sheet_title">Comptes</string>
+    <string name="account_backup_on">Sauvegarde des photos activée</string>
+    <string name="account_backup_off">Sauvegarde des photos désactivée</string>
+    <string name="account_add">Ajouter un compte</string>
+    <string name="account_log_out_of">Se déconnecter de « %1$s »</string>
+    <string name="logout_title">Se déconnecter de « %1$s » ?</string>
+    <string name="logout_message">Le nœud oublie ce téléphone et sa clé de déverrouillage, et la sauvegarde des photos de ce compte s’arrête. Pour réutiliser le compte ici, reconnectez-vous avec sa phrase secrète.</string>
+    <string name="logout_action">Se déconnecter</string>
+    <string name="logout_busy">Déconnexion…</string>
+    <string name="logout_unanswered_title">Le nœud n’a pas répondu</string>
+    <string name="logout_unanswered_message">%1$s\n\nSe déconnecter quand même de ce téléphone ? Le nœud le listera encore comme appareil : retirez-le là-bas (Appareils) pour couper son accès.</string>
+    <string name="logout_anyway">Se déconnecter quand même</string>
+    <string name="logout_done">Déconnecté</string>
+
+    <!-- Page de connexion -->
+    <string name="login_server">Serveur</string>
+    <string name="login_account">Compte</string>
+    <string name="login_passphrase">Phrase secrète</string>
+    <string name="login_button">Se connecter</string>
+    <string name="login_advanced">Avancé</string>
+    <string name="login_advanced_address_note">L’adresse propre du nœud, pour un nœud sans adresse web. Elle remplace le serveur ci-dessus.</string>
+    <string name="login_node_address">Adresse du nœud</string>
+    <string name="login_code_note">Ou un code : celui de « Connecter un téléphone » (page web, Appareils ; ou amana remote pair sur le nœud), ou une invitation pour créer votre compte. Un code ne sert qu’une fois.</string>
+    <string name="login_code_label">Code</string>
+    <string name="login_code_hint">Code d’appairage ou invitation</string>
+    <string name="login_use_code">Utiliser le code</string>
+    <string name="login_scan_description">Scanner un code QR</string>
+    <string name="login_show_passphrase">Afficher la phrase secrète</string>
+    <string name="login_hide_passphrase">Masquer la phrase secrète</string>
+    <string name="login_scan_prompt">Scannez le code affiché sur la page web, ou l’adresse du nœud</string>
+    <string name="login_address_read">Adresse lue : indiquez le compte et sa phrase secrète.</string>
+    <string name="login_need_server">Indiquez le serveur : l’adresse web de votre nœud.</string>
+    <string name="login_need_credentials">Indiquez le compte et sa phrase secrète.</string>
+    <string name="login_not_a_code">Ce n’est pas un code : il commence par amana-pair: ou c’est un lien d’invitation.</string>
+    <string name="login_busy_login">Connexion…</string>
+    <string name="login_busy_create">Création du compte…</string>
+    <string name="login_busy_connect">Connexion…</string>
+    <string name="login_refused_code">Le nœud a refusé : le code a peut-être expiré, ou il n’est pas pour ce nœud.</string>
+    <string name="login_refused_credentials">Compte ou phrase secrète incorrects.</string>
+    <string name="login_failed">Échec : %1$s</string>
+    <string name="login_create_title">Créez votre compte</string>
+    <string name="login_create_action">Créer</string>
+    <string name="login_logged_in">Connecté en tant que « %1$s »</string>
+    <string name="recovery_title">Phrase de récupération</string>
+    <string name="recovery_message">Notez ces 24 mots et gardez-les en lieu sûr : ils permettent de récupérer votre compte si vous oubliez votre phrase secrète. Ils ne sont montrés qu’une fois.</string>
+
+    <!-- Réglages -->
+    <string name="settings_title">Réglages</string>
+    <string name="settings_accounts">Comptes</string>
+    <string name="settings_accounts_note">Chaque compte a sa propre sauvegarde de photos, qui continue en arrière-plan. Le compte en cours est celui que montrent les onglets.</string>
+    <string name="settings_account_in_use">En cours · %1$s</string>
+    <string name="settings_backup_on">sauvegarde des photos activée</string>
+    <string name="settings_backup_off">sauvegarde des photos désactivée</string>
+    <string name="settings_log_out">Se déconnecter</string>
+    <string name="settings_files_title">Application Fichiers</string>
+    <string name="settings_files_note">Vos espaces apparaissent aussi comme un dossier dans le sélecteur de fichiers du système, pour toute application.</string>
+    <string name="settings_files_open">Ouvrir Amana dans Fichiers</string>
+    <string name="settings_files_failed">Ouvrez l’application Fichiers et choisissez Amana dans son menu.</string>
+    <string name="settings_advanced">Avancé</string>
+    <string name="settings_key_note">Clé de ce téléphone pour le compte. Pour l’autoriser à la main sur le nœud : amana remote authorize &lt;clé&gt; --label phone</string>
+    <string name="settings_key_copy">Copier la clé</string>
+    <string name="settings_key_copied">Clé copiée</string>
+    <string name="settings_unlock">Déverrouiller avec la phrase secrète</string>
+    <string name="settings_unlock_title">Déverrouiller « %1$s »</string>
+    <string name="settings_unlock_message">Nécessaire quand le nœud a redémarré et que ce téléphone n’a pas de clé de déverrouillage pour ce compte.</string>
+    <string name="settings_unlock_action">Déverrouiller</string>
+    <string name="settings_unlocking">Déverrouillage…</string>
+    <string name="settings_unlocked">Compte déverrouillé.</string>
+    <string name="settings_unlock_failed">Échec : %1$s</string>
+
+    <!-- Erreurs montrées à la personne -->
+    <string name="error_no_account">Aucun compte sur ce téléphone : ajoutez-en un dans les Réglages.</string>
+    <string name="error_server_missing">Indiquez l’adresse web du serveur (ou son adresse amana-peer:).</string>
+    <string name="error_http_public">Le http simple est réservé à un nœud de votre réseau : utilisez https.</string>
+    <string name="error_not_a_node">ce n’est pas un nœud Amana (HTTP %1$d)</string>
+    <string name="error_unexpected_answer">réponse inattendue</string>
+    <string name="error_no_answer">pas de réponse</string>
+    <string name="error_server_unreachable">Impossible de joindre « %1$s » : %2$s. Un nœud sans adresse web : utilisez Avancé, Adresse du nœud.</string>
+
+    <!-- Boutons à pictogramme, pour les lecteurs d’écran -->
+    <string name="action_back">Retour</string>
+    <string name="action_add">Ajouter</string>
+    <string name="action_more">Plus</string>
+    <string name="action_close">Fermer</string>
+    <string name="action_add_to_album">Ajouter à un album</string>
+    <string name="action_delete">Supprimer</string>
+    <string name="action_details">Détails</string>
+</resources>

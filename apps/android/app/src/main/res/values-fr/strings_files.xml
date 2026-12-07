@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fichiers -->
+    <string name="files_no_account_title">Pas encore de compte</string>
+    <string name="files_no_account_hint">Ajoutez un compte dans les Réglages pour voir vos fichiers.</string>
+    <string name="files_open_settings">Ouvrir les Réglages</string>
+    <string name="files_unreachable_title">Nœud injoignable</string>
+    <string name="files_try_again">Réessayer</string>
+    <string name="files_loading">Chargement…</string>
+    <string name="files_no_space_title">Pas encore d’espace</string>
+    <string name="files_no_space_hint">Créez un espace pour commencer à stocker des fichiers.</string>
+    <string name="files_create_space">Créer un espace</string>
+    <string name="files_empty_title">Rien ici</string>
+    <string name="files_empty_hint">Ajoutez un fichier ou créez un dossier avec le bouton +.</string>
+    <string name="files_opening">Ouverture de %1$s…</string>
+    <string name="files_no_app">Aucune application ne peut ouvrir ce fichier.</string>
+    <string name="files_menu_open">Ouvrir</string>
+    <string name="files_menu_rename">Renommer</string>
+    <string name="files_menu_delete">Supprimer</string>
+    <string name="files_delete_title">Supprimer %1$s ?</string>
+    <string name="files_delete_folder">Le dossier et tout son contenu seront supprimés.</string>
+    <string name="files_delete_file">Le fichier sera supprimé.</string>
+    <string name="files_menu_upload">Envoyer un fichier</string>
+    <string name="files_menu_new_folder">Nouveau dossier</string>
+    <string name="files_menu_new_space">Nouvel espace</string>
+    <string name="files_menu_refresh">Actualiser</string>
+    <string name="files_create">Créer</string>
+    <plurals name="files_uploading">
+        <item quantity="one">Envoi de %d fichier…</item>
+        <item quantity="many">Envoi de %d fichiers…</item>
+        <item quantity="other">Envoi de %d fichiers…</item>
+    </plurals>
+    <string name="files_uploaded">Envoyé.</string>
+
+    <!-- Photos -->
+    <string name="photos_no_account_title">Pas encore de compte</string>
+    <string name="photos_no_account_hint">Ajoutez un compte dans les Réglages pour voir vos photos.</string>
+    <string name="photos_open_settings">Ouvrir les Réglages</string>
+    <string name="photos_unreachable_title">Nœud injoignable</string>
+    <string name="photos_try_again">Réessayer</string>
+    <string name="photos_loading">Chargement…</string>
+    <string name="photos_no_space_title">Pas encore d’espace</string>
+    <string name="photos_no_space_hint">Créez un espace dans Fichiers, ou activez la sauvegarde des photos dans les Réglages.</string>
+    <string name="photos_no_album_title">Pas encore d’album</string>
+    <string name="photos_no_album_hint">Les albums regroupent des images sans les déplacer.</string>
+    <string name="photos_new_album">Nouvel album</string>
+    <string name="photos_no_pictures_title">Pas encore d’images</string>
+    <string name="photos_no_pictures_hint">Activez la sauvegarde des photos dans les Réglages, ou ajoutez des images à cet espace.</string>
+    <string name="photos_photo_backup">Sauvegarde des photos</string>
+    <string name="photos_tab_library">Photothèque</string>
+    <string name="photos_tab_albums">Albums</string>
+    <plurals name="photos_selected">
+        <item quantity="one">%d sélectionnée</item>
+        <item quantity="many">%d sélectionnées</item>
+        <item quantity="other">%d sélectionnées</item>
+    </plurals>
+    <plurals name="photos_count">
+        <item quantity="one">%d photo</item>
+        <item quantity="many">%d photos</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+    <plurals name="photos_album_count">
+        <item quantity="one">%d album</item>
+        <item quantity="many">%d albums</item>
+        <item quantity="other">%d albums</item>
+    </plurals>
+    <string name="photos_create">Créer</string>
+    <string name="photos_add_to_album">Ajouter à un album</string>
+    <string name="photos_new_album_menu">Nouvel album…</string>
+    <string name="photos_menu_rename">Renommer</string>
+    <string name="photos_rename_album">Renommer l’album</string>
+    <string name="photos_menu_delete_album">Supprimer l’album</string>
+    <string name="photos_delete_album_title">Supprimer « %1$s » ?</string>
+    <string name="photos_delete_album_message">Les images restent dans l’espace.</string>
+    <string name="photos_delete">Supprimer</string>
+    <plurals name="photos_delete_title">
+        <item quantity="one">Supprimer %d image ?</item>
+        <item quantity="many">Supprimer %d images ?</item>
+        <item quantity="other">Supprimer %d images ?</item>
+    </plurals>
+    <string name="photos_delete_message">Les fichiers seront supprimés de l’espace.</string>
+
+    <!-- Visionneuse -->
+    <string name="viewer_taken">Prise le</string>
+    <string name="viewer_size">Taille</string>
+    <string name="viewer_camera">Appareil</string>
+    <string name="viewer_lens">Objectif</string>
+    <string name="viewer_exposure">Exposition</string>
+    <string name="viewer_file">Fichier</string>
+
+    <!-- Fournisseur de documents -->
+    <string name="docs_root_summary">Stockage communautaire chiffré</string>
+    <string name="docs_save_lost">Amana n’a pas pu enregistrer %1$s : la modification est perdue</string>
+    <string name="docs_only_space_here">Seul un espace peut être créé ici</string>
+    <string name="docs_space_read_only">%1$s est en lecture seule ici</string>
+    <string name="docs_space_no_rename">Un espace ne peut pas encore être renommé</string>
+    <string name="docs_space_no_delete">Un espace ne peut pas encore être supprimé</string>
+    <string name="docs_space_no_move">Les espaces ne peuvent pas être déplacés</string>
+    <string name="docs_no_move_across">Un fichier ne peut pas être déplacé vers un autre espace</string>
+</resources>

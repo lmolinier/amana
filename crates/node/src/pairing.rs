@@ -68,11 +68,6 @@ impl Pairings {
         Ok((code, now + ttl))
     }
 
-    /// Is a device without any right allowed to try a code?
-    pub(crate) fn any_pending(&self, now: u64) -> bool {
-        self.pending.locked().iter().any(|p| p.expires > now)
-    }
-
     /// Uses the code: the account it was issued for. Guesses are limited per client key; the code
     /// has 80 bits, so no number of guesses reaches it, and no limit shared by everybody is
     /// needed (it would let a stranger stop everyone from pairing).
@@ -109,11 +104,9 @@ mod tests {
         let pairings = Pairings::default();
         let (code, expires) = pairings.issue("alice", 1000, None).unwrap();
         assert_eq!(expires, 1000 + PAIRING_TTL_SECS);
-        assert!(pairings.any_pending(1000));
         let spaced = format!("  {}\n", code.to_uppercase());
         assert_eq!(pairings.redeem("k1", &spaced, 1001).unwrap(), "alice");
         assert!(pairings.redeem("k1", &code, 1002).is_err(), "single use");
-        assert!(!pairings.any_pending(1002));
     }
 
     #[test]

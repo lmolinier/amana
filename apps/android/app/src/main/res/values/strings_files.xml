@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Files and Photos tabs, the picture viewer and the documents provider. -->
+<resources>
+    <!-- Files -->
+    <string name="files_no_account_title">No account yet</string>
+    <string name="files_no_account_hint">Add an account in Settings to see your files.</string>
+    <string name="files_open_settings">Open Settings</string>
+    <string name="files_unreachable_title">Cannot reach the node</string>
+    <string name="files_try_again">Try again</string>
+    <string name="files_loading">Loading…</string>
+    <string name="files_no_space_title">No space yet</string>
+    <string name="files_no_space_hint">Create a space to start storing files.</string>
+    <string name="files_create_space">Create a space</string>
+    <string name="files_empty_title">Nothing here</string>
+    <string name="files_empty_hint">Add a file or make a folder with the + button.</string>
+    <string name="files_opening">Opening %1$s…</string>
+    <string name="files_no_app">No app can open this file.</string>
+    <string name="files_menu_open">Open</string>
+    <string name="files_menu_rename">Rename</string>
+    <string name="files_menu_delete">Delete</string>
+    <string name="files_delete_title">Delete %1$s?</string>
+    <string name="files_delete_folder">The folder and everything in it will be deleted.</string>
+    <string name="files_delete_file">The file will be deleted.</string>
+    <string name="files_menu_upload">Upload a file</string>
+    <string name="files_menu_new_folder">New folder</string>
+    <string name="files_menu_new_space">New space</string>
+    <string name="files_menu_refresh">Refresh</string>
+    <string name="files_create">Create</string>
+    <plurals name="files_uploading">
+        <item quantity="one">Uploading %d file…</item>
+        <item quantity="other">Uploading %d files…</item>
+    </plurals>
+    <string name="files_uploaded">Uploaded.</string>
+
+    <!-- Photos -->
+    <string name="photos_no_account_title">No account yet</string>
+    <string name="photos_no_account_hint">Add an account in Settings to see your photos.</string>
+    <string name="photos_open_settings">Open Settings</string>
+    <string name="photos_unreachable_title">Cannot reach the node</string>
+    <string name="photos_try_again">Try again</string>
+    <string name="photos_loading">Loading…</string>
+    <string name="photos_no_space_title">No space yet</string>
+    <string name="photos_no_space_hint">Create a space in Files, or turn on photo backup in Settings.</string>
+    <string name="photos_no_album_title">No album yet</string>
+    <string name="photos_no_album_hint">Albums group pictures without moving them.</string>
+    <string name="photos_new_album">New album</string>
+    <string name="photos_no_pictures_title">No pictures yet</string>
+    <string name="photos_no_pictures_hint">Turn on photo backup in Settings, or add pictures to this space.</string>
+    <string name="photos_photo_backup">Photo backup</string>
+    <string name="photos_tab_library">Library</string>
+    <string name="photos_tab_albums">Albums</string>
+    <plurals name="photos_selected">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
+    <plurals name="photos_count">
+        <item quantity="one">%d photo</item>
+        <item quantity="other">%d photos</item>
+    </plurals>
+    <plurals name="photos_album_count">
+        <item quantity="one">%d album</item>
+        <item quantity="other">%d albums</item>
+    </plurals>
+    <string name="photos_create">Create</string>
+    <string name="photos_add_to_album">Add to album</string>
+    <string name="photos_new_album_menu">New album…</string>
+    <string name="photos_menu_rename">Rename</string>
+    <string name="photos_rename_album">Rename album</string>
+    <string name="photos_menu_delete_album">Delete album</string>
+    <string name="photos_delete_album_title">Delete “%1$s”?</string>
+    <string name="photos_delete_album_message">The pictures stay in the space.</string>
+    <string name="photos_delete">Delete</string>
+    <plurals name="photos_delete_title">
+        <item quantity="one">Delete %d picture?</item>
+        <item quantity="other">Delete %d pictures?</item>
+    </plurals>
+    <string name="photos_delete_message">The files are deleted from the space.</string>
+
+    <!-- Picture viewer -->
+    <string name="viewer_taken">Taken</string>
+    <string name="viewer_size">Size</string>
+    <string name="viewer_camera">Camera</string>
+    <string name="viewer_lens">Lens</string>
+    <string name="viewer_exposure">Exposure</string>
+    <string name="viewer_file">File</string>
+
+    <!-- Documents provider (system file picker) -->
+    <string name="docs_root_summary">Encrypted community storage</string>
+    <string name="docs_save_lost">Amana could not save %1$s: the change is lost</string>
+    <string name="docs_only_space_here">Only a space can be created here</string>
+    <string name="docs_space_read_only">%1$s is read-only here</string>
+    <string name="docs_space_no_rename">A space cannot be renamed yet</string>
+    <string name="docs_space_no_delete">A space cannot be deleted yet</string>
+    <string name="docs_space_no_move">Spaces cannot be moved</string>
+    <string name="docs_no_move_across">A file cannot move to another space</string>
+</resources>

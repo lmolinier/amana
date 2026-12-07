@@ -99,12 +99,17 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                 );
             }
             for c in clients {
+                let unlock = match c.unlock_key {
+                    Some(since) => format!("unlock key since {}", format_utc(since)),
+                    None => "no unlock key".to_string(),
+                };
                 o!(
                     out,
-                    "{:<24} {}  added {}",
+                    "{:<24} {}  added {}  {}",
                     c.label,
                     c.device,
-                    format_utc(c.added)
+                    format_utc(c.added),
+                    unlock
                 );
             }
         }

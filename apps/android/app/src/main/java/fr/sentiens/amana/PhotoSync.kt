@@ -23,9 +23,12 @@ import java.util.concurrent.TimeUnit
 import uniffi.amana_ffi.AmanaClient
 import uniffi.amana_ffi.AmanaException
 
-/** What the user chose, and what was done: kept in the app's private preferences. */
-class PhotoSettings(private val context: Context) {
-    private val prefs = context.getSharedPreferences("photosync", Context.MODE_PRIVATE)
+/**
+ * What the user chose for one account, and what was done: kept in the app's private preferences.
+ * Each account has its own backup: its space, its rules, its progress.
+ */
+class PhotoSettings(private val context: Context, val account: String = Accounts.activeId(context)) {
+    private val prefs = context.getSharedPreferences("photosync-$account", Context.MODE_PRIVATE)
 
     var enabled: Boolean
         get() = prefs.getBoolean("enabled", false)
@@ -78,8 +81,13 @@ class PhotoSettings(private val context: Context) {
 }
 
 object PhotoSync {
-    private const val PERIODIC = "amana-photos-periodic"
-    private const val ON_NEW = "amana-photos-on-new"
+    private const val LEGACY_PERIODIC = "amana-photos-periodic"
+    private const val LEGACY_ON_NEW = "amana-photos-on-new"
+    private const val LEGACY_RESUME = "amana-photos-resume"
+    private fun periodic(a: String) = "amana-photos-periodic-$a"
+    private fun onNew(a: String) = "amana-photos-on-new-$a"
+    private fun resumeName(a: String) = "amana-photos-resume-$a"
+    private fun tag(a: String) = "amana-photos-$a"
 
     fun permissions(): Array<String> =
         if (Build.VERSION.SDK_INT >= 33) arrayOf(android.Manifest.permission.READ_MEDIA_IMAGES, android.Manifest.permission.READ_MEDIA_VIDEO)
@@ -87,28 +95,68 @@ object PhotoSync {
 
     fun hasPermission(c: Context) = permissions().all { c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
+    /**
+     * Before the accounts, the phone had one backup, in one set of preferences and one history:
+     * it becomes the backup of the first account, and its work is scheduled again under that account.
+     */
+    fun migrate(c: Context) {
+        val legacy = c.getSharedPreferences("photosync", Context.MODE_PRIVATE)
+        val owner = Accounts.list(c).let { l -> l.firstOrNull { it.id == "first" } ?: l.firstOrNull() } ?: return
+        val wm = WorkManager.getInstance(c)
+        wm.cancelUniqueWork(LEGACY_PERIODIC); wm.cancelUniqueWork(LEGACY_ON_NEW); wm.cancelUniqueWork(LEGACY_RESUME)
+        if (legacy.all.isEmpty()) return
+        val target = c.getSharedPreferences("photosync-${owner.id}", Context.MODE_PRIVATE)
+        if (target.all.isEmpty()) {
+            val e = target.edit()
+            for ((k, v) in legacy.all) when (v) {
+                is Boolean -> e.putBoolean(k, v); is Long -> e.putLong(k, v); is Int -> e.putInt(k, v)
+                is String -> e.putString(k, v); is Float -> e.putFloat(k, v)
+            }
+            e.apply()
+            File(c.filesDir, "photosync-history.json").takeIf { it.exists() }
+                ?.renameTo(File(c.filesDir, SyncLog.fileName(owner.id)))
+        }
+        legacy.edit().clear().apply()
+        apply(c, owner.id)
+    }
+
+    /** Schedules the backup of every account that has it on: at the start of the app, and after an update. */
+    fun applyAll(c: Context) {
+        migrate(c)
+        Accounts.list(c).forEach { if (PhotoSettings(c, it.id).enabled) apply(c, it.id) }
+    }
+
+    /** An account leaves the phone: its work stops, its settings and history go. */
+    fun forget(c: Context, account: String) {
+        WorkManager.getInstance(c).cancelAllWorkByTag(tag(account))
+        c.getSharedPreferences("photosync-$account", Context.MODE_PRIVATE).edit().clear().apply()
+        SyncLog.clear(c, account)
+        SyncProgress.update(account, null)
+    }
+
     private fun constraints(s: PhotoSettings, anyNetwork: Boolean = false) = Constraints.Builder()
         .setRequiredNetworkType(if (s.wifiOnly && !anyNetwork) NetworkType.UNMETERED else NetworkType.CONNECTED)
         .setRequiresBatteryNotLow(true)
         .build()
 
     /** Applies the settings: a periodic pass, and a pass as soon as a new photo shows up. */
-    fun apply(c: Context) {
+    fun apply(c: Context, account: String = Accounts.activeId(c)) {
         val wm = WorkManager.getInstance(c)
-        val s = PhotoSettings(c)
+        val s = PhotoSettings(c, account)
         if (!s.enabled) {
-            wm.cancelUniqueWork(PERIODIC); wm.cancelUniqueWork(ON_NEW); return
+            wm.cancelUniqueWork(periodic(account)); wm.cancelUniqueWork(onNew(account)); return
         }
         wm.enqueueUniquePeriodicWork(
-            PERIODIC, ExistingPeriodicWorkPolicy.UPDATE,
+            periodic(account), ExistingPeriodicWorkPolicy.UPDATE,
             PeriodicWorkRequestBuilder<PhotoWorker>(1, TimeUnit.HOURS)
-                .setConstraints(constraints(s)).setInputData(trigger(SCHEDULED)).build(),
+                .addTag(tag(account))
+                .setConstraints(constraints(s)).setInputData(trigger(SCHEDULED, account)).build(),
         )
-        watchForNewMedia(c)
+        watchForNewMedia(c, account)
     }
 
-    internal fun watchForNewMedia(c: Context) {
-        val s = PhotoSettings(c)
+    internal fun watchForNewMedia(c: Context, account: String) {
+        val s = PhotoSettings(c, account)
         val builder = Constraints.Builder()
             .setRequiredNetworkType(if (s.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
@@ -116,10 +164,11 @@ object PhotoSync {
             .setTriggerContentMaxDelay(2, TimeUnit.MINUTES)
         if (s.videos) builder.addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
         WorkManager.getInstance(c).enqueueUniqueWork(
-            ON_NEW, ExistingWorkPolicy.REPLACE,
+            onNew(account), ExistingWorkPolicy.REPLACE,
             OneTimeWorkRequestBuilder<PhotoWorker>()
+                .addTag(tag(account))
                 .setConstraints(builder.build())
-                .setInputData(trigger(NEW_PHOTOS))
+                .setInputData(trigger(NEW_PHOTOS, account))
                 .build(),
         )
     }
@@ -128,42 +177,47 @@ object PhotoSync {
      * One pass now (the button), on top of the scheduled ones. `anyNetwork`: once, over mobile data
      * too, although the backup is set to Wi-Fi only.
      */
-    fun runNow(c: Context, anyNetwork: Boolean = false) {
+    fun runNow(c: Context, anyNetwork: Boolean = false, account: String = Accounts.activeId(c)) {
         WorkManager.getInstance(c).enqueue(
             OneTimeWorkRequestBuilder<PhotoWorker>()
-                .setConstraints(constraints(PhotoSettings(c), anyNetwork)).setInputData(trigger(MANUAL)).build(),
+                .addTag(tag(account))
+                .setConstraints(constraints(PhotoSettings(c, account), anyNetwork)).setInputData(trigger(MANUAL, account)).build(),
         )
     }
 
-    private const val RESUME = "amana-photos-resume"
-
     /** Stops the backup for `millis` (null: until it is resumed); a pass under way ends after the files in flight. */
-    fun pause(c: Context, millis: Long?) {
-        val s = PhotoSettings(c)
+    fun pause(c: Context, millis: Long?, account: String = Accounts.activeId(c)) {
+        val s = PhotoSettings(c, account)
         val wm = WorkManager.getInstance(c)
-        if (millis == null) { s.pausedUntil = Long.MAX_VALUE; wm.cancelUniqueWork(RESUME); return }
+        if (millis == null) { s.pausedUntil = Long.MAX_VALUE; wm.cancelUniqueWork(resumeName(account)); return }
         s.pausedUntil = System.currentTimeMillis() + millis
         wm.enqueueUniqueWork(
-            RESUME, ExistingWorkPolicy.REPLACE,
+            resumeName(account), ExistingWorkPolicy.REPLACE,
             OneTimeWorkRequestBuilder<PhotoWorker>()
+                .addTag(tag(account))
                 .setInitialDelay(millis + 1000, TimeUnit.MILLISECONDS)
-                .setConstraints(constraints(s)).setInputData(trigger(SCHEDULED)).build(),
+                .setConstraints(constraints(s)).setInputData(trigger(SCHEDULED, account)).build(),
         )
     }
 
     /** Ends the pause and starts a pass now. */
-    fun resume(c: Context) {
-        PhotoSettings(c).pausedUntil = 0
-        WorkManager.getInstance(c).cancelUniqueWork(RESUME)
-        runNow(c)
+    fun resume(c: Context, account: String = Accounts.activeId(c)) {
+        PhotoSettings(c, account).pausedUntil = 0
+        WorkManager.getInstance(c).cancelUniqueWork(resumeName(account))
+        runNow(c, false, account)
     }
 
     /** What started a pass, as the history shows it. */
+    const val BLOCK_NETWORK = "network"
+    const val BLOCK_WIFI = "wifi"
+    const val BLOCK_BATTERY = "battery"
     const val SCHEDULED = "scheduled"
     const val NEW_PHOTOS = "new photos"
     const val MANUAL = "manual"
     internal const val TRIGGER = "trigger"
-    private fun trigger(what: String) = androidx.work.Data.Builder().putString(TRIGGER, what).build()
+    internal const val ACCOUNT = "account"
+    private fun trigger(what: String, account: String) =
+        androidx.work.Data.Builder().putString(TRIGGER, what).putString(ACCOUNT, account).build()
 
     /** The photos and videos of the phone, past the progress mark: those a pass has yet to look at. */
     internal fun query(c: Context, settings: PhotoSettings, collection: String, base: Uri): List<PhotoWorker.Item> {
@@ -216,25 +270,25 @@ object PhotoSync {
      * What keeps the system from starting a pass right now, if anything: the network (Wi-Fi when
      * the backup is set to Wi-Fi only) or a low battery. These are the constraints of the work.
      */
-    fun blocker(c: Context): String? {
+    fun blocker(c: Context): String? { // BLOCK_NETWORK, BLOCK_WIFI, BLOCK_BATTERY: the screen words them
         val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
         val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
-        if (caps == null || !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) return "a network"
-        if (PhotoSettings(c).wifiOnly && !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return "Wi-Fi"
+        if (caps == null || !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) return BLOCK_NETWORK
+        if (PhotoSettings(c).wifiOnly && !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return BLOCK_WIFI
         val battery = c.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
         if (battery != null) {
             val level = battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
             val scale = battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1)
             val status = battery.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
             val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || status == android.os.BatteryManager.BATTERY_STATUS_FULL
-            if (level >= 0 && scale > 0 && level * 100 / scale < 15 && !charging) return "the battery to charge"
+            if (level >= 0 && scale > 0 && level * 100 / scale < 15 && !charging) return BLOCK_BATTERY
         }
         return null
     }
 
     /** When the scheduled pass is next due (epoch ms), or 0 if the system has not said. Blocks: not on the main thread. */
-    fun nextScheduled(c: Context): Long = try {
-        WorkManager.getInstance(c).getWorkInfosForUniqueWork(PERIODIC).get()
+    fun nextScheduled(c: Context, account: String = Accounts.activeId(c)): Long = try {
+        WorkManager.getInstance(c).getWorkInfosForUniqueWork(periodic(account)).get()
             .firstOrNull { it.state == androidx.work.WorkInfo.State.ENQUEUED }?.nextScheduleTimeMillis ?: 0L
     } catch (_: Exception) { 0L }
 }
@@ -259,6 +313,8 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
     class Item(val id: Long, val added: Long, val name: String, val size: Long, val taken: Long, val album: String, val uri: Uri)
 
     private val trigger = inputData.getString(PhotoSync.TRIGGER) ?: PhotoSync.SCHEDULED
+    /** The account this pass backs up: each account has its own backup. */
+    private val account = inputData.getString(PhotoSync.ACCOUNT) ?: ""
     private val started = System.currentTimeMillis()
     private var total = 0
     private var done = 0
@@ -310,7 +366,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         val now = System.currentTimeMillis()
         if (!force && now - lastPublished < 250) return
         lastPublished = now
-        SyncProgress.update(SyncProgress.State(trigger, started, total, done, uploaded, sent(), current, stage, speed(), active.values.toList(), lately.toList()))
+        SyncProgress.update(account, SyncProgress.State(trigger, started, total, done, uploaded, sent(), current, stage, speed(), active.values.toList(), lately.toList()))
         if (stage == SyncProgress.State.UPLOADING) notifyProgress(now)
     }
 
@@ -318,15 +374,16 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
 
     private fun notification(): android.app.Notification {
         val nm = context.getSystemService(android.app.NotificationManager::class.java)
-        nm.createNotificationChannel(android.app.NotificationChannel(CHANNEL, "Photo backup", android.app.NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(android.app.NotificationChannel(CHANNEL, context.s(R.string.notif_channel), android.app.NotificationManager.IMPORTANCE_LOW))
         val open = android.app.PendingIntent.getActivity(
             context, 0, android.content.Intent(context, MainActivity::class.java),
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return android.app.Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_sync)
-            .setContentTitle("Backing up your photos")
-            .setContentText(if (total > 0) "$done of $total" else "Connecting to your node…")
+            .setContentTitle(context.s(R.string.notif_title))
+            .setSubText(Accounts.list(context).firstOrNull { it.id == account }?.name)
+            .setContentText(if (total > 0) context.s(R.string.notif_progress, done, total) else context.s(R.string.notif_connecting))
             .setProgress(total.coerceAtLeast(1), done, total == 0)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
             .build()
@@ -340,7 +397,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
     private fun foreground() {
         runCatching {
             val type = if (Build.VERSION.SDK_INT >= 29) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-            setForegroundAsync(androidx.work.ForegroundInfo(NOTIFICATION, notification(), type))
+            setForegroundAsync(androidx.work.ForegroundInfo(NOTIFICATION + (account.hashCode() and 0xff), notification(), type))
         }
     }
 
@@ -351,15 +408,19 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
     }
 
     override fun doWork(): Result {
+        // Work scheduled before the accounts has none: it is moved to the first account, and ends.
+        if (account.isEmpty()) { PhotoSync.migrate(context); return Result.success() }
+        // The account left the phone: nothing to back up for it.
+        val acct = Accounts.list(context).firstOrNull { it.id == account } ?: return Result.success()
         foreground()
-        val settings = PhotoSettings(context)
+        val settings = PhotoSettings(context, account)
         if (!settings.enabled || !PhotoSync.hasPermission(context)) return Result.success()
         var outcome = SyncRun.DONE
         var message = ""
         return try {
             if (settings.paused) return Result.success() // the passes of the clock and of new photos wait
             publish(force = true)
-            val node = Config.connect(context)
+            val node = Config.connect(context, acct)
             this.node = node
             ensureSpace(node, settings.space)
             stage = SyncProgress.State.LISTING
@@ -376,7 +437,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             if (outcome == SyncRun.DONE) settings.lastGood = System.currentTimeMillis()
             Result.success()
         } catch (e: AmanaException.Network) {
-            outcome = SyncRun.WAITING; message = e.message ?: "the node cannot be reached"
+            outcome = SyncRun.WAITING; message = e.message ?: context.s(R.string.sync_unreachable)
             failed(message)
             settings.last = PhotoSettings.Last(System.currentTimeMillis(), outcome, message, uploaded); Result.retry()
         } catch (e: Exception) {
@@ -385,9 +446,9 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             settings.last = PhotoSettings.Last(System.currentTimeMillis(), outcome, message, uploaded); Result.retry()
         } finally {
             record(outcome, message)
-            SyncProgress.update(null)
+            SyncProgress.update(account, null)
             // The content trigger is single-shot: arm it again.
-            if (settings.enabled) PhotoSync.watchForNewMedia(context)
+            if (settings.enabled) PhotoSync.watchForNewMedia(context, account)
         }
     }
 
@@ -403,6 +464,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             SyncLog.add(
                 context,
                 SyncRun(started, System.currentTimeMillis(), trigger, uploaded, present, skipped, bytes, outcome, message, files, filesCut),
+                account,
             )
         }
     }
@@ -444,10 +506,10 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                     finish(i)
                 } catch (e: java.io.IOException) {
                     // This file cannot be read here: leave it, and carry on with the others.
-                    synchronized(lock) { skipped++; note(SyncFile(path, SyncFile.SKIPPED, item.size, "cannot be read on this phone: ${e.message ?: "I/O error"}")); done++; publish() }
+                    synchronized(lock) { skipped++; note(SyncFile(path, SyncFile.SKIPPED, item.size, context.s(R.string.sync_file_unreadable, e.message ?: context.s(R.string.sync_io_error)))); done++; publish() }
                     finish(i)
                 } catch (e: SecurityException) {
-                    synchronized(lock) { skipped++; note(SyncFile(path, SyncFile.SKIPPED, item.size, "not allowed to read it")); done++; publish() }
+                    synchronized(lock) { skipped++; note(SyncFile(path, SyncFile.SKIPPED, item.size, context.s(R.string.sync_file_denied))); done++; publish() }
                     finish(i)
                 } finally { temp.delete() }
             } catch (e: Throwable) {
