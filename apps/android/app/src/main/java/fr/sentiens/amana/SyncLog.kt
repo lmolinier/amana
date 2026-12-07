@@ -119,6 +119,8 @@ object SyncLog {
  * the worker publishes here and a screen that is open listens: nothing is kept on disk.
  */
 object SyncProgress {
+    class Sent(val path: String, val size: Long, val at: Long)
+
     class State(
         val trigger: String,
         val startedAt: Long,
@@ -135,6 +137,8 @@ object SyncProgress {
         val speed: Long = 0,
         /** The files on their way at this moment (several travel at once). */
         val active: List<String> = emptyList(),
+        /** The last files sent in this pass, newest first. */
+        val lately: List<Sent> = emptyList(),
     ) {
         companion object {
             const val CONNECTING = "connecting"

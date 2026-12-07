@@ -383,6 +383,11 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                     } else {
                         String::new()
                     }
+                        + &if p.done.skipped_unreadable > 0 {
+                            format!(", {} pack(s) left alone: a chunk could not be read", p.done.skipped_unreadable)
+                        } else {
+                            String::new()
+                        }
                 );
             }
             for (label, s) in [("Local storage", &p.local), ("Hosted storage", &p.hosted)] {

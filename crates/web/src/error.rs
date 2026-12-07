@@ -58,14 +58,31 @@ impl IntoResponse for ApiError {
 
 pub(crate) type ApiResult<T> = Result<Json<T>, ApiError>;
 
-/// Runs blocking node work on a plain thread, outside the async runtime.
+/// How many node calls the web interface runs at once. Each one is a thread, and on a small machine
+/// with a slow disk a page that asks for dozens of things must queue, not open dozens of threads.
+const MAX_CALLS: usize = 8;
+static CALLS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_CALLS);
+
+/// Runs blocking node work on a plain thread, outside the async runtime, a few at a time.
 pub(crate) async fn on_thread<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
+    let permit = CALLS.acquire().await.map_err(|_| ApiError::internal())?;
     let (tx, rx) = oneshot::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(work());
-    });
+    // A thread that cannot be started (no memory left) is an answer, not a panic.
+    std::thread::Builder::new()
+        .name("amana-web-call".into())
+        .spawn(move || {
+            let _permit = permit;
+            let _ = tx.send(work());
+        })
+        .map_err(|e| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                e.to_string(),
+            )
+        })?;
     rx.await.map_err(|_| ApiError::internal())
 }
 

@@ -25,7 +25,24 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private val settings = PhotoSettings(ctx)
 
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(18), ctx.dp(16), ctx.dp(32)) }
-    override val root: View = ScrollView(ctx).apply { addView(column) }
+    private val main = ScrollView(ctx).apply { addView(column) }
+    /** The settings have a page of their own, opened from the gear on the progress. */
+    private val configColumn = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(18), ctx.dp(16), ctx.dp(32)) }
+    private val configPage = ScrollView(ctx).apply { addView(configColumn); visibility = View.GONE }
+    override val root: View = FrameLayout(ctx).apply { addView(main); addView(configPage) }
+
+    private fun showConfig(open: Boolean) {
+        configPage.visibility = if (open) View.VISIBLE else View.GONE
+        main.visibility = if (open) View.GONE else View.VISIBLE
+        if (open) configPage.scrollTo(0, 0)
+        drawStatus()
+    }
+
+    override fun onBack(): Boolean {
+        if (configPage.visibility != View.VISIBLE) return false
+        showConfig(false)
+        return true
+    }
 
     // --- How it is doing ---
     private val badgeIcon = ImageView(ctx)
@@ -41,6 +58,22 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private val statusCurrent = ctx.muted("", 12f).apply { maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }
     /** The link with the node, always visible: a dot (green when it works), the path and the round trip. */
     private val connection = ctx.muted("Checking the connection…", 13f).apply { setPadding(0, ctx.dp(12), 0, 0) }
+    /** Pauses the backup, or resumes it when it is paused: right on the progress. */
+    private val pauseButton = ImageView(ctx).apply {
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8))
+        background = ctx.shape(ctx.col(R.color.panel2), 20)
+        setColorFilter(ctx.col(R.color.text))
+        visibility = View.GONE
+    }
+    /** Opens and closes the settings card, which stays out of the way. */
+    private val configButton = ImageView(ctx).apply {
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8))
+        setImageResource(R.drawable.ic_settings)
+        setColorFilter(ctx.col(R.color.text))
+        contentDescription = "Backup settings"
+    }
     private val actions = LinearLayout(ctx).apply { setPadding(0, ctx.dp(14), 0, 0) }
 
     // --- What it does ---
@@ -53,7 +86,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
 
     // --- What is there ---
     private val recent = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    private val recentCard = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val recentCard = ctx.card()
     private var recentGeneration = 0
 
     // --- What it did ---
@@ -69,6 +102,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private val listener: () -> Unit = {
         ctx.runOnUiThread {
             drawStatus()
+            SyncProgress.state?.let { drawLately(it.lately) }
             if (SyncProgress.state == null) { drawHistory(); count(); probe(); drawRecent() }
         }
     }
@@ -85,10 +119,17 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         // The status card.
         val head = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(badge, LinearLayout.LayoutParams(ctx.dp(52), ctx.dp(52)))
+        // The title shares its line with the two icon buttons; the detail below has the whole width.
+        val titleRow = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
+        titleRow.addView(statusTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        titleRow.addView(configButton, LinearLayout.LayoutParams(ctx.dp(40), ctx.dp(40)).apply { leftMargin = ctx.dp(8) })
+        titleRow.addView(pauseButton, LinearLayout.LayoutParams(ctx.dp(40), ctx.dp(40)).apply { leftMargin = ctx.dp(8) })
         head.addView(
-            LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; addView(statusTitle); addView(statusDetail) },
+            LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; addView(titleRow); addView(statusDetail) },
             LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = ctx.dp(14) },
         )
+        configButton.background = ctx.shape(ctx.col(R.color.panel2), 20)
+        configButton.setOnClickListener { showConfig(true) }
         column.addView(ctx.card(head, bar.apply { setPadding(0, ctx.dp(14), 0, 0) }, barText, statusCurrent, connection, actions), gap())
 
         connection.setOnClickListener { probe() }
@@ -115,7 +156,13 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             if (!loading) { settings.wifiOnly = !on; PhotoSync.apply(ctx); count() }
         }
         videos.setOnCheckedChangeListener { _, on -> if (!loading) { settings.videos = on; PhotoSync.apply(ctx); count() } }
-        column.addView(ctx.card(
+        configColumn.addView(
+            row(
+                ctx.iconButton(R.drawable.ic_back) { showConfig(false) }.also { it.layoutParams = LinearLayout.LayoutParams(ctx.dp(36), ctx.dp(36)) },
+                ctx.heading("Backup settings").apply { setPadding(ctx.dp(10), 0, 0, 0) },
+            ).apply { setPadding(ctx.dp(4), 0, 0, ctx.dp(4)) },
+        )
+        configColumn.addView(ctx.card(
             enabled.apply { setPadding(0, ctx.dp(4), 0, ctx.dp(8)) },
             divider(), spaceRow, divider(),
             mobile.apply { setPadding(0, ctx.dp(12), 0, ctx.dp(4)) },
@@ -128,7 +175,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         recentCard.addView(title("Recently backed up"))
         recentCard.addView(recent)
         recentCard.visibility = View.GONE
-        column.addView(ctx.card(recentCard), gap())
+        column.addView(recentCard, gap())
 
         // The recent passes.
         val clear = ctx.pill("Clear") {
@@ -160,7 +207,22 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     }
 
     /** The newest pictures of the space on the node: a thumbnail, the name and the date. */
+    private var latelyShown = 0L
+
+    /** While a pass runs, the files it has just sent, as they go: the node's own list comes at the end. */
+    private fun drawLately(sent: List<SyncProgress.Sent>) {
+        val newest = sent.firstOrNull()?.at ?: return
+        if (newest == latelyShown) return
+        latelyShown = newest
+        recentGeneration++ // a listing of the node that is on its way is older than this
+        recent.removeAllViews()
+        recentCard.visibility = View.VISIBLE
+        val list = sent.map { Photo(it.path, it.size, it.at / 1000, "") }
+        list.forEachIndexed { i, p -> recent.addView(recentRow(settings.space, list, i, live = true)) }
+    }
+
     private fun drawRecent() {
+        latelyShown = 0
         if (Config.loadTicket(ctx) == null) return
         val space = settings.space
         val mine = ++recentGeneration
@@ -174,7 +236,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    private fun recentRow(space: String, list: List<Photo>, i: Int): View {
+    private fun recentRow(space: String, list: List<Photo>, i: Int, live: Boolean = false): View {
         val p = list[i]
         val thumb = ImageView(ctx).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -184,7 +246,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         val placeholder = ctx.getDrawable(R.drawable.ic_image)?.also { it.setTint(ctx.col(R.color.line)) }
         thumb.setImageDrawable(placeholder)
         // The phone's own thumbnail first: the node makes its own later.
-        LocalThumbs.load(ctx, p.name, p.size, thumb) { Thumbs.load(ctx, space, p.stem, thumb, placeholder) }
+        LocalThumbs.load(ctx, p.name, p.size, thumb) { if (!live) Thumbs.load(ctx, space, p.stem, thumb, placeholder) }
         val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(12), 0, 0, 0) }
         texts.addView(ctx.text(p.name, 15f, weight = 600).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
         texts.addView(ctx.muted(listOf(
@@ -195,7 +257,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             setPadding(0, ctx.dp(6), 0, ctx.dp(6))
             addView(thumb, LinearLayout.LayoutParams(ctx.dp(56), ctx.dp(56)))
             addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-            setOnClickListener { Viewer(ctx, space, list, i).show() }
+            if (!live) setOnClickListener { Viewer(ctx, space, list, i).show() }
         }
     }
 
@@ -316,6 +378,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             statusCurrent.text = shown.joinToString("\n")
             statusCurrent.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
             buttons()
+            updatePause()
             return
         }
         val snap = snapshot
@@ -347,6 +410,12 @@ class BackupScreen(act: MainActivity) : Screen(act) {
                 show(R.drawable.ic_info, R.color.accent, R.color.saffron_soft, "Allow access to your photos",
                     "Amana can only back up what it is allowed to see.")
                 buttons("Allow access" to { ctx.requestPermissions(PhotoSync.permissions(), 1) })
+            }
+            settings.paused -> {
+                val until = settings.pausedUntil
+                show(R.drawable.ic_info, R.color.muted, R.color.panel2, "Backup paused",
+                    (if (until == Long.MAX_VALUE) "Nothing is sent until you resume it. " else "Resumes ${untilText(until)}. ") + leftText.trim())
+                buttons()
             }
             last != null && (last.outcome == SyncRun.WAITING || last.outcome == SyncRun.FAILED) && System.currentTimeMillis() - last.at < 6 * 3600_000L -> {
                 val why = BackupText.explain(last.message, settings.space)
@@ -380,6 +449,49 @@ class BackupScreen(act: MainActivity) : Screen(act) {
                 buttons()
             }
         }
+        updatePause()
+    }
+
+    private fun untilText(at: Long): String {
+        val day = SimpleDateFormat("yyyyMMdd", Locale.US)
+        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(at))
+        return if (day.format(Date(at)) == day.format(Date())) "at $time" else "${SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(at))} at $time"
+    }
+
+    /** The pause button: a pause sign, or a play sign while paused; only when there is a backup to pause. */
+    private fun updatePause() {
+        val on = Config.loadTicket(ctx) != null && settings.enabled && PhotoSync.hasPermission(ctx)
+        pauseButton.visibility = if (on) View.VISIBLE else View.GONE
+        val paused = settings.paused
+        pauseButton.setImageResource(if (paused) R.drawable.ic_play else R.drawable.ic_pause)
+        pauseButton.contentDescription = if (paused) "Resume the backup" else "Pause the backup"
+        pauseButton.setOnClickListener {
+            if (paused) { PhotoSync.resume(ctx); ctx.toast("Backup resumed"); drawStatus() } else choosePause()
+        }
+    }
+
+    private fun choosePause() {
+        fun start(millis: Long?) {
+            PhotoSync.pause(ctx, millis)
+            ctx.toast(if (millis == null) "Backup paused" else "Backup paused until ${untilText(System.currentTimeMillis() + millis)}")
+            drawStatus()
+        }
+        val hour = 3600_000L
+        ctx.menu("Pause the backup", listOf(
+            "15 minutes" to { start(15 * 60_000L) },
+            "1 hour" to { start(hour) },
+            "3 hours" to { start(3 * hour) },
+            "8 hours" to { start(8 * hour) },
+            "24 hours" to { start(24 * hour) },
+            "Until I resume it" to { start(null) },
+            "Other duration…" to {
+                ctx.askText("Pause for how many hours?", "2", "Pause") { v ->
+                    val hours = v.replace(',', '.').toDoubleOrNull()
+                    if (hours == null || hours <= 0 || hours > 24 * 60) ctx.toast("Give a number of hours, for instance 2 or 0.5")
+                    else start((hours * hour).toLong())
+                }
+            },
+        ))
     }
 
     // --- History ---

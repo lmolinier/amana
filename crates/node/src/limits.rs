@@ -215,7 +215,7 @@ impl Node {
                     Err(mpsc::RecvTimeoutError::Disconnected)
                 ) {
                     let Some(node) = weak.upgrade() else { break };
-                    node.apply_limits();
+                    crate::survive::round("limits", || node.apply_limits());
                 }
             })
             .map(|_| ())

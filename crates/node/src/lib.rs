@@ -30,6 +30,7 @@ mod pairing;
 mod quota;
 mod retention;
 pub mod schedule;
+mod survive;
 mod tokens;
 pub mod vault;
 

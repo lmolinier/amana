@@ -1,4 +1,4 @@
-use amana_shared_kernel::RwLockExt;
+use amana_shared_kernel::{LockExt, RwLockExt};
 use std::{
     collections::HashSet,
     fs::{self, File},
@@ -75,6 +75,9 @@ pub struct PackReport {
     pub bytes_packed: u64,
     /// Corrupted chunks left loose (the integrity check will deal with them).
     pub skipped_corrupt: usize,
+    /// Packs left as they are because a chunk in them could not be read (an I/O error, not a
+    /// damaged chunk): compacting would have dropped chunks that are only out of reach for now.
+    pub skipped_unreadable: usize,
     pub packs_compacted: usize,
     /// Bytes returned to the disk by compaction.
     pub reclaimed_bytes: u64,
@@ -181,15 +184,16 @@ impl FsChunkStore {
     /// A chunk stored in a pack has no file of its own: its last use is kept in memory (lost
     /// on restart, where we fall back to the pack's date).
     pub fn touch(&self, id: &ChunkId) {
+        // A packed chunk: noted in memory, under the read lock; no look at the disk.
+        {
+            let packs = self.packs();
+            if packs.entries.contains_key(id) {
+                packs.touched.locked().insert(*id, SystemTime::now());
+                return;
+            }
+        }
         let path = self.path_of(id);
         let granularity = Duration::from_millis(self.touch_after_ms.load(Ordering::SeqCst));
-        if !path.is_file() {
-            let mut packs = self.packs_mut();
-            if packs.entries.contains_key(id) {
-                packs.touched.insert(*id, SystemTime::now());
-            }
-            return;
-        }
         let stale = fs::metadata(&path)
             .and_then(|m| m.modified())
             .ok()
@@ -269,12 +273,13 @@ impl FsChunkStore {
         let loose: HashSet<ChunkId> = out.iter().map(|c| c.id).collect();
         {
             let packs = self.packs();
+            let touched = packs.touched.locked();
             for (id, loc) in &packs.entries {
                 if loose.contains(id) {
                     continue;
                 }
                 let pack_date = packs.files.get(&loc.pack).map(|f| f.modified);
-                let used = packs.touched.get(id).copied();
+                let used = touched.get(id).copied();
                 out.push(ChunkInfo {
                     id: *id,
                     size: loc.len as u64,
@@ -514,12 +519,16 @@ impl FsChunkStore {
             return Ok(());
         }
         packs.add_pack(name, file_len, &keep)?;
+        // The chunks are in the index: the lock is let go before the loose files are removed (one
+        // call each, on a network disk; every read and every write of the store waits for the
+        // lock). Until a file is removed, the chunk is there twice, which is harmless: a crash
+        // here leaves the same state, and the next pass removes the leftovers.
+        drop(packs);
         for (id, _, len) in &keep {
             let _ = fs::remove_file(self.path_of(id));
             report.chunks_packed += 1;
             report.bytes_packed += *len as u64;
         }
-        drop(packs);
         report.packs_written += 1;
         Ok(())
     }
@@ -561,6 +570,7 @@ impl FsChunkStore {
                 )
             };
             let mut records = Vec::with_capacity(live.len());
+            let mut unreadable = false;
             for (id, loc) in &live {
                 if !budget(loc.len as u64) {
                     return Ok(());
@@ -569,8 +579,18 @@ impl FsChunkStore {
                     Ok(bytes) if id.matches(&bytes) => records.push((*id, bytes)),
                     // Damaged in the pack: do not copy it over (the integrity check will declare it
                     // missing and repair it).
-                    _ => report.skipped_corrupt += 1,
+                    Ok(_) => report.skipped_corrupt += 1,
+                    // Could not be read at all (a network disk that blinks, a failing disk): that
+                    // says nothing about the chunk. The old pack is the only copy: leave it.
+                    Err(_) => {
+                        unreadable = true;
+                        break;
+                    }
                 }
+            }
+            if unreadable {
+                report.skipped_unreadable += 1;
+                continue;
             }
             if records.is_empty() {
                 self.packs_mut().drop_pack(pack_id);

@@ -43,10 +43,27 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
     panic!("timeout: {what}");
 }
 
+/// The files of the thumbnail folder, relative to it (`ab/<hash>.jpg`): one folder deep.
 fn names(node: &Node, space: &str) -> Vec<String> {
-    node.list_detailed(space, THUMBNAIL_DIR)
-        .map(|l| l.into_iter().map(|e| e.name).collect())
-        .unwrap_or_default()
+    let mut out = Vec::new();
+    for entry in node.list_detailed(space, THUMBNAIL_DIR).unwrap_or_default() {
+        if !entry.is_dir {
+            out.push(entry.name);
+            continue;
+        }
+        let dir = format!("{THUMBNAIL_DIR}/{}", entry.name);
+        for inner in node.list_detailed(space, &dir).unwrap_or_default() {
+            out.push(format!("{}/{}", entry.name, inner.name));
+        }
+    }
+    out
+}
+
+/// A path from [`thumbnail_path`] or [`meta_path`], relative to the thumbnail folder.
+fn relative(path: &str) -> String {
+    path.strip_prefix(&format!("{THUMBNAIL_DIR}/"))
+        .expect("inside the thumbnail folder")
+        .to_string()
 }
 
 #[test]
@@ -62,10 +79,7 @@ fn a_picture_gets_a_thumbnail_and_a_description_and_loses_them_when_it_goes() {
 
     let jpg = thumbnail_path(&summary.content_hash);
     let json = meta_path(&summary.content_hash);
-    let present = |path: &str| {
-        let (dir, name) = path.rsplit_once('/').unwrap();
-        names(&node, "photos").contains(&name.to_string()) && dir == THUMBNAIL_DIR
-    };
+    let present = |path: &str| names(&node, "photos").contains(&relative(path));
     wait_for("thumbnail written", || present(&jpg) && present(&json));
 
     // Small, and with the proportions of the picture.
@@ -111,7 +125,7 @@ fn pictures_added_before_the_hook_started_are_found_at_the_start() {
 
     node.start_hooks(vec![Thumbnailer::hook()]).unwrap();
     let jpg = thumbnail_path(&summary.content_hash);
-    let name = jpg.rsplit_once('/').unwrap().1.to_string();
+    let name = relative(&jpg);
     wait_for("catch-up", || names(&node, "old").contains(&name));
 }
 
@@ -123,7 +137,7 @@ fn a_rescan_makes_the_thumbnails_that_went_missing() {
         .add_file("photos", "a.png", png(300, 200, 5).as_slice())
         .unwrap();
     let jpg = thumbnail_path(&summary.content_hash);
-    let name = jpg.rsplit_once('/').unwrap().1.to_string();
+    let name = relative(&jpg);
     wait_for("first thumbnail", || names(&node, "photos").contains(&name));
 
     // Lost by something else than the hook (a failure, a manual deletion): nothing tells it.
@@ -169,11 +183,42 @@ fn pictures_added_in_several_folders_each_get_theirs_without_a_walk_of_the_space
             thumbnail_path(&summary.content_hash),
             meta_path(&summary.content_hash),
         ] {
-            expected.push(p.rsplit_once('/').unwrap().1.to_string());
+            expected.push(relative(&p));
         }
     }
     wait_for("all the thumbnails", || {
         let have = names(&node, "album");
         expected.iter().all(|n| have.contains(n))
     });
+}
+
+#[test]
+fn thumbnails_from_before_the_folders_are_kept_and_read_where_they_are() {
+    let (node, _dir) = node();
+    node.create_space("old").unwrap();
+    let summary = node
+        .add_file("old", "a.png", png(300, 200, 7).as_slice())
+        .unwrap();
+    let new_jpg = thumbnail_path(&summary.content_hash);
+    wait_for("made", || {
+        names(&node, "old").contains(&relative(&new_jpg))
+    });
+
+    // Put them back where the old versions kept them: flat, in the thumbnail folder.
+    let legacy_jpg = amana_photos::legacy_thumbnail_path(&summary.content_hash);
+    let legacy_json = amana_photos::legacy_meta_path(&summary.content_hash);
+    node.rename("old", &new_jpg, &legacy_jpg).unwrap();
+    node.rename("old", &meta_path(&summary.content_hash), &legacy_json)
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    node.rescan().unwrap();
+    std::thread::sleep(Duration::from_millis(2500));
+
+    // Not made again, not moved, and still served.
+    let have = names(&node, "old");
+    assert!(have.contains(&relative(&legacy_jpg)), "{have:?}");
+    assert!(!have.contains(&relative(&new_jpg)), "{have:?}");
+    let photos = amana_photos::list_photos(&node, "old").unwrap();
+    assert!(photos[0].thumbnail && photos[0].meta.is_some());
+    assert!(amana_photos::read_thumbnail(&node, "old", &summary.content_hash).is_some());
 }

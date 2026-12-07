@@ -62,8 +62,9 @@ pub(crate) struct Packs {
     pub(crate) entries: BTreeMap<ChunkId, Loc>,
     pub(crate) files: HashMap<u32, PackFile>,
     next: u32,
-    /// Last use of the chunks stored in packs (in memory only).
-    pub(crate) touched: HashMap<ChunkId, SystemTime>,
+    /// Last use of the chunks stored in packs (in memory only). Behind a lock of its own: a read
+    /// notes its use while others read, and does not take the write lock of the packs for it.
+    pub(crate) touched: std::sync::Mutex<HashMap<ChunkId, SystemTime>>,
 }
 
 impl Packs {
@@ -157,7 +158,7 @@ impl Packs {
 
     /// Removes a chunk from the index (the bytes stay in the pack until compaction).
     pub(crate) fn remove(&mut self, id: &ChunkId) -> bool {
-        self.touched.remove(id);
+        self.touched.get_mut().unwrap_or_else(|e| e.into_inner()).remove(id);
         let Some(loc) = self.entries.remove(id) else {
             return false;
         };

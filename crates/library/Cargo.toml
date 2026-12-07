@@ -1,15 +1,15 @@
 [package]
 name = "amana-library"
-version = "0.8.7"
+version = "0.8.8"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-amana-crypto = { version = "0.8.7", path = "../crypto" }
-amana-identity = { version = "0.8.7", path = "../identity" }
-amana-shared-kernel = { version = "0.8.7", path = "../shared-kernel" }
-amana-storage = { version = "0.8.7", path = "../storage" }
+amana-crypto = { version = "0.8.8", path = "../crypto" }
+amana-identity = { version = "0.8.8", path = "../identity" }
+amana-shared-kernel = { version = "0.8.8", path = "../shared-kernel" }
+amana-storage = { version = "0.8.8", path = "../storage" }
 fastcdc = "5.0.0"
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"

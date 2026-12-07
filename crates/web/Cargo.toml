@@ -1,16 +1,16 @@
 [package]
 name = "amana-web"
-version = "0.8.7"
+version = "0.8.8"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 description = "Web interface of the Amana daemon: login, devices, files and shares"
 
 [dependencies]
-amana-shared-kernel = { version = "0.8.7", path = "../shared-kernel" }
-amana-crypto = { version = "0.8.7", path = "../crypto" }
-amana-node = { version = "0.8.7", path = "../node" }
-amana-photos = { version = "0.8.7", path = "../photos" }
+amana-shared-kernel = { version = "0.8.8", path = "../shared-kernel" }
+amana-crypto = { version = "0.8.8", path = "../crypto" }
+amana-node = { version = "0.8.8", path = "../node" }
+amana-photos = { version = "0.8.8", path = "../photos" }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "query"] }
 bytes = "1.12.2"
 futures-util = { version = "0.3.34", default-features = false }

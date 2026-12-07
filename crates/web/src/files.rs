@@ -190,16 +190,36 @@ pub(crate) fn download_name(path: &str) -> String {
     }
 }
 
+/// Downloads that run at once.
+const MAX_DOWNLOADS: usize = 4;
+static DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_DOWNLOADS);
+
 pub(crate) async fn download(ctx: Ctx, Query(t): Query<Target>) -> Result<Response, ApiError> {
     let (tx, mut rx) = mpsc::channel::<Piece>(4);
     let node = ctx.node.clone();
     let (space, path) = (t.space.clone(), t.path.clone());
-    std::thread::spawn(move || {
-        let mut writer = BodyWriter(tx.clone());
-        if let Err(error) = node.read_file(&space, &path, &mut writer) {
-            let _ = tx.blocking_send(Piece::Failed(error.into()));
-        }
-    });
+    // A download holds a thread, and the pieces waiting for the client, for as long as the client
+    // takes: a few at a time, the others wait.
+    let permit = DOWNLOADS
+        .acquire()
+        .await
+        .map_err(|_| ApiError::internal())?;
+    std::thread::Builder::new()
+        .name("amana-web-download".into())
+        .spawn(move || {
+            let _permit = permit;
+            let mut writer = BodyWriter(tx.clone());
+            if let Err(error) = node.read_file(&space, &path, &mut writer) {
+                let _ = tx.blocking_send(Piece::Failed(error.into()));
+            }
+        })
+        .map_err(|e| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                e.to_string(),
+            )
+        })?;
     // The first piece tells whether the file can be read at all: report an error properly
     // instead of a body that stops half-way.
     let first = match rx.recv().await {

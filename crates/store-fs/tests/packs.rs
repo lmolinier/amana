@@ -531,3 +531,31 @@ fn ids_after_pages_through_isolated_and_packed_chunks_in_order() {
     let e = FsChunkStore::open(empty.path()).unwrap();
     assert_eq!(e.ids_after(None, 10).unwrap(), (vec![], false));
 }
+
+#[test]
+fn a_pack_that_cannot_be_read_is_left_alone_not_compacted_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = FsChunkStore::open(dir.path()).unwrap();
+    let data = fill(&store, 80, 5_000);
+    store.pack(&opts(), all).unwrap();
+    for (id, _) in &data[..60] {
+        store.delete(id).unwrap();
+    }
+    // The disk fails to give the pack's content back (a network share that blinks): the read
+    // errors, the chunks are not damaged.
+    let pack = pack_files(dir.path()).remove(0);
+    let content = fs::read(&pack).unwrap();
+    fs::write(&pack, b"").unwrap();
+
+    let r = store.pack(&opts(), all).unwrap();
+    assert_eq!((r.packs_compacted, r.skipped_unreadable), (0, 1), "{r:?}");
+    assert!(pack.exists(), "the only copy of the live chunks stays");
+
+    // The disk is back: the chunks are all there, and compaction goes through.
+    fs::write(&pack, content).unwrap();
+    let r = store.pack(&opts(), all).unwrap();
+    assert_eq!(r.packs_compacted, 1, "{r:?}");
+    for (id, b) in &data[60..] {
+        assert_eq!(&store.get(id).unwrap(), b);
+    }
+}

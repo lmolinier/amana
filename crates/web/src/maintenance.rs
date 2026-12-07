@@ -26,6 +26,9 @@ pub(crate) async fn maintenance(ctx: Ctx) -> ApiResult<MaintenanceView> {
     .await
 }
 
+/// Set from the request that starts a check until that check ends.
+static STARTING: AtomicBool = AtomicBool::new(false);
+
 /// Starts an integrity check of the whole storage, which can last hours: it goes on in the
 /// background, and the progress is in the status.
 pub(crate) async fn verify(ctx: Ctx) -> ApiResult<MaintenanceStatus> {
@@ -37,9 +40,26 @@ pub(crate) async fn verify(ctx: Ctx) -> ApiResult<MaintenanceStatus> {
             "a check is already running",
         ));
     }
+    // The status only says "running" once the pass has begun: two requests close together would
+    // both pass the check above and start two passes that last for hours.
+    if STARTING.swap(true, Ordering::SeqCst) {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "busy",
+            "a check is already running",
+        ));
+    }
     std::thread::spawn({
         let node = node.clone();
         move || {
+            // Reset even if the pass panics: otherwise no check could be started again.
+            struct Reset;
+            impl Drop for Reset {
+                fn drop(&mut self) {
+                    STARTING.store(false, Ordering::SeqCst);
+                }
+            }
+            let _reset = Reset;
             let _ = node.scrub_now();
         }
     });

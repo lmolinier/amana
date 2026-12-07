@@ -406,7 +406,12 @@ impl Node {
                 return bytes;
             }
         }
-        let bytes = self.local_chunks.total_bytes().unwrap_or(0);
+        // A walk that fails (a network disk that blinks) keeps the last figure: counting zero
+        // would switch the quota off until the next walk.
+        let bytes = self
+            .local_chunks
+            .total_bytes()
+            .unwrap_or_else(|_| cached.map_or(0, |(_, bytes)| bytes));
         *cached = Some((Instant::now(), bytes));
         bytes
     }

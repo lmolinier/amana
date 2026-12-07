@@ -25,7 +25,7 @@ import uniffi.amana_ffi.AmanaException
 
 /**
  * What the web gallery shows, read the same way: the pictures of a space (any folder), their
- * thumbnails and descriptions in `.thumbnails/<content hash>.jpg|json` (made by the node), and the
+ * thumbnails and descriptions in `.thumbnails/<first two of the hash>/<content hash>.jpg|json` (made by the node), and the
  * albums in `.albums/<id>.json` (small files of the space).
  */
 const val THUMBNAILS = ".thumbnails"
@@ -33,6 +33,9 @@ const val ALBUMS = ".albums"
 private val PICTURES = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp")
 
 fun isPicture(name: String) = name.substringAfterLast('.', "").lowercase() in PICTURES
+/** Where the node keeps a thumbnail: in a folder named after the first two characters of the hash. */
+fun thumbPath(stem: String, ext: String) = "$THUMBNAILS/${stem.take(2).ifEmpty { "_" }}/$stem.$ext"
+
 fun isReserved(path: String) = path.substringBefore('/') in setOf(THUMBNAILS, ALBUMS)
 
 data class Photo(val path: String, val size: Long, val modified: Long, val hash: String) {
@@ -120,7 +123,11 @@ object Library {
 
     /** The description of a picture (`taken`, `camera`, …), if the node has made one. */
     fun meta(ctx: Context, c: AmanaClient, space: String, stem: String): JSONObject? =
-        runCatching { JSONObject(String(read(ctx, c, space, "$THUMBNAILS/$stem.json"))) }.getOrNull()
+        runCatching {
+            val bytes = try { read(ctx, c, space, thumbPath(stem, "json")) }
+            catch (e: AmanaException.NotFound) { read(ctx, c, space, "$THUMBNAILS/$stem.json") }
+            JSONObject(String(bytes))
+        }.getOrNull()
 }
 
 /** Thumbnails: on disk for good (their name is their content), in memory while in use. */
@@ -157,7 +164,10 @@ object Thumbs {
             // each download has its own file, and the first to finish wins.
             val part = File.createTempFile(".$stem", ".part", file.parentFile)
             try {
-                Node.client(ctx).download(space, "$THUMBNAILS/$stem.jpg", part.path)
+                val c = Node.client(ctx)
+                try { c.download(space, thumbPath(stem, "jpg"), part.path) }
+                // Made before the folders: still where it was.
+                catch (e: AmanaException.NotFound) { c.download(space, "$THUMBNAILS/$stem.jpg", part.path) }
                 if (!part.renameTo(file)) part.delete()
             } catch (e: AmanaException.NotFound) {
                 part.delete(); missing[key] = System.currentTimeMillis(); return null

@@ -602,7 +602,7 @@ impl Accounts {
                 let Some(accounts) = weak.upgrade() else {
                     break;
                 };
-                accounts.sample_if_due();
+                crate::survive::round("usage sample", || accounts.sample_if_due());
                 drop(accounts);
                 std::thread::sleep(SAMPLER_TICK);
             })

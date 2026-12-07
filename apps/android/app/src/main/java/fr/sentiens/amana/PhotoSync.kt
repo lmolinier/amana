@@ -40,6 +40,12 @@ class PhotoSettings(private val context: Context) {
         get() = prefs.getBoolean("videos", true)
         set(v) = prefs.edit().putBoolean("videos", v).apply()
 
+    /** The backup is paused until this time (epoch ms); [Long.MAX_VALUE] until it is resumed by hand; 0 when it is not. */
+    var pausedUntil: Long
+        get() = prefs.getLong("pausedUntil", 0L)
+        set(v) = prefs.edit().putLong("pausedUntil", v).apply()
+    val paused: Boolean get() = pausedUntil > System.currentTimeMillis()
+
     /** Progress per collection: the last (date added, id) uploaded, so a run resumes where it stopped. */
     fun mark(collection: String): Pair<Long, Long> =
         prefs.getLong("$collection.added", 0L) to prefs.getLong("$collection.id", 0L)
@@ -127,6 +133,29 @@ object PhotoSync {
             OneTimeWorkRequestBuilder<PhotoWorker>()
                 .setConstraints(constraints(PhotoSettings(c), anyNetwork)).setInputData(trigger(MANUAL)).build(),
         )
+    }
+
+    private const val RESUME = "amana-photos-resume"
+
+    /** Stops the backup for `millis` (null: until it is resumed); a pass under way ends after the files in flight. */
+    fun pause(c: Context, millis: Long?) {
+        val s = PhotoSettings(c)
+        val wm = WorkManager.getInstance(c)
+        if (millis == null) { s.pausedUntil = Long.MAX_VALUE; wm.cancelUniqueWork(RESUME); return }
+        s.pausedUntil = System.currentTimeMillis() + millis
+        wm.enqueueUniqueWork(
+            RESUME, ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<PhotoWorker>()
+                .setInitialDelay(millis + 1000, TimeUnit.MILLISECONDS)
+                .setConstraints(constraints(s)).setInputData(trigger(SCHEDULED)).build(),
+        )
+    }
+
+    /** Ends the pause and starts a pass now. */
+    fun resume(c: Context) {
+        PhotoSettings(c).pausedUntil = 0
+        WorkManager.getInstance(c).cancelUniqueWork(RESUME)
+        runNow(c)
     }
 
     /** What started a pass, as the history shows it. */
@@ -242,6 +271,8 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
     /** The files on their way now, by their place in the pass. */
     private val active = java.util.TreeMap<Int, String>()
     private var node: AmanaClient? = null
+    /** The last files sent in this pass, newest first. */
+    private val lately = java.util.ArrayDeque<SyncProgress.Sent>()
     private var stage = SyncProgress.State.CONNECTING
     /** (time, bytes sent so far) after each file, over the last seconds: the speed is read from it. */
     private val samples = java.util.ArrayDeque<Pair<Long, Long>>()
@@ -266,8 +297,12 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
 
     private fun sampled() {
         val now = System.currentTimeMillis()
-        samples.addLast(now to sent())
-        while (samples.size > 2 && now - samples.peekFirst()!!.first > 15_000) samples.pollFirst()
+        val bytesNow = sent()
+        // Nothing has left yet (the files are being read, the node is being asked): the speed counts
+        // from the moment the bytes start to flow, not from the first file.
+        while (samples.size > 1 && samples.peekFirst()!!.second == bytesNow) samples.pollFirst()
+        samples.addLast(now to bytesNow)
+        while (samples.size > 2 && now - samples.peekFirst()!!.first > 10_000) samples.pollFirst()
     }
 
     /** Tells the screens where the pass is; at most a few times a second, unless forced. */
@@ -275,7 +310,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         val now = System.currentTimeMillis()
         if (!force && now - lastPublished < 250) return
         lastPublished = now
-        SyncProgress.update(SyncProgress.State(trigger, started, total, done, uploaded, sent(), current, stage, speed(), active.values.toList()))
+        SyncProgress.update(SyncProgress.State(trigger, started, total, done, uploaded, sent(), current, stage, speed(), active.values.toList(), lately.toList()))
         if (stage == SyncProgress.State.UPLOADING) notifyProgress(now)
     }
 
@@ -322,6 +357,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         var outcome = SyncRun.DONE
         var message = ""
         return try {
+            if (settings.paused) return Result.success() // the passes of the clock and of new photos wait
             publish(force = true)
             val node = Config.connect(context)
             this.node = node
@@ -335,7 +371,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             publish(force = true)
             upload(node, settings, "images", images)
             upload(node, settings, "video", videos)
-            if (isStopped) outcome = SyncRun.STOPPED
+            if (isStopped || settings.paused) outcome = SyncRun.STOPPED
             settings.last = PhotoSettings.Last(System.currentTimeMillis(), outcome, "", uploaded)
             if (outcome == SyncRun.DONE) settings.lastGood = System.currentTimeMillis()
             Result.success()
@@ -404,7 +440,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                     input.use { src -> temp.outputStream().use { src.copyTo(it) } }
                     node.upload(settings.space, target, temp.path)
                     val length = temp.length()
-                    synchronized(lock) { uploaded++; bytes += length; note(SyncFile(path, SyncFile.UPLOADED, length, "")); done++; publish() }
+                    synchronized(lock) { uploaded++; bytes += length; note(SyncFile(path, SyncFile.UPLOADED, length, "")); lately.addFirst(SyncProgress.Sent(path, length, System.currentTimeMillis())); if (lately.size > 6) lately.removeLast(); done++; publish() }
                     finish(i)
                 } catch (e: java.io.IOException) {
                     // This file cannot be read here: leave it, and carry on with the others.
@@ -427,7 +463,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
 
         try {
             for ((i, item) in items.withIndex()) {
-                if (isStopped || synchronized(lock) { failure != null }) break
+                if (isStopped || settings.paused || synchronized(lock) { failure != null }) break
                 val folder = "${clean(item.album)}/${month.format(Date(item.taken))}"
                 synchronized(lock) { current = "$folder/${clean(item.name)}"; publish() }
                 val there = known.getOrPut(folder) { listing(node, settings.space, folder).toMutableMap() }

@@ -27,7 +27,7 @@ use amana_identity::DeviceId;
 use amana_library::{Head, SpaceId};
 use amana_storage::ChunkId;
 use iroh::{
-    endpoint::{presets, Connection, IdleTimeout, PortmapperConfig, QuicTransportConfig},
+    endpoint::{presets, Connection, IdleTimeout, PortmapperConfig, QuicTransportConfig, VarInt},
     Endpoint, EndpointAddr, RelayConfig, RelayMap, RelayMode, RelayUrl, SecretKey,
 };
 use iroh_relay::RelayQuicConfig;
@@ -179,6 +179,11 @@ impl NetworkConfig {
     }
 }
 
+/// Streams a peer may have open on one connection.
+const MAX_STREAMS: u32 = 32;
+/// What a peer may have sent and not yet been read, over all the streams of one connection.
+const CONNECTION_WINDOW: u32 = 16 * 1024 * 1024;
+
 fn transport_config(
     timeouts: &Timeouts,
     congestion: Congestion,
@@ -190,7 +195,13 @@ fn transport_config(
         .keep_alive_interval(timeouts.keep_alive)
         .default_path_keep_alive_interval(timeouts.keep_alive)
         // iroh caps a path's idle timeout at 15 s (beyond that it warns and truncates).
-        .default_path_max_idle_timeout(timeouts.idle.min(Duration::from_secs(15)));
+        .default_path_max_idle_timeout(timeouts.idle.min(Duration::from_secs(15)))
+        // What one peer may hold in this node's memory. The defaults (100 streams of 1.25 MB, and
+        // no limit on all of them together) let one authorized device pin 125 MB, several of them
+        // the whole machine. A phone sends a handful of files at once, and a node fetches chunks
+        // a few at a time.
+        .max_concurrent_bidi_streams(VarInt::from_u32(MAX_STREAMS))
+        .receive_window(VarInt::from_u32(CONNECTION_WINDOW));
     if congestion == Congestion::Bbr {
         builder = builder
             .congestion_controller_factory(Arc::new(noq_proto::congestion::Bbr3Config::default()));

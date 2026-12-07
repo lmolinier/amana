@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.8.8 — 2026-12-07
+
+#### Added
+
+- **Android: pause the backup.** The pause button, on the progress of the Backup page, stops it for 15 minutes, 1, 3, 8 or
+  24 hours, until you resume it, or for any number of hours. A pass under way ends once the files
+  in flight are sent, and a pass starts by itself when the time is up; the same button, as a play sign, resumes at once.
+
+#### Changed
+
+- **Android: the backup settings have a page of their own.** A gear button on the progress opens
+  it (back up on or off, destination, mobile data, videos); the back arrow or the back key
+  returns to the Backup page, which keeps to the progress, the recent files and the history. The
+  pause button sits beside the gear.
+
+#### Fixed
+
+- **Compaction no longer drops chunks it could not read.** A read error in a pack (a network disk
+  that blinks) was taken for a damaged chunk: the pack was deleted and its chunks, still listed,
+  could no longer be read. The pack is now left as it is and tried again at the next pass
+  (`amana pack` says how many were left alone).
+- **Thumbnails cannot fill the memory of a small machine.** A picture whose side is over 16 384
+  pixels is refused before it is decoded, pictures of more than 16 megapixels are decoded one at a
+  time, and a picture is shrunk before it is turned upright instead of after (a rotated copy of
+  the full picture doubled the cost).
+- **Garbage collection holds the writers back for less time.** The chunk store is listed before the
+  writers are stopped, and the calls to the hosts are made once they are let go.
+- **A panic no longer ends a background thread for good.** Synchronization, maintenance, limits,
+  route publication and the daily usage sample cut the round short, log it, and carry on; they
+  used to stop silently, leaving a node that looked healthy with replication or maintenance dead.
+- **The node no longer piles up threads on a slow disk.** Its disk calls run on blocking threads,
+  one per request in flight; on a network share each waited on the disk and opened another thread
+  (23 seen on a 2-core machine), each with a heap of its own. They are now capped at 32 and the
+  other requests wait their turn. The thumbnails are made by three threads that live as long as the
+  node, instead of new ones for each batch.
+- **The node stops within 20 seconds.** A stuck connection or disk call can no longer keep a
+  stopping node alive until the service manager kills it.
+- **A burst of changes makes one batch of hooks, not thousands.** Events beyond a cap are
+  collapsed into a single rescan.
+- **A failed listing no longer stops the scrub as if it were done**, and a failed measure of the
+  stored bytes keeps the last figure instead of counting zero (which switched the quota off).
+- **Limits on the network and web side.** At most 32 streams and 16 MiB of window per connection;
+  the web interface caps its concurrent uploads, downloads and verifications.
+- **Writing a batch of chunks holds the pack lock for less time.**
+- **The thumbnail folder no longer grows without end.** New thumbnails and descriptions go in 256
+  folders named after the first two characters of the hash (`.thumbnails/ab/<hash>.jpg`), so no
+  listing, and no sync of the space, carries tens of thousands of names in one folder. Those made
+  before are left where they are (moving them would be one version of the space each) and are
+  still read, by the node, the web gallery and the Android app.
+- **The history of a space is read once.** The versions already read are kept in memory; only the
+  new ones are read from the disk. Listing the history, looking for a version and the retention
+  check no longer read every file each time (one round trip each on a network disk).
+- **Garbage collection holds the writers back for even less time.** The versions of every space are
+  walked before the writers are stopped; once they are, only the spaces that changed since are
+  walked again.
+- **Reading a packed chunk no longer takes the write lock of the packs** to note that it was used,
+  nor looks at the disk for it.
+- **Android: "Recently backed up" follows the pass.** It shows the files as they are sent, not only
+  when the pass ends.
+- **Android: the upload speed counts from the moment the bytes start to flow** (over the last 10
+  seconds), not from the first file, so the time spent reading files and asking the node no longer
+  lowers it.
+- **Android: no empty box** where "Recently backed up" goes when there is nothing to list yet.
+
 ## 0.8.7 — 2026-12-06
 
 #### Fixed

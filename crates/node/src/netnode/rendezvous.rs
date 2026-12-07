@@ -221,23 +221,26 @@ impl Node {
                         break;
                     }
                     let Some(node) = weak.upgrade() else { break };
-                    // Directory upkeep: learn new nodes, drop expired routes we serve.
-                    if let Some(net) = node.net() {
-                        let learned = node.directory_gossip(&net);
-                        if learned > 0 {
-                            tracing::debug!("directory: {learned} new node(s)");
+                    wait = crate::survive::round("rendezvous", || {
+                        // Directory upkeep: learn new nodes, drop expired routes we serve.
+                        if let Some(net) = node.net() {
+                            let learned = node.directory_gossip(&net);
+                            if learned > 0 {
+                                tracing::debug!("directory: {learned} new node(s)");
+                            }
+                            if let Some(server) = &net.directory_server {
+                                server.purge();
+                            }
                         }
-                        if let Some(server) = &net.directory_server {
-                            server.purge();
+                        match node.rendezvous_publish() {
+                            Ok(()) => every,
+                            Err(e) => {
+                                tracing::debug!("rendezvous: {e}");
+                                retry
+                            }
                         }
-                    }
-                    wait = match node.rendezvous_publish() {
-                        Ok(()) => every,
-                        Err(e) => {
-                            tracing::debug!("rendezvous: {e}");
-                            retry
-                        }
-                    };
+                    })
+                    .unwrap_or(retry);
                 }
             })
             .map(|_| ())

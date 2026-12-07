@@ -122,6 +122,9 @@ pub fn serve(admin: Arc<Node>, listener: TcpListener, shutdown: Arc<AtomicBool>)
     listener.set_nonblocking(true)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        // Thumbnails are read on blocking threads, each one waiting for the disk: a gallery that
+        // asks for hundreds at once must queue.
+        .max_blocking_threads(8)
         .enable_all()
         .thread_name("amana-web")
         .build()?;

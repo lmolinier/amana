@@ -341,6 +341,10 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
     // The network's async runtime lives as long as the daemon.
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
+        // The node's disk calls run on blocking threads, one per request in flight, and a slow
+        // disk (a network share) keeps them waiting: without a cap each waiting request opened a
+        // thread, and each thread kept a heap of its own. The others wait their turn.
+        .max_blocking_threads(32)
         .thread_name("amana-net")
         .build()
         .map_err(|e| format!("runtime: {e}"))?;
@@ -498,6 +502,21 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
         .map_err(|e| format!("server: {e}"));
     // `control::serve` returns on `amana stop` too, which does not set the signal flag.
     shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
+    // The stop below waits for the web interface (its open connections), the accounts and the
+    // network, and any of them can hang on a client or a disk that does not answer. The service
+    // manager gives up after 30 s and kills the process wherever it is, in the middle of a write,
+    // with the socket file left behind: end it ourselves before that, with the socket removed.
+    {
+        let socket = socket.clone();
+        let _ = std::thread::Builder::new()
+            .name("amana-stop".into())
+            .spawn(move || {
+                std::thread::sleep(STOP_DEADLINE);
+                eprintln!("amanad: the stop took more than {STOP_DEADLINE:?}, leaving now");
+                let _ = fs::remove_file(&socket);
+                std::process::exit(0);
+            });
+    }
     if let Some(web) = web {
         let _ = web.join();
     }
@@ -507,6 +526,9 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
     eprintln!("amanad: stopped");
     result
 }
+
+/// How long the stop may take before the daemon ends itself (the service files give it 30 s).
+const STOP_DEADLINE: Duration = Duration::from_secs(20);
 
 /// The plugins declared in the plugins file (the one asked for, else `plugins.toml` in the data
 /// directory if there is one).

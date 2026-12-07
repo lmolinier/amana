@@ -1,6 +1,6 @@
 [package]
 name = "amana-ffi"
-version = "0.8.7"
+version = "0.8.8"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -15,7 +15,7 @@ path = "src/bin/uniffi-bindgen.rs"
 crate-type = ["staticlib", "cdylib", "lib"]
 
 [dependencies]
-amana-client = { version = "0.8.7", path = "../client" }
+amana-client = { version = "0.8.8", path = "../client" }
 thiserror = "2.0.21"
 uniffi = { version = "0.33.0", features = ["cli"] }
 

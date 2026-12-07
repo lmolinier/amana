@@ -15,10 +15,7 @@ mod thumb;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    },
+    sync::Arc,
 };
 
 use amana_node::{FileEvent, Hook, Node};
@@ -52,13 +49,58 @@ fn is_reserved(path: &str) -> bool {
     RESERVED_DIRS.contains(&first)
 }
 
-/// Where the thumbnail and the description of a picture of this content are.
+/// Where the thumbnail and the description of a picture of this content are: in a folder named
+/// after the first two characters of the hash (256 folders), so that no folder grows with the
+/// number of pictures (each listing, and each version of the space, would grow with it).
 pub fn thumbnail_path(content_hash: &str) -> String {
-    format!("{THUMBNAIL_DIR}/{}.jpg", stem(content_hash))
+    sharded(content_hash, "jpg")
 }
 
 pub fn meta_path(content_hash: &str) -> String {
+    sharded(content_hash, "json")
+}
+
+/// Where they were before the folders: all in `.thumbnails/`. They are still read from there, and
+/// are not moved (each move would be a version of the space); the new ones go in the folders.
+pub fn legacy_thumbnail_path(content_hash: &str) -> String {
+    format!("{THUMBNAIL_DIR}/{}.jpg", stem(content_hash))
+}
+
+pub fn legacy_meta_path(content_hash: &str) -> String {
     format!("{THUMBNAIL_DIR}/{}.json", stem(content_hash))
+}
+
+fn shard(content_hash: &str) -> String {
+    let stem = stem(content_hash);
+    match stem.get(..2) {
+        Some(prefix) => prefix.to_string(),
+        None => "_".to_string(),
+    }
+}
+
+fn sharded(content_hash: &str, ext: &str) -> String {
+    format!(
+        "{THUMBNAIL_DIR}/{}/{}.{ext}",
+        shard(content_hash),
+        stem(content_hash)
+    )
+}
+
+/// The names in the thumbnail folder, relative to it: `ab/<hash>.jpg` for the folders, and
+/// `<hash>.jpg` for the ones from before them. With `shards`, only those folders are listed.
+fn existing(node: &Node, space: &str, shards: Option<&BTreeSet<String>>) -> BTreeSet<String> {
+    let mut have = BTreeSet::new();
+    for entry in node.list_detailed(space, THUMBNAIL_DIR).unwrap_or_default() {
+        if !entry.is_dir {
+            have.insert(entry.name);
+        } else if shards.is_none_or(|wanted| wanted.contains(&entry.name)) {
+            let dir = format!("{THUMBNAIL_DIR}/{}", entry.name);
+            for inner in node.list(space, &dir).unwrap_or_default() {
+                have.insert(format!("{}/{}", entry.name, inner.name));
+            }
+        }
+    }
+    have
 }
 
 /// The hash as it is written in file names: hexadecimal only.
@@ -85,12 +127,7 @@ pub struct Photo {
 /// Every picture of a space (any folder), with its description when it has one. Pictures whose
 /// thumbnail is not made yet are listed too: the gallery can show them anyway.
 pub fn list_photos(node: &Node, space: &str) -> Result<Vec<Photo>, amana_node::NodeError> {
-    let have: BTreeSet<String> = node
-        .list(space, THUMBNAIL_DIR)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|e| e.name)
-        .collect();
+    let have = existing(node, space, None);
     let mut found = Vec::new();
     walk(node, space, "", &mut found)?;
     let mut photos = Vec::with_capacity(found.len());
@@ -98,13 +135,16 @@ pub fn list_photos(node: &Node, space: &str) -> Result<Vec<Photo>, amana_node::N
         let Some(hash) = entry.content_hash.clone() else {
             continue;
         };
-        let stem = stem(&hash);
-        let thumbnail = have.contains(&format!("{stem}.jpg"));
-        let meta = have
-            .contains(&format!("{stem}.json"))
+        let thumbnail = has_thumbnail(&have, &hash);
+        let meta = meta_exists(&have, &hash)
             .then(|| {
                 let mut json = Vec::new();
-                node.read_file(space, &meta_path(&hash), &mut json).ok()?;
+                let read = node.read_file(space, &meta_path(&hash), &mut json);
+                if read.is_err() {
+                    json.clear();
+                    node.read_file(space, &legacy_meta_path(&hash), &mut json)
+                        .ok()?;
+                }
                 serde_json::from_slice::<Meta>(&json).ok()
             })
             .flatten();
@@ -147,43 +187,80 @@ fn walk(
 /// The bytes of a thumbnail, if it has been made.
 pub fn read_thumbnail(node: &Node, space: &str, content_hash: &str) -> Option<Vec<u8>> {
     let mut out = Vec::new();
-    node.read_file(space, &thumbnail_path(content_hash), &mut out)
-        .ok()?;
+    if node
+        .read_file(space, &thumbnail_path(content_hash), &mut out)
+        .is_err()
+    {
+        out.clear();
+        node.read_file(space, &legacy_thumbnail_path(content_hash), &mut out)
+            .ok()?;
+    }
     Some(out)
 }
 
+/// A thumbnail to make, run by one of the pool's threads.
+type Job = Box<dyn FnOnce() + Send>;
+
 /// The hook: generates a thumbnail for each new picture, removes those of pictures that are gone.
-#[derive(Default)]
-pub struct Thumbnailer;
+///
+/// The thumbnails are made by [`WORKERS`] threads that live as long as the hook: a batch of pictures
+/// is a few jobs for them, not a few new threads (each thread keeps a heap of its own).
+pub struct Thumbnailer {
+    jobs: std::sync::mpsc::Sender<Job>,
+}
 
 impl Thumbnailer {
     pub fn hook() -> Arc<dyn Hook> {
-        Arc::new(Self)
+        Arc::new(Self::new())
+    }
+
+    fn new() -> Self {
+        let (jobs, queue) = std::sync::mpsc::channel::<Job>();
+        let queue = Arc::new(std::sync::Mutex::new(queue));
+        for n in 0..WORKERS {
+            let queue = queue.clone();
+            let spawned = std::thread::Builder::new()
+                .name(format!("amana-thumb-{n}"))
+                .spawn(move || {
+                    // The lock is held while waiting only: the job runs without it. The thread
+                    // ends when the hook is dropped (the sender with it).
+                    while let Ok(job) = queue.lock().unwrap_or_else(|e| e.into_inner()).recv() {
+                        job();
+                    }
+                });
+            if let Err(e) = spawned {
+                tracing::warn!("thumbnail thread {n}: {e}");
+            }
+        }
+        Self { jobs }
     }
 
     /// Brings the thumbnails of one space in line with its pictures.
-    pub fn reconcile(node: &Node, space: &str) {
+    pub fn reconcile(&self, node: &Arc<Node>, space: &str) {
         let mut pictures = BTreeMap::new();
         if collect(node, space, "", &mut pictures).is_err() {
             return;
         }
-        let have: BTreeSet<String> = node
-            .list(space, THUMBNAIL_DIR)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|e| e.name)
-            .collect();
+        let have = existing(node, space, None);
 
         let todo: Vec<(String, String)> = pictures
             .iter()
             .filter(|(hash, _)| !has_both(&have, hash))
             .map(|(hash, path)| (hash.clone(), path.clone()))
             .collect();
-        make_all(node, space, &todo);
+        self.make_all(node, space, todo);
 
         let wanted: BTreeSet<String> = pictures
             .keys()
-            .flat_map(|h| [format!("{}.jpg", stem(h)), format!("{}.json", stem(h))])
+            .flat_map(|h| {
+                let (shard, stem) = (shard(h), stem(h));
+                [
+                    format!("{shard}/{stem}.jpg"),
+                    format!("{shard}/{stem}.json"),
+                    format!("{stem}.jpg"),
+                    format!("{stem}.json"),
+                ]
+            })
             .collect();
         for orphan in have.difference(&wanted) {
             let _ = node.remove(space, &format!("{THUMBNAIL_DIR}/{orphan}"));
@@ -195,19 +272,14 @@ impl Thumbnailer {
     /// Makes the thumbnails of the pictures just added at these paths, without looking at the rest
     /// of the space: a listing of each folder and of the thumbnails, not a walk of everything. The
     /// thumbnails of what was there before are made up for by [`Thumbnailer::reconcile`].
-    pub fn reconcile_paths(node: &Node, space: &str, paths: &BTreeSet<String>) {
+    pub fn reconcile_paths(&self, node: &Arc<Node>, space: &str, paths: &BTreeSet<String>) {
         let mut folders: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for path in paths {
             let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
             folders.entry(dir).or_default().insert(name);
         }
-        let have: BTreeSet<String> = node
-            .list(space, THUMBNAIL_DIR)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|e| e.name)
-            .collect();
-        let mut todo: BTreeMap<String, String> = BTreeMap::new();
+        // The pictures first; then only the thumbnail folders of their hashes are listed.
+        let mut found: BTreeMap<String, String> = BTreeMap::new();
         for (dir, names) in folders {
             let Ok(entries) = node.list_detailed(space, dir) else {
                 continue;
@@ -222,39 +294,61 @@ impl Thumbnailer {
                 let Some(hash) = entry.content_hash else {
                     continue;
                 };
-                if !has_both(&have, &hash) {
-                    let path = if dir.is_empty() {
-                        entry.name.clone()
-                    } else {
-                        format!("{dir}/{}", entry.name)
-                    };
-                    todo.entry(hash).or_insert(path);
-                }
+                let path = if dir.is_empty() {
+                    entry.name.clone()
+                } else {
+                    format!("{dir}/{}", entry.name)
+                };
+                found.entry(hash).or_insert(path);
             }
         }
-        make_all(node, space, &todo.into_iter().collect::<Vec<_>>());
+        let shards: BTreeSet<String> = found.keys().map(|h| shard(h)).collect();
+        let have = existing(node, space, Some(&shards));
+        let todo: BTreeMap<String, String> = found
+            .into_iter()
+            .filter(|(hash, _)| !has_both(&have, hash))
+            .collect();
+        self.make_all(node, space, todo.into_iter().collect());
+    }
+
+    /// Makes these thumbnails on the pool's threads, and returns when all are done. One that fails
+    /// is left for a later pass.
+    fn make_all(&self, node: &Arc<Node>, space: &str, todo: Vec<(String, String)>) {
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        let mut sent = 0;
+        for (hash, path) in todo {
+            let (node, space, done) = (node.clone(), space.to_string(), done.clone());
+            let job: Job = Box::new(move || {
+                if let Err(e) = make(&node, &space, &hash, &path) {
+                    tracing::debug!("thumbnail of {path}: {e}");
+                }
+                let _ = done.send(());
+            });
+            if self.jobs.send(job).is_ok() {
+                sent += 1;
+            }
+        }
+        for _ in 0..sent {
+            if finished.recv().is_err() {
+                break;
+            }
+        }
     }
 }
 
 /// Both the thumbnail and the description of this content are there.
 fn has_both(have: &BTreeSet<String>, hash: &str) -> bool {
-    have.contains(&format!("{}.jpg", stem(hash))) && have.contains(&format!("{}.json", stem(hash)))
+    has_thumbnail(have, hash) && meta_exists(have, hash)
 }
 
-/// Makes these thumbnails, a few at a time. One that fails is left for a later pass.
-fn make_all(node: &Node, space: &str, todo: &[(String, String)]) {
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..WORKERS.min(todo.len()) {
-            scope.spawn(|| {
-                while let Some((hash, path)) = todo.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    if let Err(e) = make(node, space, hash, path) {
-                        tracing::debug!("thumbnail of {path}: {e}");
-                    }
-                }
-            });
-        }
-    });
+fn has_thumbnail(have: &BTreeSet<String>, hash: &str) -> bool {
+    have.contains(&format!("{}/{}.jpg", shard(hash), stem(hash)))
+        || have.contains(&format!("{}.jpg", stem(hash)))
+}
+
+fn meta_exists(have: &BTreeSet<String>, hash: &str) -> bool {
+    have.contains(&format!("{}/{}.json", shard(hash), stem(hash)))
+        || have.contains(&format!("{}.json", stem(hash)))
 }
 
 impl Hook for Thumbnailer {
@@ -299,12 +393,12 @@ impl Hook for Thumbnailer {
             .collect();
         for name in &whole {
             if owned.contains(name) {
-                Self::reconcile(node, name);
+                self.reconcile(node, name);
             }
         }
         for (name, paths) in &added {
             if owned.contains(name) && !whole.contains(name) {
-                Self::reconcile_paths(node, name, paths);
+                self.reconcile_paths(node, name, paths);
             }
         }
     }

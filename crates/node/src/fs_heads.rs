@@ -11,6 +11,9 @@ use amana_shared_kernel::{canonical, LockExt};
 
 use amana_store_fs::private::{create_new_private, create_private_dir};
 
+/// A space with more versions than this is read from disk each time, not kept in memory.
+const MAX_CACHED_VERSIONS: usize = 50_000;
+
 /// On-disk head storage: one file per version.
 ///
 /// ```text
@@ -29,6 +32,9 @@ use amana_store_fs::private::{create_new_private, create_private_dir};
 pub struct FsHeadStore {
     root: PathBuf,
     tips: Arc<Mutex<HashMap<SpaceId, Head>>>,
+    /// The versions already read, oldest first: a version never changes once written, so a
+    /// history is the ones kept plus the new numbers on disk, not a read of every file.
+    history: Arc<Mutex<HashMap<SpaceId, Vec<Head>>>>,
     /// One append at a time: the check of the tip, the publication and the update of the tip.
     appending: Arc<Mutex<()>>,
 }
@@ -40,6 +46,7 @@ impl FsHeadStore {
         Ok(Self {
             root,
             tips: Arc::default(),
+            history: Arc::default(),
             appending: Arc::default(),
         })
     }
@@ -66,6 +73,7 @@ impl FsHeadStore {
     /// Deletes every version of a space held here.
     pub fn remove_space(&self, space: &SpaceId) -> io::Result<()> {
         self.tips.locked().remove(space);
+        self.history.locked().remove(space);
         match fs::remove_dir_all(self.space_dir(space)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -168,10 +176,25 @@ impl HeadStore for FsHeadStore {
 
     fn history(&self, space: &SpaceId) -> Result<Vec<Head>, HeadStoreError> {
         let dir = self.space_dir(space);
-        Self::sequence_numbers(&dir)?
-            .into_iter()
-            .map(|seq| Self::read_head(&dir, seq))
-            .collect()
+        let seqs = Self::sequence_numbers(&dir)?;
+        let mut cache = self.history.locked();
+        let known = cache.entry(*space).or_default();
+        // What is kept must still be the beginning of what is on disk; if not, start again.
+        let intact = match known.last() {
+            None => true,
+            Some(last) => seqs.get(known.len() - 1) == Some(&last.body.seq),
+        };
+        if !intact {
+            known.clear();
+        }
+        for &seq in &seqs[known.len()..] {
+            known.push(Self::read_head(&dir, seq)?);
+        }
+        let all = known.clone();
+        if all.len() > MAX_CACHED_VERSIONS {
+            cache.remove(space);
+        }
+        Ok(all)
     }
 }
 
@@ -331,6 +354,28 @@ mod tests {
         });
         assert_eq!(results.iter().filter(|ok| **ok).count(), 1);
         assert_eq!(store.history(&space).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_history_reads_only_the_new_versions_and_notices_a_space_that_was_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FsHeadStore::open(dir.path()).unwrap();
+        let alice = person();
+        let space = Space::create(&alice).id();
+        let h0 = head(&alice, space, 0, None, b"r0");
+        let h1 = head(&alice, space, 1, Some(h0.hash()), b"r1");
+        store.append(&h0).unwrap();
+        assert_eq!(store.history(&space).unwrap(), vec![h0.clone()]);
+        store.append(&h1).unwrap();
+        assert_eq!(store.history(&space).unwrap(), vec![h0.clone(), h1.clone()]);
+
+        // A history that no longer begins as the one kept is read again, from the disk.
+        let first = FsHeadStore::head_path(&store.space_dir(&space), 0);
+        fs::remove_file(&first).unwrap();
+        assert_eq!(store.history(&space).unwrap(), vec![h1.clone()]);
+        store.remove_space(&space).unwrap();
+        assert!(store.history(&space).unwrap().is_empty());
+        assert_eq!(store.get(&space, &h1.hash()).unwrap(), None);
     }
 
     #[test]

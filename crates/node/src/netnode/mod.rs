@@ -317,28 +317,30 @@ impl Node {
                     ) {
                         while wake.try_recv().is_ok() {}
                         let Some(node) = weak.upgrade() else { break };
-                        if node.transfers_closed() {
-                            tracing::debug!("synchronization postponed: transfers suspended");
-                            continue;
-                        }
-                        if let Err(e) = node.sync_now() {
-                            tracing::debug!("synchronization: {e}");
-                        }
-                        // Host audit: on the first round (once the data has been sent),
-                        // then at regular intervals.
-                        if !audit_every.is_zero()
-                            && last_audit.is_none_or(|at| at.elapsed() >= audit_every)
-                        {
-                            last_audit = Some(Instant::now());
-                            match node.audit_now(audit_sample) {
-                                Ok(r) => tracing::info!(
-                                    "audit: {} host(s), {} space(s)",
-                                    r.hosts.len(),
-                                    r.spaces.len()
-                                ),
-                                Err(e) => tracing::debug!("audit: {e}"),
+                        crate::survive::round("synchronization", || {
+                            if node.transfers_closed() {
+                                tracing::debug!("synchronization postponed: transfers suspended");
+                                return;
                             }
-                        }
+                            if let Err(e) = node.sync_now() {
+                                tracing::debug!("synchronization: {e}");
+                            }
+                            // Host audit: on the first round (once the data has been sent),
+                            // then at regular intervals.
+                            if !audit_every.is_zero()
+                                && last_audit.is_none_or(|at| at.elapsed() >= audit_every)
+                            {
+                                last_audit = Some(Instant::now());
+                                match node.audit_now(audit_sample) {
+                                    Ok(r) => tracing::info!(
+                                        "audit: {} host(s), {} space(s)",
+                                        r.hosts.len(),
+                                        r.spaces.len()
+                                    ),
+                                    Err(e) => tracing::debug!("audit: {e}"),
+                                }
+                            }
+                        });
                     }
                 })
                 .map_err(NodeError::Io)?;

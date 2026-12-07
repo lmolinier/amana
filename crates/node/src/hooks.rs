@@ -115,18 +115,34 @@ impl Node {
     }
 }
 
+/// Past this many events waiting for one batch, the detail is dropped: the batch becomes a single
+/// [`FileEvent::Changed`] ("look at everything"), which covers them all. A bulk import on a slow
+/// disk would otherwise queue one event per file while the hooks work on the first ones.
+const MAX_BATCH: usize = 10_000;
+
+/// The events of one burst, from the `first` to a quiet moment, without duplicates.
+fn gather(first: FileEvent, rx: &mpsc::Receiver<FileEvent>) -> Vec<FileEvent> {
+    let mut batch = vec![first];
+    let started = std::time::Instant::now();
+    while started.elapsed() < MAX_WAIT {
+        match rx.recv_timeout(QUIET) {
+            Ok(event) => batch.push(event),
+            Err(_) => break,
+        }
+        if batch.len() >= MAX_BATCH {
+            batch.clear();
+            batch.push(FileEvent::Changed);
+            while rx.try_recv().is_ok() {}
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    batch.retain(|e| seen.insert(e.clone()));
+    batch
+}
+
 fn run(node: Weak<Node>, rx: mpsc::Receiver<FileEvent>, hooks: Vec<Arc<dyn Hook>>) {
     while let Ok(first) = rx.recv() {
-        let mut batch = vec![first];
-        let started = std::time::Instant::now();
-        while started.elapsed() < MAX_WAIT {
-            match rx.recv_timeout(QUIET) {
-                Ok(event) => batch.push(event),
-                Err(_) => break,
-            }
-        }
-        let mut seen = std::collections::HashSet::new();
-        batch.retain(|e| seen.insert(e.clone()));
+        let batch = gather(first, &rx);
         let Some(node) = node.upgrade() else { return };
         for hook in &hooks {
             let result = panic::catch_unwind(AssertUnwindSafe(|| hook.handle(&node, &batch)));
@@ -134,5 +150,40 @@ fn run(node: Weak<Node>, rx: mpsc::Receiver<FileEvent>, hooks: Vec<Arc<dyn Hook>
                 tracing::warn!("hook {} failed", hook.name());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_huge_burst_becomes_one_look_at_everything() {
+        let (tx, rx) = mpsc::channel();
+        for i in 0..(3 * MAX_BATCH) {
+            tx.send(FileEvent::Added {
+                space: "s".into(),
+                path: format!("p{i}"),
+            })
+            .unwrap();
+        }
+        let first = rx.recv().unwrap();
+        let batch = gather(first, &rx);
+        assert!(batch.len() < MAX_BATCH, "{}", batch.len());
+        assert!(batch.contains(&FileEvent::Changed));
+    }
+
+    #[test]
+    fn a_small_burst_keeps_its_events_without_duplicates() {
+        let (tx, rx) = mpsc::channel();
+        let added = |p: &str| FileEvent::Added {
+            space: "s".into(),
+            path: p.into(),
+        };
+        for p in ["a", "b", "a"] {
+            tx.send(added(p)).unwrap();
+        }
+        let first = rx.recv().unwrap();
+        assert_eq!(gather(first, &rx), vec![added("a"), added("b")]);
     }
 }

@@ -14,9 +14,9 @@
 //! - **Garbage collection never deletes when in doubt.** If even one of our spaces cannot be
 //!   traversed locally, we give up without deleting anything.
 
-use amana_shared_kernel::LockExt;
+use amana_shared_kernel::{canonical, LockExt};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs,
     path::Path,
     sync::{
@@ -26,7 +26,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use amana_library::{ChunkingConfig, Library};
+use amana_library::{ChunkingConfig, HeadStore as _, Library, Space};
 use amana_storage::{ChunkId, ChunkStore};
 use amana_store_fs::private::write_atomic_private;
 use amana_store_fs::{ChunkInfo, FsChunkStore, Integrity, PackOptions, PackReport, StoreStats};
@@ -189,6 +189,9 @@ pub struct PackSummary {
     pub packs_written: usize,
     pub bytes_packed: u64,
     pub skipped_corrupt: usize,
+    /// Packs left alone because a chunk in them could not be read (tried again at the next pass).
+    #[serde(default)]
+    pub skipped_unreadable: usize,
     pub packs_compacted: usize,
     pub reclaimed_bytes: u64,
 }
@@ -199,6 +202,7 @@ impl PackSummary {
         self.packs_written += r.packs_written;
         self.bytes_packed += r.bytes_packed;
         self.skipped_corrupt += r.skipped_corrupt;
+        self.skipped_unreadable += r.skipped_unreadable;
         self.packs_compacted += r.packs_compacted;
         self.reclaimed_bytes += r.reclaimed_bytes;
     }
@@ -487,10 +491,23 @@ impl Node {
                     _ => None,
                 };
                 let infos: Vec<ChunkInfo> = match target {
-                    Target::Local => self.local_chunks.scan(),
-                    Target::Hosted(h) => h.chunks.scan(),
-                }
-                .unwrap_or_default();
+                    Target::Local => match self.local_chunks.scan() {
+                        Ok(infos) => infos,
+                        // An unreadable chunk store is not an empty one: a pass that went through
+                        // it would end having verified nothing and reset the cycle. It waits, and
+                        // starts this store again at the next round.
+                        Err(e) => {
+                            tracing::warn!(
+                                "scrub: the chunk store cannot be listed ({e}); waiting"
+                            );
+                            plan.next_target -= 1;
+                            result = Step::Paused;
+                            break 'work;
+                        }
+                    },
+                    // A host that does not answer is skipped: it is checked at a later pass.
+                    Target::Hosted(h) => h.chunks.scan().unwrap_or_default(),
+                };
                 let start = resume_here
                     .map(|c| infos.partition_point(|i| i.id <= c))
                     .unwrap_or(0);
@@ -611,7 +628,8 @@ impl Node {
                 Step::Finished => break,
                 Step::Paused => {
                     return Err(NodeError::Invalid(
-                        "background tasks are paused (amana limits set --disk …)".into(),
+                        "background tasks are paused (amana limits set --disk …), or the chunk store cannot be listed"
+                            .into(),
                     ))
                 }
                 Step::Stopped => break,
@@ -683,34 +701,49 @@ impl Node {
                         }
                         continue;
                     }
-                    let begun = node.maint.locked().scrub.in_progress;
-                    if !begun {
-                        node.scrub_begin();
+                    // A round that panics is cut short: the pass starts again, after a pause.
+                    let Some(step) = crate::survive::round("scrub", || {
+                        let begun = node.maint.locked().scrub.in_progress;
+                        if !begun {
+                            node.scrub_begin();
+                            plan = None;
+                        }
+                        node.scrub_step(
+                            plan.get_or_insert_with(|| node.scrub_plan()),
+                            STEP_CHUNKS,
+                            &stop,
+                        )
+                    }) else {
                         plan = None;
-                    }
-                    let step = node.scrub_step(
-                        plan.get_or_insert_with(|| node.scrub_plan()),
-                        STEP_CHUNKS,
-                        &stop,
-                    );
+                        drop(node);
+                        if matches!(
+                            rx.recv_timeout(idle),
+                            Err(mpsc::RecvTimeoutError::Disconnected)
+                        ) {
+                            break;
+                        }
+                        continue;
+                    };
                     match step {
                         Step::More => {}
                         Step::Finished => {
                             plan = None;
-                            node.scrub_finish();
-                            // The hooks look at everything again: what a failure or a crash
-                            // left undone (a thumbnail) is made up for, without a restart.
-                            node.emit(crate::hooks::FileEvent::Changed);
-                            // Grouping of small chunks (once the pass is finished).
-                            if let Err(e) = node.pack_now(false) {
-                                tracing::debug!("pack grouping: {e}");
-                            }
-                            // Retention and cache cap: applied after each pass.
-                            if node.retention_policy().is_active() {
-                                if let Err(e) = node.gc_now(GcOptions::default()) {
-                                    tracing::debug!("automatic garbage collection: {e}");
+                            crate::survive::round("after the scrub", || {
+                                node.scrub_finish();
+                                // The hooks look at everything again: what a failure or a crash
+                                // left undone (a thumbnail) is made up for, without a restart.
+                                node.emit(crate::hooks::FileEvent::Changed);
+                                // Grouping of small chunks (once the pass is finished).
+                                if let Err(e) = node.pack_now(false) {
+                                    tracing::debug!("pack grouping: {e}");
                                 }
-                            }
+                                // Retention and cache cap: applied after each pass.
+                                if node.retention_policy().is_active() {
+                                    if let Err(e) = node.gc_now(GcOptions::default()) {
+                                        tracing::debug!("automatic garbage collection: {e}");
+                                    }
+                                }
+                            });
                         }
                         Step::Paused => {
                             drop(node);
@@ -889,9 +922,17 @@ impl Node {
             Vec::new()
         };
 
-        let _writers = self.exclusive_guard();
+        // The chunks are listed before the writers are stopped, for the same reason as the hosts: a
+        // chunk written after the listing is not in it, so it cannot be taken for an orphan. The
+        // walk of the chunk store is the slow part on a network disk, and writers need not wait
+        // for it.
+        let now = SystemTime::now();
+        let all_local = self
+            .local_chunks
+            .scan()
+            .map_err(|e| NodeError::Corrupted(format!("chunk storage: {e}")))?;
+
         let me = self.identity.id();
-        let spaces: Vec<_> = self.state().spaces.values().cloned().collect();
         // Strictly local read: no network fallback during the computation.
         let local_library = Library::new(
             self.local_chunks.clone() as Arc<dyn ChunkStore>,
@@ -899,15 +940,47 @@ impl Node {
             self.clock.clone(),
             ChunkingConfig::default(),
         );
-        let mut referenced: HashSet<ChunkId> = HashSet::new();
-        let mut owned_referenced: HashSet<ChunkId> = HashSet::new();
-        for space in &spaces {
-            let owned = space.is_owned_by(&me);
-            let ids = if owned {
+        let references = |space: &Space| {
+            if space.is_owned_by(&me) {
                 self.retained_chunks(&local_library, space, false)
             } else {
                 // A space read on demand has an incomplete cache by nature.
                 local_library.reachable_chunks_lenient(space, true)
+            }
+        };
+        // What a space refers to, with what that depends on: its newest version, its keys, the
+        // retention. The same fingerprint later means the same answer.
+        let fingerprint = |space: &Space| {
+            let tip = self.heads.latest(&space.id()).ok()?.map(|h| h.hash());
+            let keys = canonical::encode(space).ok()?;
+            Some((tip, keys, self.retention_policy()))
+        };
+
+        // Walking the versions of every space is the long part. It is done first, while the
+        // writers still work; once they are held back, only the spaces that changed since are
+        // walked again. A space that cannot be walked is left for the pass under the guard, which
+        // is the one to report it.
+        let early: HashMap<_, _> = self
+            .state()
+            .spaces
+            .values()
+            .cloned()
+            .filter_map(|space| {
+                let print = fingerprint(&space)?;
+                let ids = references(&space).ok()?;
+                Some((space.id(), (print, ids)))
+            })
+            .collect();
+
+        let writers = self.exclusive_guard();
+        let spaces: Vec<_> = self.state().spaces.values().cloned().collect();
+        let mut referenced: HashSet<ChunkId> = HashSet::new();
+        let mut owned_referenced: HashSet<ChunkId> = HashSet::new();
+        for space in &spaces {
+            let owned = space.is_owned_by(&me);
+            let ids = match (early.get(&space.id()), fingerprint(space)) {
+                (Some((print, ids)), Some(now)) if *print == now => Ok(ids.clone()),
+                _ => references(space),
             }
             .map_err(|e| {
                 NodeError::Invalid(format!(
@@ -928,11 +1001,6 @@ impl Node {
             referenced: referenced.len(),
             ..GcReport::default()
         };
-        let now = SystemTime::now();
-        let all_local = self
-            .local_chunks
-            .scan()
-            .map_err(|e| NodeError::Corrupted(format!("chunk storage: {e}")))?;
         let old_enough = |info: &ChunkInfo| {
             info.modified
                 .and_then(|m| now.duration_since(m).ok())
@@ -981,31 +1049,36 @@ impl Node {
             }
         }
 
+        let mut to_drop = Vec::new();
         for (host, ids) in listings {
             let orphans: Vec<ChunkId> = ids
                 .iter()
                 .filter(|id| !owned_referenced.contains(id))
                 .copied()
                 .collect();
-            let mut entry = HostGc {
+            let entry = HostGc {
                 host: host.label,
                 listed: ids.len(),
                 orphans: orphans.len(),
                 dropped: 0,
                 error: host.error,
             };
-            if let (false, None, Some(peer), false) = (
-                options.dry_run,
-                &entry.error,
-                &host.peer,
-                orphans.is_empty(),
-            ) {
-                match self.drop_on_host(peer, &orphans) {
-                    Ok(n) => entry.dropped = n,
-                    Err(e) => entry.error = Some(e),
-                }
+            if let (false, None, Some(peer), false) =
+                (options.dry_run, &entry.error, host.peer, orphans.is_empty())
+            {
+                // The call to the host is a network call: it is made once the writers are let
+                // go. What the host holds is a copy, and the node sends it again if a write
+                // needs it in the meantime.
+                to_drop.push((report.hosts.len(), peer, orphans));
             }
             report.hosts.push(entry);
+        }
+        drop(writers);
+        for (at, peer, orphans) in to_drop {
+            match self.drop_on_host(&peer, &orphans) {
+                Ok(n) => report.hosts[at].dropped = n,
+                Err(e) => report.hosts[at].error = Some(e),
+            }
         }
 
         self.local_chunks.flush();
