@@ -139,12 +139,12 @@ fun Context.field(hint: String, value: String = "", multiline: Boolean = false) 
 
 fun Context.toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
 
-fun Context.askText(title: String, initial: String = "", ok: String = getString(R.string.dialog_ok), then: (String) -> Unit) {
-    val input = field("", initial).apply { setSelection(text.length) }
+fun Context.askText(title: String, initial: String = "", ok: String = getString(R.string.dialog_ok), hint: String = "", allowEmpty: Boolean = false, then: (String) -> Unit) {
+    val input = field(hint, initial).apply { setSelection(text.length) }
     val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(input) }
     AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
         .setTitle(title).setView(box).setNegativeButton(R.string.dialog_cancel, null)
-        .setPositiveButton(ok) { _, _ -> input.text.toString().trim().takeIf { it.isNotEmpty() }?.let(then) }
+        .setPositiveButton(ok) { _, _ -> input.text.toString().trim().takeIf { allowEmpty || it.isNotEmpty() }?.let(then) }
         .show()
 }
 

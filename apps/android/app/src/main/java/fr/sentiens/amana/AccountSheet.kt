@@ -106,7 +106,7 @@ class AccountSheet(private val act: MainActivity) {
         if (link.state == NodeLink.State.OK || link.state == NodeLink.State.SLOW) {
             box.addView(LinearLayout(act).apply {
                 setPadding(0, act.dp(12), 0, 0)
-                val way = if (link.way == "relay") R.string.link_relay else R.string.link_direct
+                val way = when (link.route) { NodeLink.RELAY -> R.string.link_relay; NodeLink.LOCAL -> R.string.link_local; else -> R.string.link_direct }
                 addView(tile(act.s(R.string.link_route), act.s(way), R.color.text), LinearLayout.LayoutParams(0, -2, 1f))
                 addView(tile(act.s(R.string.link_latency), if (link.rttMs >= 0) "${link.rttMs} ms" else "–", color),
                     LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(8) })

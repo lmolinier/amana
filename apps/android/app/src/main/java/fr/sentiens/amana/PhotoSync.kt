@@ -39,9 +39,25 @@ class PhotoSettings(private val context: Context, val account: String = Accounts
     var wifiOnly: Boolean
         get() = prefs.getBoolean("wifiOnly", true)
         set(v) = prefs.edit().putBoolean("wifiOnly", v).apply()
-    var videos: Boolean
-        get() = prefs.getBoolean("videos", true)
-        set(v) = prefs.edit().putBoolean("videos", v).apply()
+    var chargingOnly: Boolean
+        get() = prefs.getBoolean("chargingOnly", false)
+        set(v) = prefs.edit().putBoolean("chargingOnly", v).apply()
+    /** Whether the backup only runs when the node is on this network (at home). */
+    var homeOnly: Boolean
+        get() = prefs.getBoolean("homeOnly", false)
+        set(v) = prefs.edit().putBoolean("homeOnly", v).apply()
+    /** A folder of the space the pictures go into, under its root; empty for the root itself. */
+    var subfolder: String
+        get() = prefs.getString("subfolder", "") ?: ""
+        set(v) = prefs.edit().putString("subfolder", v.split('/').map { it.trim().trimStart('.') }.filter { it.isNotEmpty() }.joinToString("/")).apply()
+    /** How the date shapes the folders ([LAYOUTS]): by year then month by default. */
+    var layout: String
+        get() = prefs.getString("layout", null)?.takeIf { it in PhotoSync.LAYOUTS } ?: PhotoSync.LAYOUTS.first()
+        set(v) = prefs.edit().putString("layout", v).apply()
+    /** Whether each folder of the phone (Camera, Screenshots…) has its own folder on the node. */
+    var byFolder: Boolean
+        get() = prefs.getBoolean("byFolder", true)
+        set(v) = prefs.edit().putBoolean("byFolder", v).apply()
 
     /**
      * The folders (as the gallery shows them: "Camera", "Screenshots"…) the backup takes pictures
@@ -68,7 +84,7 @@ class PhotoSettings(private val context: Context, val account: String = Accounts
         val started = mark("images").first != 0L || mark("video").first != 0L
         if (started) { folders = null; return }
         // No camera folder yet (an empty gallery): nothing is settled, everything is taken until there is one.
-        PhotoSync.folders(context, false).firstOrNull { it.name.equals("Camera", ignoreCase = true) }?.let { folders = listOf(it.id to it.name) }
+        PhotoSync.folders(context).firstOrNull { it.name.equals("Camera", ignoreCase = true) }?.let { folders = listOf(it.id to it.name) }
     }
 
     /** The backup is paused until this time (epoch ms); [Long.MAX_VALUE] until it is resumed by hand; 0 when it is not. */
@@ -165,6 +181,7 @@ object PhotoSync {
     private fun constraints(s: PhotoSettings, anyNetwork: Boolean = false) = Constraints.Builder()
         .setRequiredNetworkType(if (s.wifiOnly && !anyNetwork) NetworkType.UNMETERED else NetworkType.CONNECTED)
         .setRequiresBatteryNotLow(true)
+        .setRequiresCharging(s.chargingOnly)
         .build()
 
     /** Applies the settings: a periodic pass, and a pass as soon as a new photo shows up. */
@@ -188,9 +205,10 @@ object PhotoSync {
         val builder = Constraints.Builder()
             .setRequiredNetworkType(if (s.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
+            .setRequiresCharging(s.chargingOnly)
             .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
             .setTriggerContentMaxDelay(2, TimeUnit.MINUTES)
-        if (s.videos) builder.addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+        builder.addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
         WorkManager.getInstance(c).enqueueUniqueWork(
             onNew(account), ExistingWorkPolicy.REPLACE,
             OneTimeWorkRequestBuilder<PhotoWorker>()
@@ -239,6 +257,41 @@ object PhotoSync {
     const val BLOCK_NETWORK = "network"
     const val BLOCK_WIFI = "wifi"
     const val BLOCK_BATTERY = "battery"
+    const val BLOCK_CHARGING = "charging"
+    const val BLOCK_HOME = "home"
+
+    /** How the date shapes the folders, by name: the date pattern each gives ("" for none). */
+    val LAYOUTS = listOf("year_month", "year_dash_month", "year", "none")
+    fun datePattern(layout: String): String = when (layout) {
+        "year_month" -> "yyyy/MM"; "year_dash_month" -> "yyyy-MM"; "year" -> "yyyy"; else -> ""
+    }
+
+    /** A recent picture or video of a folder, to show what it holds. */
+    class Sample(val id: Long, val video: Boolean, val uri: Uri)
+
+    /** The newest [n] files of a folder (pictures and videos together). */
+    fun samples(c: Context, folder: String, n: Int = 4): List<Sample> {
+        val found = ArrayList<Triple<Long, Boolean, Long>>() // date, video, id
+        try {
+            for ((video, base) in listOf(false to MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true to MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) {
+                c.contentResolver.query(
+                    base, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED),
+                    "${MediaStore.Images.Media.BUCKET_ID} = ?", arrayOf(folder), "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+                )?.use { cur -> var k = 0; while (k++ < n && cur.moveToNext()) found += Triple(cur.getLong(1), video, cur.getLong(0)) }
+            }
+        } catch (_: SecurityException) { return emptyList() }
+        return found.sortedByDescending { it.first }.take(n).map { (_, video, id) ->
+            Sample(id, video, android.content.ContentUris.withAppendedId(if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id))
+        }
+    }
+
+    /** A small picture of a sample, or null; off the main thread. */
+    @Suppress("DEPRECATION")
+    fun thumbnail(c: Context, sample: Sample, px: Int): android.graphics.Bitmap? = try {
+        if (android.os.Build.VERSION.SDK_INT >= 29) c.contentResolver.loadThumbnail(sample.uri, android.util.Size(px, px), null)
+        else if (sample.video) MediaStore.Video.Thumbnails.getThumbnail(c.contentResolver, sample.id, MediaStore.Video.Thumbnails.MINI_KIND, null)
+        else MediaStore.Images.Thumbnails.getThumbnail(c.contentResolver, sample.id, MediaStore.Images.Thumbnails.MINI_KIND, null)
+    } catch (_: Exception) { null }
     const val SCHEDULED = "scheduled"
     const val NEW_PHOTOS = "new photos"
     const val MANUAL = "manual"
@@ -258,11 +311,11 @@ object PhotoSync {
     class Folder(val id: String, val name: String, val count: Int)
 
     /** The folders of the phone, the largest first; empty without permission. */
-    fun folders(c: Context, withVideos: Boolean): List<Folder> {
+    fun folders(c: Context): List<Folder> {
         if (!hasPermission(c)) return emptyList()
         val names = LinkedHashMap<String, String>()
         val counts = HashMap<String, Int>()
-        val bases = listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI) + if (withVideos) listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI) else emptyList()
+        val bases = listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
         try {
             for (base in bases) {
                 c.contentResolver.query(base, arrayOf(MediaStore.Images.Media.BUCKET_ID, MediaStore.Images.Media.BUCKET_DISPLAY_NAME), null, null, null)?.use { cur ->
@@ -313,8 +366,7 @@ object PhotoSync {
         if (!hasPermission(c)) return null
         val s = PhotoSettings(c)
         return try {
-            val collections = listOf("images" to MediaStore.Images.Media.EXTERNAL_CONTENT_URI) +
-                if (s.videos) listOf("video" to MediaStore.Video.Media.EXTERNAL_CONTENT_URI) else emptyList()
+            val collections = listOf("images" to MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "video" to MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
             var total = 0
             var waiting = 0
             for ((name, base) in collections) {
@@ -335,7 +387,13 @@ object PhotoSync {
         val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
         if (caps == null || !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) return BLOCK_NETWORK
         if (PhotoSettings(c).wifiOnly && !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return BLOCK_WIFI
+        val link = NodeLink.status
+        if (PhotoSettings(c).homeOnly && (link.state == NodeLink.State.OK || link.state == NodeLink.State.SLOW) && link.route != NodeLink.LOCAL) return BLOCK_HOME
         val battery = c.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
+        if (PhotoSettings(c).chargingOnly && battery != null) {
+            val status = battery.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+            if (status != android.os.BatteryManager.BATTERY_STATUS_CHARGING && status != android.os.BatteryManager.BATTERY_STATUS_FULL) return BLOCK_CHARGING
+        }
         if (battery != null) {
             val level = battery.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
             val scale = battery.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1)
@@ -497,11 +555,17 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             publish(force = true)
             val node = Config.connect(context, acct)
             this.node = node
+            if (settings.homeOnly && !atHome(node, acct)) {
+                // Not on the node's network: nothing is sent; the next pass looks again.
+                outcome = SyncRun.WAITING; message = context.s(R.string.backup_wait_home)
+                settings.last = PhotoSettings.Last(System.currentTimeMillis(), outcome, message, 0)
+                return Result.success()
+            }
             ensureSpace(node, settings.space)
             stage = SyncProgress.State.LISTING
             publish(force = true)
             val images = PhotoSync.query(context, settings, "images", MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-            val videos = if (settings.videos) PhotoSync.query(context, settings, "video", MediaStore.Video.Media.EXTERNAL_CONTENT_URI) else emptyList()
+            val videos = PhotoSync.query(context, settings, "video", MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
             total = images.size + videos.size
             totalBytes = (images + videos).sumOf { it.size }
             stage = SyncProgress.State.UPLOADING
@@ -546,6 +610,17 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         }
     }
 
+    /** Whether the node is reached on its own network: the connection may begin through the relay, so give it a few seconds. */
+    private fun atHome(node: AmanaClient, acct: Account): Boolean {
+        node.spaces() // opens the connection
+        repeat(8) {
+            if (node.paths().any { it.selected && NodeLink.routeOf(context, acct.ticket, it.kind, it.addr) == NodeLink.LOCAL }) return true
+            if (isStopped) return false
+            Thread.sleep(1000)
+        }
+        return false
+    }
+
     private fun ensureSpace(node: AmanaClient, name: String) {
         if (node.spaces().none { it.name == name }) node.createSpace(name)
     }
@@ -557,7 +632,8 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
      */
     private fun upload(node: AmanaClient, settings: PhotoSettings, collection: String, items: List<Item>) {
         val known = HashMap<String, MutableMap<String, Long>>() // folder -> name -> size, listed once per pass
-        val month = SimpleDateFormat("yyyy/MM", Locale.US).apply { timeZone = TimeZone.getDefault() }
+        val dated = PhotoSync.datePattern(settings.layout).takeIf { it.isNotEmpty() }?.let { SimpleDateFormat(it, Locale.US).apply { timeZone = TimeZone.getDefault() } }
+        val under = settings.subfolder.split('/').filter { it.isNotEmpty() }.map { clean(it) }
         val lock = Any()
         val finished = BooleanArray(items.size)
         var mark = 0
@@ -612,8 +688,9 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         try {
             for ((i, item) in items.withIndex()) {
                 if (isStopped || settings.paused || synchronized(lock) { failure != null }) break
-                val folder = "${clean(item.album)}/${month.format(Date(item.taken))}"
-                synchronized(lock) { current = "$folder/${clean(item.name)}"; publish() }
+                val folder = (under + listOfNotNull(clean(item.album).takeIf { settings.byFolder }, dated?.format(Date(item.taken)))).joinToString("/")
+                val at = { name: String -> if (folder.isEmpty()) name else "$folder/$name" }
+                synchronized(lock) { current = at(clean(item.name)); publish() }
                 val there = known.getOrPut(folder) { listing(node, settings.space, folder).toMutableMap() }
                 var name = clean(item.name)
                 val existing = there[name]
@@ -623,7 +700,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                 }
                 if (existing != null) name = name.substringBeforeLast('.') + "_${item.id}" + name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
                 there[name] = item.size // a later file of the same name must not take this one's place
-                val path = "$folder/$name"
+                val path = at(name)
                 synchronized(lock) {
                     current = path
                     if (samples.isEmpty()) samples.addLast(System.currentTimeMillis() to sent()) // the speed counts from the first upload

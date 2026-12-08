@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+## 0.9.5 — 2026-12-08
+
+#### Changed
+
+- **Android: the backup settings are fuller and visual**: two tiles on top for how it travels
+  (mobile data or Wi-Fi only, with their pictograms; only while charging or on battery too), then
+  one compact card for where it goes (space, optional subfolder, the phone's folder, the date
+  layout, as chips, with an example path), then the phone's folders at the foot of the same page,
+  one card each with a few of its pictures and videos and a cloud (backed up) or crossed cloud
+  (left out) to tap. Videos are always included: their switch is gone.
+- **Android: the backup can run only at home**: a third tile, "Home", holds the backup until the
+  phone is on the node's own network. The app tells the home network from the Internet by
+  comparing the phone's Wi-Fi subnet with the private addresses in the node's ticket (a node
+  reached at its public address through the router still counts as home). The account sheet and
+  the link line now say "home network", "direct, Internet" or "relay".
+
 ## 0.9.4 — 2026-12-08
 
 #### Changed

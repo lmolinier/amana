@@ -20,7 +20,59 @@ object NodeLink {
         /** `direct` or `relay` (empty when not known), and the round trip in milliseconds (-1 when not known). */
         val way: String = "",
         val rttMs: Long = -1,
+        /** [LOCAL] (the node is on this network), [INTERNET] (direct, across the Internet), [RELAY] or empty (not known). */
+        val route: String = "",
     )
+
+    const val LOCAL = "local"
+    const val INTERNET = "internet"
+    const val RELAY = "relay"
+
+    /**
+     * Where a path leads: the node's own network when it is reached directly at a private address
+     * (home, office), the Internet when it is reached directly at a public one (the NAT was
+     * punched), or through the relay.
+     */
+    fun routeOf(c: Context, ticket: String?, kind: String?, addr: String?): String {
+        if (kind == "relay") return RELAY
+        if (kind != "direct" || addr.isNullOrEmpty()) return ""
+        val host = addr.substringBeforeLast(':').removePrefix("[").removeSuffix("]").substringBefore('%')
+        val ip = try { java.net.InetAddress.getByName(host) } catch (_: Exception) { return INTERNET }
+        if (isPrivate(ip)) return LOCAL
+        // The phone may reach the node's public address (the router loops it back) while sitting on
+        // the node's own network: the ticket's private addresses say where the node lives.
+        return if (ticket != null && onNodeNetwork(c, ticket)) LOCAL else INTERNET
+    }
+
+    private fun isPrivate(ip: java.net.InetAddress): Boolean {
+        val ula = ip.address.size == 16 && (ip.address[0].toInt() and 0xFE) == 0xFC // fc00::/7
+        return ip.isSiteLocalAddress || ip.isLinkLocalAddress || ip.isLoopbackAddress || ula
+    }
+
+    private val ticketAddresses = java.util.concurrent.ConcurrentHashMap<String, List<java.net.InetAddress>>()
+
+    /** Whether the phone's Wi-Fi or Ethernet network holds one of the private addresses the node announces. */
+    fun onNodeNetwork(c: Context, ticket: String): Boolean {
+        val theirs = ticketAddresses.getOrPut(ticket) {
+            uniffi.amana_ffi.ticketAddresses(ticket).mapNotNull { runCatching { java.net.InetAddress.getByName(it) }.getOrNull() }.filter { isPrivate(it) }
+        }
+        if (theirs.isEmpty()) return false
+        val cm = c.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val net = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(net) ?: return false
+        if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) && !caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) return false
+        val mine = cm.getLinkProperties(net)?.linkAddresses ?: return false
+        return theirs.any { t -> mine.any { m -> sameSubnet(m.address.address, t.address, m.prefixLength) } }
+    }
+
+    private fun sameSubnet(a: ByteArray, b: ByteArray, prefix: Int): Boolean {
+        if (a.size != b.size) return false
+        for (i in 0 until prefix / 8) if (a[i] != b[i]) return false
+        val rest = prefix % 8
+        if (rest == 0) return true
+        val mask = (0xFF shl (8 - rest)) and 0xFF
+        return (a[prefix / 8].toInt() and mask) == (b[prefix / 8].toInt() and mask)
+    }
 
     @Volatile var status = Status(State.CHECKING, "")
         private set
@@ -75,10 +127,11 @@ object NodeLink {
             if (account != Accounts.activeId(c)) { check(); return@async }
             r.onSuccess { (ms, paths) ->
                 val used = paths.firstOrNull { it.selected } ?: paths.firstOrNull()
-                val way = when (used?.kind) { "relay" -> c.s(R.string.backup_via_relay); "direct" -> c.s(R.string.backup_via_direct); else -> "" }
+                val route = routeOf(c, Config.loadTicket(c), used?.kind, used?.addr)
+                val way = when (route) { RELAY -> c.s(R.string.backup_via_relay); LOCAL -> c.s(R.string.backup_via_local); INTERNET -> c.s(R.string.backup_via_direct); else -> "" }
                 val rtt = used?.rttMs?.takeIf { it > 0uL }?.toLong() ?: ms
                 val detail = c.s(R.string.backup_connected) + listOf(way, "$rtt ms").filter { it.isNotEmpty() }.joinToString(" · ", " · ")
-                set(Status(if (ms > SLOW_MS) State.SLOW else State.OK, detail, used?.kind.orEmpty(), rtt))
+                set(Status(if (ms > SLOW_MS) State.SLOW else State.OK, detail, used?.kind.orEmpty(), rtt, route))
             }.onFailure {
                 set(Status(State.DOWN, c.s(R.string.backup_cannot_reach, BackupText.explain(c, Node.message(it), PhotoSettings(c, account).space))))
             }

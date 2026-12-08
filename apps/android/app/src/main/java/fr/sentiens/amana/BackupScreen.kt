@@ -4,6 +4,7 @@ import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -36,7 +37,12 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private fun showConfig(open: Boolean) {
         configPage.visibility = if (open) View.VISIBLE else View.GONE
         main.visibility = if (open) View.GONE else View.VISIBLE
-        if (open) configPage.scrollTo(0, 0)
+        if (open) { configPage.scrollTo(0, 0); drawFolders() }
+        else if (foldersDirty) { // what was ticked takes effect now
+            foldersDirty = false
+            count()
+            if (settings.enabled && PhotoSync.hasPermission(ctx)) PhotoSync.runNow(ctx)
+        }
         drawStatus()
     }
 
@@ -78,11 +84,54 @@ class BackupScreen(act: MainActivity) : Screen(act) {
 
     // --- What it does ---
     private val enabled = Switch(ctx).apply { text = ctx.s(R.string.backup_switch_enabled); setTextColor(ctx.col(R.color.text)); textSize = 15f }
-    private val destination = ctx.muted("", 14f)
-    private val mobileNote = ctx.muted("", 13f).apply { setPadding(0, 0, 0, ctx.dp(8)) }
-    private val mobile = Switch(ctx).apply { text = ctx.s(R.string.backup_switch_mobile); setTextColor(ctx.col(R.color.text)); textSize = 15f }
-    private val foldersText = ctx.muted("", 14f)
-    private val videos = Switch(ctx).apply { text = ctx.s(R.string.backup_switch_videos); setTextColor(ctx.col(R.color.text)); textSize = 15f }
+    private var foldersDirty = false
+    private val exampleText = ctx.muted("", 12f).apply { setPadding(ctx.dp(2), ctx.dp(8), 0, 0) }
+    /** Where the pictures go, as a row of chips to tap: the space, a subfolder, the phone's folder, the date. */
+    private val pathBox = FrameLayout(ctx)
+    /** One card per folder of the phone, at the foot of the page. */
+    private val foldersBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+
+    /** A square, visual switch: a pictogram, what it is, and how it is set. */
+    private class Tile(val box: LinearLayout, val icon: ImageView, val title: TextView, val state: TextView)
+    private fun tile(onClick: () -> Unit): Tile {
+        val icon = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_INSIDE }
+        val title = ctx.text("", 15f, display = true)
+        val state = ctx.muted("", 12f)
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dp(12), ctx.dp(14), ctx.dp(12), ctx.dp(14))
+            addView(icon, LinearLayout.LayoutParams(ctx.dp(30), ctx.dp(30)))
+            addView(title.apply { setPadding(0, ctx.dp(10), 0, 0) })
+            addView(state)
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+        return Tile(box, icon, title, state)
+    }
+    private fun paint(t: Tile, on: Boolean, icon: Int, title: String, state: String) {
+        t.icon.setImageResource(icon)
+        t.icon.setColorFilter(ctx.col(if (on) R.color.accent else R.color.muted))
+        t.title.text = title
+        t.state.text = state
+        t.box.background = ctx.shape(ctx.col(if (on) R.color.accent_soft else R.color.panel), 16, ctx.col(if (on) R.color.accent else R.color.line))
+    }
+    private val mobileTile = tile {
+        settings.wifiOnly = !settings.wifiOnly; PhotoSync.apply(ctx); count(); drawTiles()
+    }
+    private val chargingTile = tile {
+        settings.chargingOnly = !settings.chargingOnly; PhotoSync.apply(ctx); count(); drawTiles()
+    }
+    private val homeTile = tile {
+        settings.homeOnly = !settings.homeOnly; PhotoSync.apply(ctx); count(); drawTiles()
+    }
+    private fun drawTiles() {
+        val home = settings.homeOnly
+        paint(homeTile, home, if (home) R.drawable.ic_home else R.drawable.ic_public, ctx.s(R.string.backup_tile_home), ctx.s(if (home) R.string.backup_tile_home_on else R.string.backup_tile_home_off))
+        val mobile = !settings.wifiOnly
+        paint(mobileTile, mobile, if (mobile) R.drawable.ic_signal else R.drawable.ic_wifi, ctx.s(R.string.backup_tile_mobile), ctx.s(if (mobile) R.string.backup_tile_mobile_on else R.string.backup_tile_mobile_off))
+        val charging = settings.chargingOnly
+        paint(chargingTile, charging, if (charging) R.drawable.ic_battery_charging else R.drawable.ic_battery, ctx.s(R.string.backup_tile_charging), ctx.s(if (charging) R.string.backup_tile_charging_on else R.string.backup_tile_charging_off))
+    }
     private var loading = false
 
     // --- What is there ---
@@ -134,23 +183,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         column.addView(ctx.card(head, bar.apply { setPadding(0, ctx.dp(14), 0, 0) }, barText, statusCurrent, actions), gap())
 
 
-        // The settings card.
-        val spaceRow = row(
-            LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(ctx.text(ctx.s(R.string.backup_to), 15f))
-                addView(destination)
-            }.also { it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
-            ctx.pill(ctx.s(R.string.backup_change)) { chooseSpace() },
-        ).apply { setPadding(0, ctx.dp(12), 0, ctx.dp(12)) }
-        val foldersRow = row(
-            LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(ctx.text(ctx.s(R.string.backup_folders), 15f))
-                addView(foldersText)
-            }.also { it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
-            ctx.pill(ctx.s(R.string.backup_change)) { chooseFolders() },
-        ).apply { setPadding(0, ctx.dp(12), 0, ctx.dp(12)) }
+        // The settings page: how it travels, where it goes, then what it takes.
         enabled.setOnCheckedChangeListener { _, on ->
             if (loading) return@setOnCheckedChangeListener
             if (on && !PhotoSync.hasPermission(ctx)) ctx.requestPhotoAccess()
@@ -159,25 +192,29 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             if (on && PhotoSync.hasPermission(ctx)) PhotoSync.runNow(ctx)
             drawStatus()
         }
-        mobile.setOnCheckedChangeListener { _, on ->
-            mobileNote.text = if (on) ctx.s(R.string.backup_mobile_on) else ctx.s(R.string.backup_mobile_off)
-            if (!loading) { settings.wifiOnly = !on; PhotoSync.apply(ctx); count() }
-        }
-        videos.setOnCheckedChangeListener { _, on -> if (!loading) { settings.videos = on; PhotoSync.apply(ctx); count() } }
         configColumn.addView(
             row(
                 ctx.iconButton(R.drawable.ic_back) { showConfig(false) }.also { it.layoutParams = LinearLayout.LayoutParams(ctx.dp(36), ctx.dp(36)) },
                 ctx.heading(ctx.s(R.string.backup_settings_title)).apply { setPadding(ctx.dp(10), 0, 0, 0) },
             ).apply { setPadding(ctx.dp(4), 0, 0, ctx.dp(4)) },
         )
+        configColumn.addView(ctx.card(enabled.apply { setPadding(0, ctx.dp(2), 0, ctx.dp(2)) }), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(6); bottomMargin = ctx.dp(12) })
+        configColumn.addView(
+            row(
+                mobileTile.box.also { it.layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = ctx.dp(4) } },
+                chargingTile.box.also { it.layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = ctx.dp(4); rightMargin = ctx.dp(4) } },
+                homeTile.box.also { it.layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = ctx.dp(4) } },
+            ).apply { gravity = Gravity.TOP },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(6) },
+        )
         configColumn.addView(ctx.card(
-            enabled.apply { setPadding(0, ctx.dp(4), 0, ctx.dp(8)) },
-            divider(), spaceRow, divider(), foldersRow, divider(),
-            mobile.apply { setPadding(0, ctx.dp(12), 0, ctx.dp(4)) },
-            mobileNote,
-            divider(),
-            videos.apply { setPadding(0, ctx.dp(12), 0, ctx.dp(4)) },
+            ctx.text(ctx.s(R.string.backup_to), 15f).apply { setPadding(0, 0, 0, ctx.dp(8)) },
+            pathBox,
+            exampleText,
         ), gap())
+        configColumn.addView(ctx.heading(ctx.s(R.string.backup_folders_title)).apply { textSize = 20f; setPadding(ctx.dp(4), ctx.dp(22), 0, ctx.dp(2)) })
+        configColumn.addView(note(ctx.s(R.string.backup_folders_hint)).apply { setPadding(ctx.dp(4), 0, ctx.dp(4), ctx.dp(4)) })
+        configColumn.addView(foldersBox)
 
         // The files that are on the node.
         recentCard.addView(title(ctx.s(R.string.backup_recent_title)))
@@ -204,12 +241,9 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         SyncProgress.listen(listener)
         loading = true
         enabled.isChecked = settings.enabled
-        mobile.isChecked = !settings.wifiOnly
-        mobileNote.text = if (mobile.isChecked) ctx.s(R.string.backup_mobile_on) else ctx.s(R.string.backup_mobile_off)
-        videos.isChecked = settings.videos
         loading = false
-        destination.text = ctx.s(R.string.backup_space_label, settings.space)
-        drawFolders()
+        drawTiles()
+        drawLayout()
         drawStatus(); drawHistory(); count(); drawRecent()
     }
 
@@ -276,44 +310,137 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     fun permissionAnswered() {
         if (PhotoSync.hasPermission(ctx)) { PhotoSync.apply(ctx); if (settings.enabled) PhotoSync.runNow(ctx) }
         drawStatus(); count()
+        if (configPage.visibility == View.VISIBLE) drawFolders()
     }
 
-    private fun drawFolders() {
-        val chosen = settings.folders
-        foldersText.text = when {
-            chosen == null -> ctx.s(R.string.backup_folders_all)
-            chosen.isEmpty() -> ctx.s(R.string.backup_folders_none)
-            else -> chosen.joinToString(", ") { it.second }
-        }
-    }
+    private fun layoutName(key: String) = ctx.s(when (key) {
+        "year_month" -> R.string.backup_layout_year_month
+        "year_dash_month" -> R.string.backup_layout_year_dash_month
+        "year" -> R.string.backup_layout_year
+        else -> R.string.backup_layout_none
+    })
 
-    /** Which folders of the phone are saved: a list with a box each; "all" when none is narrowed down. */
-    private fun chooseFolders() {
-        if (!PhotoSync.hasPermission(ctx)) { ctx.requestPhotoAccess(); return }
-        thread {
-            val found = PhotoSync.folders(ctx, settings.videos)
-            ctx.runOnUiThread {
-                if (found.isEmpty()) { ctx.toast(ctx.s(R.string.backup_folders_empty)); return@runOnUiThread }
-                val before = settings.folders
-                val ticked = BooleanArray(found.size) { i -> before == null || before.any { it.first == found[i].id } }
-                android.app.AlertDialog.Builder(ctx, R.style.Theme_Amana_Dialog)
-                    .setTitle(ctx.s(R.string.backup_folders))
-                    .setMultiChoiceItems(found.map { "${it.name}  (${it.count})" }.toTypedArray(), ticked) { _, i, on -> ticked[i] = on }
-                    .setPositiveButton(android.R.string.ok) { _, _ ->
-                        val chosen = found.filterIndexed { i, _ -> ticked[i] }
-                        // Every folder ticked is the same as no choice: new folders are taken too.
-                        settings.folders = if (chosen.size == found.size) null else chosen.map { it.id to it.name }
-                        // The progress mark is past what a newly ticked folder holds: look at everything again
-                        // (what the node has is skipped).
-                        settings.resetProgress()
-                        PhotoSync.apply(ctx)
-                        drawFolders(); count()
-                        if (settings.enabled && PhotoSync.hasPermission(ctx)) PhotoSync.runNow(ctx)
-                    }
-                    .setNegativeButton(R.string.dialog_cancel, null)
-                    .show()
+    /** The path as chips to tap, and an example of where a picture goes. */
+    private fun drawLayout() {
+        val s = settings
+        val date = PhotoSync.datePattern(s.layout).takeIf { it.isNotEmpty() }?.let { SimpleDateFormat(it, Locale.US).format(Date()) }
+        val tap = { i: Int ->
+            when (i) {
+                0 -> chooseSpace()
+                1 -> ctx.askText(ctx.s(R.string.backup_subfolder), s.subfolder, hint = ctx.s(R.string.backup_subfolder_hint), allowEmpty = true) { settings.subfolder = it; drawLayout() }
+                2 -> { settings.byFolder = !settings.byFolder; drawLayout() }
+                else -> ctx.menu(ctx.s(R.string.backup_layout), PhotoSync.LAYOUTS.map { key ->
+                    (layoutName(key) + if (key == settings.layout) "  ✓" else "") to { settings.layout = key; drawLayout() }
+                })
             }
         }
+        // The path, on one line like an address bar: space / subfolder / phone folder / date. What is
+        // switched off (or still empty) is dimmed and struck; each part opens its own choice.
+        val parts = listOf(
+            Triple(s.space, true, false),
+            Triple(s.subfolder.ifEmpty { "+" }, s.subfolder.isNotEmpty(), s.subfolder.isEmpty()),
+            Triple("Camera", s.byFolder, !s.byFolder),
+            Triple(date ?: "2026/12", date != null, date == null),
+        )
+        val bar = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.dp(8), ctx.dp(4), ctx.dp(8), ctx.dp(4)) }
+        bar.addView(ctx.icon(R.drawable.ic_folder, R.color.accent, 20), LinearLayout.LayoutParams(ctx.dp(20), ctx.dp(20)).apply { rightMargin = ctx.dp(4) })
+        parts.forEachIndexed { i, (label, on, off) ->
+            if (i > 0) bar.addView(ctx.muted("/", 15f))
+            bar.addView(ctx.text(label, 15f).apply {
+                setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8))
+                setTextColor(ctx.col(if (on) R.color.text else R.color.muted))
+                if (off && i != 1) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+                if (i == 0) typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+                isClickable = true
+                setOnClickListener { tap(i) }
+            })
+        }
+        val scroller = HorizontalScrollView(ctx).apply {
+            isHorizontalScrollBarEnabled = false
+            background = ctx.shape(ctx.col(R.color.panel2), 12)
+            addView(bar)
+        }
+        pathBox.removeAllViews()
+        pathBox.addView(scroller)
+        exampleText.text = ctx.s(R.string.backup_path_hint)
+    }
+
+    private var foldersGeneration = 0
+
+    /** One card per folder of the phone: a few of its pictures, how many files, and a cloud to back it up or not. */
+    private fun drawFolders() {
+        val mine = ++foldersGeneration
+        foldersBox.removeAllViews()
+        if (!PhotoSync.hasPermission(ctx)) {
+            foldersBox.addView(ctx.pill(ctx.s(R.string.backup_folders_grant), primary = true) { ctx.requestPhotoAccess() }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = ctx.dp(8) })
+            return
+        }
+        val wait = ctx.loadingView().apply { layoutParams = LinearLayout.LayoutParams(-1, ctx.dp(120)) }
+        foldersBox.addView(wait)
+        thread {
+            val found = PhotoSync.folders(ctx)
+            ctx.runOnUiThread {
+                if (mine != foldersGeneration) return@runOnUiThread
+                foldersBox.removeView(wait)
+                if (found.isEmpty()) { foldersBox.addView(ctx.muted(ctx.s(R.string.backup_folders_empty), 14f).apply { setPadding(ctx.dp(4), ctx.dp(8), 0, 0) }); return@runOnUiThread }
+                val chosen = settings.folders
+                val on = found.filter { f -> chosen == null || chosen.any { it.first == f.id } }.map { it.id }.toMutableSet()
+                for (folder in found) foldersBox.addView(folderCard(folder, on, found, mine), gap())
+            }
+        }
+    }
+
+    private fun folderCard(folder: PhotoSync.Folder, on: MutableSet<String>, all: List<PhotoSync.Folder>, generation: Int): View {
+        val cloud = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_INSIDE; setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8)) }
+        val state = ctx.muted("", 13f)
+        val strip = LinearLayout(ctx).apply { setPadding(0, ctx.dp(10), 0, 0) }
+        // Four squares side by side, whatever the folder holds.
+        val cell = (ctx.resources.displayMetrics.widthPixels - ctx.dp(32 + 36 + 18)) / 4
+        val card = ctx.card(
+            row(
+                LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(ctx.text(folder.name, 16f, display = true))
+                    addView(state)
+                }.also { it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
+                cloud.also { it.layoutParams = LinearLayout.LayoutParams(ctx.dp(44), ctx.dp(44)) },
+            ),
+            strip,
+        )
+        fun draw() {
+            val yes = folder.id in on
+            cloud.setImageResource(if (yes) R.drawable.ic_cloud else R.drawable.ic_cloud_off)
+            cloud.setColorFilter(ctx.col(if (yes) R.color.accent else R.color.muted))
+            cloud.background = ctx.shape(ctx.col(if (yes) R.color.accent_soft else R.color.panel2), 22)
+            state.text = ctx.resources.getQuantityString(R.plurals.backup_folder_files, folder.count, folder.count) + " · " + ctx.s(if (yes) R.string.backup_folder_on else R.string.backup_folder_off)
+            strip.alpha = if (yes) 1f else 0.4f
+        }
+        draw()
+        card.setOnClickListener {
+            if (folder.id in on) on.remove(folder.id) else on.add(folder.id)
+            // Every folder ticked is the same as no choice: folders that appear later are taken too.
+            settings.folders = if (on.size == all.size) null else all.filter { it.id in on }.map { it.id to it.name }
+            settings.resetProgress() // the mark is past what a newly ticked folder holds
+            PhotoSync.apply(ctx)
+            foldersDirty = true
+            draw()
+        }
+        thread {
+            val samples = PhotoSync.samples(ctx, folder.id)
+            for (sample in samples) {
+                val bitmap = PhotoSync.thumbnail(ctx, sample, 240)
+                ctx.runOnUiThread {
+                    if (generation != foldersGeneration) return@runOnUiThread
+                    strip.addView(FrameLayout(ctx).apply {
+                        background = ctx.shape(ctx.col(R.color.panel2), 8)
+                        clipToOutline = true
+                        addView(ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setImageBitmap(bitmap) }, FrameLayout.LayoutParams(-1, -1))
+                        if (sample.video) addView(ctx.icon(R.drawable.ic_play, R.color.accent_on, 20), FrameLayout.LayoutParams(ctx.dp(20), ctx.dp(20), Gravity.CENTER))
+                    }, LinearLayout.LayoutParams(cell, cell).apply { rightMargin = ctx.dp(6) })
+                }
+            }
+        }
+        return card
     }
 
     private fun chooseSpace() {
@@ -324,7 +451,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
                 ctx.menu(ctx.s(R.string.backup_to), mine.map { name ->
                     (if (name == settings.space) "$name  ✓" else name) to {
                         settings.space = name
-                        destination.text = ctx.s(R.string.backup_space_label, name)
+                        drawLayout()
                         drawStatus()
                     }
                 })
@@ -432,8 +559,8 @@ class BackupScreen(act: MainActivity) : Screen(act) {
                 buttons(ctx.s(R.string.backup_try_again) to { startNow() }, ctx.s(R.string.backup_details) to { SyncLog.runs(ctx).firstOrNull()?.let { details(it) } ?: ctx.toast(ctx.s(R.string.backup_nothing_to_show)) })
             }
             pending > 0 && snap?.blocker != null -> {
-                show(R.drawable.ic_info, R.color.accent, R.color.saffron_soft, ctx.s(when (snap.blocker) { PhotoSync.BLOCK_WIFI -> R.string.backup_wait_wifi; PhotoSync.BLOCK_BATTERY -> R.string.backup_wait_battery; else -> R.string.backup_wait_network }),
-                    leftText + ctx.s(when (snap.blocker) { PhotoSync.BLOCK_WIFI -> R.string.backup_wait_wifi_detail; PhotoSync.BLOCK_BATTERY -> R.string.backup_wait_battery_detail; else -> R.string.backup_wait_network_detail }))
+                show(R.drawable.ic_info, R.color.accent, R.color.saffron_soft, ctx.s(when (snap.blocker) { PhotoSync.BLOCK_WIFI -> R.string.backup_wait_wifi; PhotoSync.BLOCK_BATTERY -> R.string.backup_wait_battery; PhotoSync.BLOCK_CHARGING -> R.string.backup_wait_charging; PhotoSync.BLOCK_HOME -> R.string.backup_wait_home; else -> R.string.backup_wait_network }),
+                    leftText + ctx.s(when (snap.blocker) { PhotoSync.BLOCK_WIFI -> R.string.backup_wait_wifi_detail; PhotoSync.BLOCK_BATTERY -> R.string.backup_wait_battery_detail; PhotoSync.BLOCK_CHARGING -> R.string.backup_wait_charging_detail; PhotoSync.BLOCK_HOME -> R.string.backup_wait_home_detail; else -> R.string.backup_wait_network_detail }))
                 if (snap.blocker == PhotoSync.BLOCK_WIFI) buttons(ctx.s(R.string.backup_use_mobile_once) to { startNow(anyNetwork = true) })
                 else buttons()
             }

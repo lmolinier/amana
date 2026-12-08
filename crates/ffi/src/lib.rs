@@ -320,6 +320,16 @@ fn path_report(p: amana_client::PathInfo) -> PathReport {
     }
 }
 
+/// The IP addresses a node's ticket announces (its own network addresses, private and public),
+/// without connecting: the app compares them with the network the phone is on to tell whether the
+/// node is at home. Empty when the ticket cannot be read.
+#[uniffi::export]
+pub fn ticket_addresses(ticket: String) -> Vec<String> {
+    amana_client::decode_ticket(&ticket)
+        .map(|node| node.ip_addrs().map(|a| a.ip().to_string()).collect())
+        .unwrap_or_default()
+}
+
 /// Tries to reach the node and says what happened, instead of failing: the ticket's addresses,
 /// the relay used and how it answered, the path taken. Never raises: an unreachable node is the
 /// very thing it is there to explain.

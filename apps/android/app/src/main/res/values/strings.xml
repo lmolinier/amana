@@ -119,7 +119,8 @@
     <string name="action_details">Details</string>
     <string name="link_route">Route</string>
     <string name="link_latency">Latency</string>
-    <string name="link_direct">Direct</string>
+    <string name="link_direct">Direct, Internet</string>
+    <string name="link_local">Home network</string>
     <string name="link_relay">Relay</string>
     <string name="link_cannot_reach">Cannot reach your node</string>
     <string name="sheet_backup_title">Photo backup</string>
