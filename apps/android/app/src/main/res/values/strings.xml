@@ -117,4 +117,18 @@
     <string name="action_add_to_album">Add to an album</string>
     <string name="action_delete">Delete</string>
     <string name="action_details">Details</string>
+    <string name="link_route">Route</string>
+    <string name="link_latency">Latency</string>
+    <string name="link_direct">Direct</string>
+    <string name="link_relay">Relay</string>
+    <string name="link_cannot_reach">Cannot reach your node</string>
+    <string name="sheet_backup_title">Photo backup</string>
+    <string name="sheet_backup_off">Off</string>
+    <string name="sheet_backup_paused">Paused</string>
+    <string name="sheet_backup_never">Nothing backed up yet</string>
+    <string name="sheet_backup_up_to_date">Up to date · %1$s</string>
+    <string name="sheet_backup_waiting">Waiting for the node · %1$s</string>
+    <string name="sheet_backup_failed">Last pass failed · %1$s</string>
+    <string name="sheet_backup_stopped">Stopped · %1$s</string>
+    <string name="sheet_backup_running">Backing up</string>
 </resources>

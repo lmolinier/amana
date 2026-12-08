@@ -13,7 +13,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 object NodeLink {
     enum class State { CHECKING, OK, SLOW, DOWN }
 
-    class Status(val state: State, /** What to say about it: the way, the round trip, or why not. */ val detail: String)
+    class Status(
+        val state: State,
+        /** What to say about it: the way, the round trip, or why not. */
+        val detail: String,
+        /** `direct` or `relay` (empty when not known), and the round trip in milliseconds (-1 when not known). */
+        val way: String = "",
+        val rttMs: Long = -1,
+    )
 
     @Volatile var status = Status(State.CHECKING, "")
         private set
@@ -71,7 +78,7 @@ object NodeLink {
                 val way = when (used?.kind) { "relay" -> c.s(R.string.backup_via_relay); "direct" -> c.s(R.string.backup_via_direct); else -> "" }
                 val rtt = used?.rttMs?.takeIf { it > 0uL }?.toLong() ?: ms
                 val detail = c.s(R.string.backup_connected) + listOf(way, "$rtt ms").filter { it.isNotEmpty() }.joinToString(" · ", " · ")
-                set(Status(if (ms > SLOW_MS) State.SLOW else State.OK, detail))
+                set(Status(if (ms > SLOW_MS) State.SLOW else State.OK, detail, used?.kind.orEmpty(), rtt))
             }.onFailure {
                 set(Status(State.DOWN, c.s(R.string.backup_cannot_reach, BackupText.explain(c, Node.message(it), PhotoSettings(c, account).space))))
             }

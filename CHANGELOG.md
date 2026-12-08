@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.9.3 — 2026-12-08
+
+#### Changed
+
+- **Android: the account sheet shows a card for the account in use**: its node's state, the route
+  (direct or relay) and the latency, and the photo backup, live while a pass runs (progress by
+  volume, speed, file). The other accounts show their backup state.
+
 ## 0.9.2 — 2026-12-08
 
 #### Changed

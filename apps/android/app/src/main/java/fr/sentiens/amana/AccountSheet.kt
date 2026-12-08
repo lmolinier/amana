@@ -35,27 +35,22 @@ fun MainActivity.avatarWithLink(name: String, size: Int, state: NodeLink.State):
  * a tap on another switches to it, and the sheet ends with adding an account and logging out.
  */
 class AccountSheet(private val act: MainActivity) {
+    private lateinit var dialog: Dialog
+    private lateinit var sheet: LinearLayout
+
+    private val changed: () -> Unit = { act.runOnUiThread { if (dialog.isShowing) render() } }
+
     fun show() {
-        val dialog = Dialog(act).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
-        val accounts = Accounts.list(act)
-        val active = Accounts.activeId(act)
-        val sheet = LinearLayout(act).apply {
+        dialog = Dialog(act).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
+        sheet = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(act.dp(8), act.dp(14), act.dp(8), act.dp(20))
             background = act.shape(act.col(R.color.panel), 24)
         }
-        sheet.addView(act.muted(act.s(R.string.account_sheet_title), 12f).apply { setPadding(act.dp(14), 0, 0, act.dp(6)) })
-        accounts.forEach { a ->
-            sheet.addView(row(if (a.id == active) act.avatarWithLink(a.name, 34, NodeLink.status.state) else act.avatar(a.name), a.name, backupLine(a, a.id == active), if (a.id == active) "✓" else null) {
-                dialog.dismiss()
-                if (a.id != active) { Accounts.setActive(act, a.id); act.accountChanged() }
-            })
-        }
-        sheet.addView(divider())
-        sheet.addView(row(icon(R.drawable.ic_plus), act.s(R.string.account_add), null, null) { dialog.dismiss(); act.showLogin(false) })
-        Accounts.active(act)?.let { a ->
-            sheet.addView(row(icon(R.drawable.ic_close), act.s(R.string.account_log_out_of, a.name), null, null) { dialog.dismiss(); act.logout(a) })
-        }
+        render()
+        // The card follows the link and the backup while the sheet is open.
+        NodeLink.listen(changed); SyncProgress.listen(changed)
+        dialog.setOnDismissListener { NodeLink.unlisten(changed); SyncProgress.unlisten(changed) }
         dialog.setContentView(sheet)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
@@ -65,10 +60,111 @@ class AccountSheet(private val act: MainActivity) {
         dialog.show()
     }
 
-    private fun backupLine(a: Account, inUse: Boolean): String {
-        val backup = act.s(if (PhotoSettings(act, a.id).enabled) R.string.account_backup_on else R.string.account_backup_off)
-        val link = if (inUse) NodeLink.status.detail else ""
-        return if (link.isEmpty()) backup else "$link\n$backup"
+    private fun render() {
+        sheet.removeAllViews()
+        val accounts = Accounts.list(act)
+        val active = Accounts.activeId(act)
+        sheet.addView(act.muted(act.s(R.string.account_sheet_title), 12f).apply { setPadding(act.dp(14), 0, 0, act.dp(6)) })
+        accounts.firstOrNull { it.id == active }?.let { sheet.addView(card(it)) }
+        accounts.filter { it.id != active }.forEach { a ->
+            sheet.addView(row(act.avatar(a.name), a.name, backupText(a).first, null) {
+                dialog.dismiss()
+                Accounts.setActive(act, a.id); act.accountChanged()
+            })
+        }
+        sheet.addView(divider())
+        sheet.addView(row(icon(R.drawable.ic_plus), act.s(R.string.account_add), null, null) { dialog.dismiss(); act.showLogin(false) })
+        Accounts.active(act)?.let { a ->
+            sheet.addView(row(icon(R.drawable.ic_close), act.s(R.string.account_log_out_of, a.name), null, null) { dialog.dismiss(); act.logout(a) })
+        }
+    }
+
+    /** The account in use: how its node is reached, and how its photo backup is doing (live while a pass runs). */
+    private fun card(a: Account): View {
+        val link = NodeLink.status
+        val color = NodeLink.color(link.state)
+        val box = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(act.dp(14), act.dp(14), act.dp(14), act.dp(14))
+            background = act.shape(act.col(R.color.bg), 18)
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = act.dp(6) }
+        }
+        box.addView(LinearLayout(act).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(act.avatarWithLink(a.name, 44, link.state))
+            addView(LinearLayout(act).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(act.text(a.name, 17f, display = true))
+                addView(act.text(
+                    when (link.state) {
+                        NodeLink.State.CHECKING -> act.s(R.string.backup_checking_connection)
+                        NodeLink.State.DOWN -> link.detail.ifEmpty { act.s(R.string.link_cannot_reach) }
+                        else -> act.s(R.string.backup_connected)
+                    }, 13f, color))
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(12) })
+        })
+        if (link.state == NodeLink.State.OK || link.state == NodeLink.State.SLOW) {
+            box.addView(LinearLayout(act).apply {
+                setPadding(0, act.dp(12), 0, 0)
+                val way = if (link.way == "relay") R.string.link_relay else R.string.link_direct
+                addView(tile(act.s(R.string.link_route), act.s(way), R.color.text), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(tile(act.s(R.string.link_latency), if (link.rttMs >= 0) "${link.rttMs} ms" else "–", color),
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(8) })
+            })
+        }
+        box.addView(backupBlock(a))
+        box.contentDescription = act.s(R.string.account_chip_description, a.name) + ". " + link.detail
+        return box
+    }
+
+    private fun tile(label: String, value: String, valueColor: Int) = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(act.dp(12), act.dp(8), act.dp(12), act.dp(8))
+        background = act.shape(act.col(R.color.panel), 12)
+        addView(act.muted(label, 11f))
+        addView(act.text(value, 15f, valueColor))
+    }
+
+    private fun backupBlock(a: Account) = LinearLayout(act).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(act.dp(12), act.dp(10), act.dp(12), act.dp(10))
+        background = act.shape(act.col(R.color.panel), 12)
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = act.dp(8) }
+        addView(act.muted(act.s(R.string.sheet_backup_title), 11f))
+        val run = SyncProgress.of(a.id)
+        if (run != null && run.stage == SyncProgress.State.UPLOADING && run.total > 0) {
+            addView(act.text(act.s(R.string.sheet_backup_running), 15f, R.color.accent))
+            addView(android.widget.ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 1000
+                progress = if (run.totalBytes > 0) (1000L * run.doneBytes / run.totalBytes).toInt() else (1000L * run.done / run.total).toInt()
+                progressTintList = android.content.res.ColorStateList.valueOf(act.col(R.color.accent))
+                progressBackgroundTintList = android.content.res.ColorStateList.valueOf(act.col(R.color.line))
+            }, LinearLayout.LayoutParams(-1, act.dp(8)).apply { topMargin = act.dp(8); bottomMargin = act.dp(6) })
+            addView(act.muted(
+                listOf(act.s(R.string.backup_st_done_of, run.done, run.total), if (run.speed > 0) BackupText.rate(run.speed) else "")
+                    .filter { it.isNotEmpty() }.joinToString(" · "), 12f))
+            run.active.firstOrNull()?.let { addView(act.muted(it, 11f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }) }
+        } else {
+            val (text, tint) = backupText(a)
+            addView(act.text(text, 15f, tint))
+        }
+    }
+
+    /** One line about an account's backup, and its colour: from the settings and the last pass, no network. */
+    private fun backupText(a: Account): Pair<String, Int> {
+        val s = PhotoSettings(act, a.id)
+        val run = SyncProgress.of(a.id)
+        if (!s.enabled) return act.s(R.string.sheet_backup_off) to R.color.muted
+        if (run != null) return act.s(R.string.sheet_backup_running) to R.color.accent
+        if (s.paused) return act.s(R.string.sheet_backup_paused) to R.color.warn
+        val last = s.last ?: return act.s(R.string.sheet_backup_never) to R.color.muted
+        val at = BackupText.when_(act, last.at)
+        return when (last.outcome) {
+            SyncRun.DONE -> act.s(R.string.sheet_backup_up_to_date, at) to R.color.ok
+            SyncRun.WAITING -> act.s(R.string.sheet_backup_waiting, at) to R.color.warn
+            SyncRun.STOPPED -> act.s(R.string.sheet_backup_stopped, at) to R.color.warn
+            else -> act.s(R.string.sheet_backup_failed, at) to R.color.bad
+        }
     }
 
     private fun icon(res: Int): View = FrameLayout(act).apply {

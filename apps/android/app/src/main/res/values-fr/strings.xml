@@ -106,4 +106,18 @@
     <string name="action_add_to_album">Ajouter à un album</string>
     <string name="action_delete">Supprimer</string>
     <string name="action_details">Détails</string>
+    <string name="link_route">Route</string>
+    <string name="link_latency">Latence</string>
+    <string name="link_direct">Directe</string>
+    <string name="link_relay">Relais</string>
+    <string name="link_cannot_reach">Impossible de joindre votre nœud</string>
+    <string name="sheet_backup_title">Sauvegarde des photos</string>
+    <string name="sheet_backup_off">Désactivée</string>
+    <string name="sheet_backup_paused">En pause</string>
+    <string name="sheet_backup_never">Rien de sauvegardé pour l’instant</string>
+    <string name="sheet_backup_up_to_date">À jour · %1$s</string>
+    <string name="sheet_backup_waiting">En attente du nœud · %1$s</string>
+    <string name="sheet_backup_failed">Dernière passe en échec · %1$s</string>
+    <string name="sheet_backup_stopped">Interrompue · %1$s</string>
+    <string name="sheet_backup_running">Sauvegarde en cours</string>
 </resources>
