@@ -58,8 +58,6 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     }
     private val barText = ctx.muted("", 13f).apply { setPadding(0, ctx.dp(6), 0, 0) }
     private val statusCurrent = ctx.muted("", 12f).apply { maxLines = 4; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }
-    /** The link with the node, always visible: a dot (green when it works), the path and the round trip. */
-    private val connection = ctx.muted(ctx.s(R.string.backup_checking_connection), 13f).apply { setPadding(0, ctx.dp(12), 0, 0) }
     /** Pauses the backup, or resumes it when it is paused: right on the progress. */
     private val pauseButton = ImageView(ctx).apply {
         scaleType = ImageView.ScaleType.CENTER_INSIDE
@@ -105,7 +103,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         ctx.runOnUiThread {
             drawStatus()
             progress()?.let { drawLately(it.lately) }
-            if (progress() == null) { drawHistory(); count(); probe(); drawRecent() }
+            if (progress() == null) { drawHistory(); count(); drawRecent() }
         }
     }
 
@@ -132,9 +130,8 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         )
         configButton.background = ctx.shape(ctx.col(R.color.panel2), 20)
         configButton.setOnClickListener { showConfig(true) }
-        column.addView(ctx.card(head, bar.apply { setPadding(0, ctx.dp(14), 0, 0) }, barText, statusCurrent, connection, actions), gap())
+        column.addView(ctx.card(head, bar.apply { setPadding(0, ctx.dp(14), 0, 0) }, barText, statusCurrent, actions), gap())
 
-        connection.setOnClickListener { probe() }
 
         // The settings card.
         val spaceRow = row(
@@ -194,8 +191,6 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     }
 
     override fun onShow() {
-        shown = true
-        probe()
         SyncProgress.unlisten(listener)
         SyncProgress.listen(listener)
         loading = true
@@ -264,46 +259,8 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     }
 
     override fun onHide() {
-        shown = false
         SyncProgress.unlisten(listener)
-        handler.removeCallbacks(refresh)
     }
-
-    // --- The link with the node ---
-
-    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
-    private val refresh = Runnable { probe() }
-    private var probing = false
-
-    /** Reaches the node and reads the path of the connection: where it goes, and how fast it answers. */
-    private fun probe() {
-        handler.removeCallbacks(refresh)
-        if (probing) return
-        if (Config.loadTicket(ctx) == null) { connection.visibility = View.GONE; return }
-        probing = true
-        Node.async(ctx, { c -> val t = System.nanoTime(); c.spaces(); (System.nanoTime() - t) / 1_000_000 to c.paths() }) { r ->
-            probing = false
-            r.onSuccess { (ms, paths) ->
-                val used = paths.firstOrNull { it.selected } ?: paths.firstOrNull()
-                val way = when (used?.kind) { "relay" -> ctx.s(R.string.backup_via_relay); "direct" -> ctx.s(R.string.backup_via_direct); else -> "" }
-                val rtt = used?.rttMs?.takeIf { it > 0uL }?.toLong() ?: ms
-                dot(R.color.ok, ctx.s(R.string.backup_connected) + listOf(way, "$rtt ms").filter { it.isNotEmpty() }.joinToString(" · ", " · "))
-            }.onFailure {
-                dot(R.color.bad, ctx.s(R.string.backup_cannot_reach, BackupText.explain(ctx, Node.message(it), settings.space)))
-            }
-            // Looked at again while the page is open.
-            if (shown) handler.postDelayed(refresh, 20_000)
-        }
-    }
-
-    private fun dot(color: Int, text: String) {
-        val s = android.text.SpannableString("●  $text")
-        s.setSpan(android.text.style.ForegroundColorSpan(ctx.col(color)), 0, 1, 0)
-        connection.text = s
-        connection.visibility = View.VISIBLE
-    }
-
-    private var shown = false
 
     /** After the permission dialog. */
     fun permissionAnswered() {
@@ -374,7 +331,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
                 },
                 if (running.stage != SyncProgress.State.UPLOADING || running.total == 0) "" else listOf(ctx.s(R.string.backup_st_done_of, running.done, running.total), ctx.s(R.string.backup_st_sent, size(running.bytes)), if (running.speed > 0) BackupText.rate(running.speed) else "").filter { it.isNotEmpty() }.joinToString(" · "))
             bar.visibility = if (running.stage == SyncProgress.State.UPLOADING && running.total > 0) View.VISIBLE else View.GONE
-            bar.progress = (1000L * running.done / running.total.coerceAtLeast(1)).toInt()
+            bar.progress = if (running.totalBytes > 0) (1000L * running.doneBytes / running.totalBytes).toInt() else (1000L * running.done / running.total.coerceAtLeast(1)).toInt()
             barText.visibility = View.GONE
             val shown = running.active.ifEmpty { listOfNotNull(running.current.takeIf { it.isNotEmpty() }) }
             statusCurrent.text = shown.joinToString("\n")

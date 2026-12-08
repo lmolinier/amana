@@ -23,4 +23,5 @@
     <color name="ok">#1A7F4B</color>
     <color name="ok_soft">#DCEFE3</color>
     <color name="bad">#C0392B</color>
+    <color name="warn">#C77D0A</color>
 </resources>

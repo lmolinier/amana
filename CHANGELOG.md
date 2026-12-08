@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## 0.9.2 — 2026-12-08
+
+#### Changed
+
+- **Android: the link with the node is shown on the account's mark**, a green, orange or red dot
+  (top bar and account sheet, where the way and the round trip are told), instead of a line in the
+  Backup tab.
+
+#### Fixed
+
+- **Android: the backup's progress bar follows the volume, not the number of files.** A long video
+  moves it as it travels, instead of one photo and one video weighing the same. The notification
+  does the same.
+
+- **Android: one photo backup pass per account at a time.** The clock, a new photo, the button and
+  the end of a pause each started their own pass, so two ran together: the same files uploaded
+  twice and a progress screen that flipped between the two passes.
+
 ## 0.9.1 — 2026-12-08
 
 #### Fixed

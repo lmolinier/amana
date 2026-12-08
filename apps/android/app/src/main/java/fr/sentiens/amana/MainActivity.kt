@@ -139,8 +139,8 @@ class MainActivity : ComponentActivity() {
     private fun drawChip() {
         chip.removeAllViews()
         val a = Accounts.active(this) ?: return
-        chip.contentDescription = s(R.string.account_chip_description, a.name)
-        chip.addView(avatar(a.name, 30))
+        chip.contentDescription = s(R.string.account_chip_description, a.name) + NodeLink.status.detail.let { if (it.isEmpty()) "" else ". $it" }
+        chip.addView(avatarWithLink(a.name, 30, NodeLink.status.state))
         chip.addView(text(a.name, 13f).apply { maxWidth = dp(120); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(8), 0, dp(2), 0) })
         chip.addView(muted("▾", 12f))
     }
@@ -151,6 +151,7 @@ class MainActivity : ComponentActivity() {
      */
     fun accountChanged() {
         Node.reset()
+        NodeLink.reset(this)
         val tab = current.coerceAtLeast(0)
         screens.forEach { it.onHide() }
         screens = buildScreens()
@@ -223,6 +224,20 @@ class MainActivity : ComponentActivity() {
         if (changed) { accountChanged(); return }
         current = -1
         show(tab)
+    }
+
+    private val linkChanged: () -> Unit = { runOnUiThread { if (!loggingIn) drawChip() } }
+
+    override fun onStart() {
+        super.onStart()
+        NodeLink.listen(linkChanged)
+        if (Accounts.list(this).isNotEmpty()) NodeLink.start(this)
+    }
+
+    override fun onStop() {
+        NodeLink.unlisten(linkChanged)
+        NodeLink.stop()
+        super.onStop()
     }
 
     override fun onDestroy() {

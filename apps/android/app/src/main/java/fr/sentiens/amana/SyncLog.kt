@@ -140,6 +140,9 @@ object SyncProgress {
         val active: List<String> = emptyList(),
         /** The last files sent in this pass, newest first. */
         val lately: List<Sent> = emptyList(),
+        /** Size of the files of this pass, and how much of it is done (files in flight included). */
+        val totalBytes: Long = 0,
+        val doneBytes: Long = 0,
     ) {
         companion object {
             const val CONNECTING = "connecting"

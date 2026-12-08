@@ -21,6 +21,15 @@ fun MainActivity.avatar(name: String, size: Int = 34): View = FrameLayout(this).
     layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
 }
 
+/** The mark of an account with a small dot at its corner: the state of the link with its node. */
+fun MainActivity.avatarWithLink(name: String, size: Int, state: NodeLink.State): View = FrameLayout(this).apply {
+    val dot = (size * 0.36f).toInt().coerceAtLeast(9)
+    addView(avatar(name, size).apply { layoutParams = FrameLayout.LayoutParams(dp(size), dp(size)) })
+    addView(View(context).apply { background = shape(col(NodeLink.color(state)), dot, col(R.color.bg)).apply { setStroke(dp(2), col(R.color.bg)) } },
+        FrameLayout.LayoutParams(dp(dot), dp(dot), Gravity.BOTTOM or Gravity.END))
+    layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+}
+
 /**
  * The accounts of the phone, in a sheet from the bottom of the screen: the one in use is ticked,
  * a tap on another switches to it, and the sheet ends with adding an account and logging out.
@@ -37,7 +46,7 @@ class AccountSheet(private val act: MainActivity) {
         }
         sheet.addView(act.muted(act.s(R.string.account_sheet_title), 12f).apply { setPadding(act.dp(14), 0, 0, act.dp(6)) })
         accounts.forEach { a ->
-            sheet.addView(row(act.avatar(a.name), a.name, backupLine(a), if (a.id == active) "✓" else null) {
+            sheet.addView(row(if (a.id == active) act.avatarWithLink(a.name, 34, NodeLink.status.state) else act.avatar(a.name), a.name, backupLine(a, a.id == active), if (a.id == active) "✓" else null) {
                 dialog.dismiss()
                 if (a.id != active) { Accounts.setActive(act, a.id); act.accountChanged() }
             })
@@ -56,7 +65,11 @@ class AccountSheet(private val act: MainActivity) {
         dialog.show()
     }
 
-    private fun backupLine(a: Account): String = act.s(if (PhotoSettings(act, a.id).enabled) R.string.account_backup_on else R.string.account_backup_off)
+    private fun backupLine(a: Account, inUse: Boolean): String {
+        val backup = act.s(if (PhotoSettings(act, a.id).enabled) R.string.account_backup_on else R.string.account_backup_off)
+        val link = if (inUse) NodeLink.status.detail else ""
+        return if (link.isEmpty()) backup else "$link\n$backup"
+    }
 
     private fun icon(res: Int): View = FrameLayout(act).apply {
         background = act.shape(act.col(R.color.bg), 34)

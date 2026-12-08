@@ -298,6 +298,8 @@ private const val PARALLEL = 4
 
 /** From this size, a file is uploaded alone. */
 private const val BIG_FILE = 100L * 1024 * 1024
+/** The accounts with a pass under way in this process. */
+private val RUNNING: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 private const val CHANNEL = "photo-backup"
 private const val NOTIFICATION = 7001
 
@@ -326,6 +328,12 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
     /** Files left out in this pass because each could not be read or was refused for itself. */
     private var skipped = 0
     private var bytes = 0L
+    /** Size of everything this pass looks at, and of what is settled (uploaded, already there, left out). */
+    private var totalBytes = 0L
+    private var settledBytes = 0L
+
+    /** A file is dealt with: the pass is one file and its size further. */
+    private fun settle(size: Long) { done++; settledBytes += size }
     private var current = ""
     /** The files on their way now, by their place in the pass. */
     private val active = java.util.TreeMap<Int, String>()
@@ -369,7 +377,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         val now = System.currentTimeMillis()
         if (!force && now - lastPublished < 250) return
         lastPublished = now
-        SyncProgress.update(account, SyncProgress.State(trigger, started, total, done, uploaded, sent(), current, stage, speed(), active.values.toList(), lately.toList()))
+        SyncProgress.update(account, SyncProgress.State(trigger, started, total, done, uploaded, sent(), current, stage, speed(), active.values.toList(), lately.toList(), totalBytes, (settledBytes + (sent() - bytes).coerceAtLeast(0)).coerceAtMost(totalBytes)))
         if (stage == SyncProgress.State.UPLOADING) notifyProgress(now)
     }
 
@@ -387,7 +395,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             .setContentTitle(context.s(R.string.notif_title))
             .setSubText(Accounts.list(context).firstOrNull { it.id == account }?.name)
             .setContentText(if (total > 0) context.s(R.string.notif_progress, done, total) else context.s(R.string.notif_connecting))
-            .setProgress(total.coerceAtLeast(1), done, total == 0)
+            .setProgress(1000, if (totalBytes > 0) (1000L * (settledBytes + (sent() - bytes).coerceAtLeast(0)).coerceAtMost(totalBytes) / totalBytes).toInt() else 0, total == 0)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
             .build()
     }
@@ -418,6 +426,10 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         foreground()
         val settings = PhotoSettings(context, account)
         if (!settings.enabled || !PhotoSync.hasPermission(context)) return Result.success()
+        // One pass per account at a time. The clock, a new photo, the button and the end of a pause
+        // each start their own, and two passes together would upload the same files twice and each
+        // publish its own progress (the screen would flip between the two).
+        if (!RUNNING.add(account)) return Result.success()
         var outcome = SyncRun.DONE
         var message = ""
         return try {
@@ -431,6 +443,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             val images = PhotoSync.query(context, settings, "images", MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
             val videos = if (settings.videos) PhotoSync.query(context, settings, "video", MediaStore.Video.Media.EXTERNAL_CONTENT_URI) else emptyList()
             total = images.size + videos.size
+            totalBytes = (images + videos).sumOf { it.size }
             stage = SyncProgress.State.UPLOADING
             publish(force = true)
             upload(node, settings, "images", images)
@@ -448,6 +461,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             failed(message)
             settings.last = PhotoSettings.Last(System.currentTimeMillis(), outcome, message, uploaded); Result.retry()
         } finally {
+            RUNNING.remove(account)
             record(outcome, message)
             SyncProgress.update(account, null)
             // The content trigger is single-shot: arm it again.
@@ -505,7 +519,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                     // the cache first (it would write the whole file to the flash twice). A source
                     // that cannot be reopened by path (not a plain file) is copied, as before.
                     opened = try { context.contentResolver.openFileDescriptor(item.uri, "r") } catch (_: java.io.FileNotFoundException) { null }
-                    if (opened == null) { synchronized(lock) { done++; publish() }; finish(i); return } // gone since the query
+                    if (opened == null) { synchronized(lock) { settle(item.size); publish() }; finish(i); return } // gone since the query
                     var source = "/proc/self/fd/${opened.fd}"
                     if (!File(source).canRead() || opened.statSize < 0) {
                         val copy = File.createTempFile("photo", null, context.cacheDir).also { temp = it }
@@ -514,14 +528,14 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                     }
                     node.upload(settings.space, target, source)
                     val length = if (temp != null) temp!!.length() else opened.statSize.takeIf { it >= 0 } ?: item.size
-                    synchronized(lock) { uploaded++; bytes += length; note(SyncFile(path, SyncFile.UPLOADED, length, "")); lately.addFirst(SyncProgress.Sent(path, length, System.currentTimeMillis())); if (lately.size > 6) lately.removeLast(); done++; publish() }
+                    synchronized(lock) { uploaded++; bytes += length; note(SyncFile(path, SyncFile.UPLOADED, length, "")); lately.addFirst(SyncProgress.Sent(path, length, System.currentTimeMillis())); if (lately.size > 6) lately.removeLast(); settle(item.size); publish() }
                     finish(i)
                 } catch (e: java.io.IOException) {
                     // This file cannot be read here: leave it, and carry on with the others.
-                    synchronized(lock) { skipped++; note(SyncFile(path, SyncFile.SKIPPED, item.size, context.s(R.string.sync_file_unreadable, e.message ?: context.s(R.string.sync_io_error)))); done++; publish() }
+                    synchronized(lock) { skipped++; note(SyncFile(path, SyncFile.SKIPPED, item.size, context.s(R.string.sync_file_unreadable, e.message ?: context.s(R.string.sync_io_error)))); settle(item.size); publish() }
                     finish(i)
                 } catch (e: SecurityException) {
-                    synchronized(lock) { skipped++; note(SyncFile(path, SyncFile.SKIPPED, item.size, context.s(R.string.sync_file_denied))); done++; publish() }
+                    synchronized(lock) { skipped++; note(SyncFile(path, SyncFile.SKIPPED, item.size, context.s(R.string.sync_file_denied))); settle(item.size); publish() }
                     finish(i)
                 } finally { temp?.delete(); runCatching { opened?.close() } }
             } catch (e: Throwable) {
@@ -544,7 +558,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                 var name = clean(item.name)
                 val existing = there[name]
                 if (existing != null && existing == item.size) {
-                    synchronized(lock) { present++; done++ } // already on the node
+                    synchronized(lock) { present++; settle(item.size) } // already on the node
                     finish(i); continue
                 }
                 if (existing != null) name = name.substringBeforeLast('.') + "_${item.id}" + name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
