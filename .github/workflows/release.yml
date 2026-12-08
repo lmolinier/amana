@@ -70,9 +70,13 @@ jobs:
       version: ${{ github.ref_name }}
     secrets: inherit
 
+  # The release goes out with the binaries and whatever the apps produced: the macOS app is not
+  # signed anyway, and its runners are sometimes not available for a long time; that must not keep
+  # the Android APK and the binaries from being published.
   publish:
     name: Publish the release
     needs: [build, apps]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -84,7 +88,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          shopt -s nullglob
           cat dist/*.sha256 > dist/SHA256SUMS
+          # An app that was not built has no file: only what exists is attached.
           gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/*.apk dist/SHA256SUMS \
             --title "$GITHUB_REF_NAME" \
             --notes-file CHANGELOG.md \
