@@ -295,6 +295,9 @@ object PhotoSync {
 
 /** How many files travel to the node at once. */
 private const val PARALLEL = 4
+
+/** From this size, a file is uploaded alone. */
+private const val BIG_FILE = 100L * 1024 * 1024
 private const val CHANNEL = "photo-backup"
 private const val NOTIFICATION = 7001
 
@@ -493,15 +496,24 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             while (mark < items.size && finished[mark]) { settings.setMark(collection, items[mark].added, items[mark].id); mark++ }
         }
 
-        fun send(i: Int, item: Item, path: String, target: String) {
+        fun send(i: Int, item: Item, path: String, target: String, places: Int) {
             try {
-                val temp = File.createTempFile("photo", null, context.cacheDir)
+                var temp: File? = null
+                var opened: android.os.ParcelFileDescriptor? = null
                 try {
-                    val input = context.contentResolver.openInputStream(item.uri)
-                    if (input == null) { synchronized(lock) { done++; publish() }; finish(i); return } // gone since the query
-                    input.use { src -> temp.outputStream().use { src.copyTo(it) } }
-                    node.upload(settings.space, target, temp.path)
-                    val length = temp.length()
+                    // The file is read where it is, through its descriptor: no copy of a long video in
+                    // the cache first (it would write the whole file to the flash twice). A source
+                    // that cannot be reopened by path (not a plain file) is copied, as before.
+                    opened = try { context.contentResolver.openFileDescriptor(item.uri, "r") } catch (_: java.io.FileNotFoundException) { null }
+                    if (opened == null) { synchronized(lock) { done++; publish() }; finish(i); return } // gone since the query
+                    var source = "/proc/self/fd/${opened.fd}"
+                    if (!File(source).canRead() || opened.statSize < 0) {
+                        val copy = File.createTempFile("photo", null, context.cacheDir).also { temp = it }
+                        java.io.FileInputStream(opened.fileDescriptor).use { src -> copy.outputStream().use { src.copyTo(it) } }
+                        source = copy.path
+                    }
+                    node.upload(settings.space, target, source)
+                    val length = if (temp != null) temp!!.length() else opened.statSize.takeIf { it >= 0 } ?: item.size
                     synchronized(lock) { uploaded++; bytes += length; note(SyncFile(path, SyncFile.UPLOADED, length, "")); lately.addFirst(SyncProgress.Sent(path, length, System.currentTimeMillis())); if (lately.size > 6) lately.removeLast(); done++; publish() }
                     finish(i)
                 } catch (e: java.io.IOException) {
@@ -511,12 +523,12 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                 } catch (e: SecurityException) {
                     synchronized(lock) { skipped++; note(SyncFile(path, SyncFile.SKIPPED, item.size, context.s(R.string.sync_file_denied))); done++; publish() }
                     finish(i)
-                } finally { temp.delete() }
+                } finally { temp?.delete(); runCatching { opened?.close() } }
             } catch (e: Throwable) {
                 // What the node says (network, not authorized, quota) leaves the pass and the mark as
                 // they are: it is retried later.
                 synchronized(lock) { if (failure == null) { failure = e; current = path } }
-            } finally { synchronized(lock) { active.remove(i) }; slots.release() }
+            } finally { synchronized(lock) { active.remove(i) }; slots.release(places) }
         }
 
         // The speed and the bar move while the files travel, not only when one is complete.
@@ -543,9 +555,12 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                     if (samples.isEmpty()) samples.addLast(System.currentTimeMillis() to sent()) // the speed counts from the first upload
                     publish(force = true) // the upload may take a while: say which file it is
                 }
-                slots.acquire() // wait for a free place
+                // A long video takes every place: it goes alone (the phone's storage, processor and
+                // link are all it needs); small files go four at a time.
+                val places = if (item.size >= BIG_FILE) PARALLEL else 1
+                slots.acquire(places) // wait for free places
                 synchronized(lock) { active[i] = path }
-                pool.execute { send(i, item, path, path) }
+                pool.execute { send(i, item, path, path, places) }
             }
         } finally {
             pool.shutdown()

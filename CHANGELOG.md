@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.9.1 — 2026-12-08
+
+#### Fixed
+
+- **Android: the photo backup no longer slows the phone down with long videos.** A file is read
+  where it is instead of being copied to the cache first (which wrote it to the flash twice), and
+  a file of 100 MB or more is uploaded alone, the others four at a time.
+
 ## 0.9.0 — 2026-12-07
 
 #### Added
