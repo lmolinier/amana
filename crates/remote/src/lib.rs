@@ -401,6 +401,25 @@ pub enum RemoteRequest {
     /// The device leaves the account: the node forgets its authorization and its unlock secret,
     /// as if its owner had removed it from the node's devices. The reply is `Done`.
     Logout,
+    /// The pictures of a space (any folder but the node's own `.thumbnails` and `.albums`), by
+    /// path, a page at a time: the files after `after` (empty: from the first), at most `limit`.
+    /// A gallery of tens of thousands of pictures does not fit in one message. The reply is
+    /// `Pictures`. Added after the others: the variants are positional.
+    FilesPictures {
+        space: String,
+        after: String,
+        limit: u32,
+    },
+    /// The thumbnails of several pictures in one reply, by the hash of their content (at most 96
+    /// of them): a gallery asks for a screenful at once, not one round trip for each. `size` is
+    /// the longest side wanted in pixels (the node shrinks the stored thumbnail, and keeps what
+    /// it made for a while); 0 is the thumbnail as stored. The reply is `Thumbnails`. Added after
+    /// the others: the variants are positional.
+    FilesThumbnails {
+        space: String,
+        hashes: Vec<String>,
+        size: u16,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -423,6 +442,17 @@ pub enum RemoteReply {
     Paired(String),
     /// The relay of the node, if it uses one.
     Relay(Option<RelayInfo>),
+    /// A page of pictures, and the path to ask after when there are more.
+    Pictures {
+        entries: Vec<TreeEntryDto>,
+        next: Option<String>,
+    },
+    /// The thumbnails that were found (hash, JPEG) and the hashes that have none (yet). A hash in
+    /// neither was left for later because the reply was full: ask for it again.
+    Thumbnails {
+        found: Vec<(String, Vec<u8>)>,
+        missing: Vec<String>,
+    },
 }
 
 /// How a device reaches the node through its relay. The token is the node's own secret for the
@@ -457,6 +487,43 @@ pub fn decode<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, DecodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pictures_page_is_appended_after_the_older_variants() {
+        // The variants are positional: an older node must keep reading what it knew.
+        assert_eq!(encode(&RemoteRequest::Status), vec![0]);
+        let page = RemoteRequest::FilesPictures {
+            space: "photos".into(),
+            after: "a/b.jpg".into(),
+            limit: 500,
+        };
+        let back: RemoteRequest = decode(&encode(&page)).unwrap();
+        assert!(
+            matches!(back, RemoteRequest::FilesPictures { space, after, limit }
+            if space == "photos" && after == "a/b.jpg" && limit == 500)
+        );
+    }
+
+    #[test]
+    fn the_thumbnails_request_is_appended_and_round_trips() {
+        let ask = RemoteRequest::FilesThumbnails {
+            space: "photos".into(),
+            hashes: vec!["ab12".into(), "cd34".into()],
+            size: 256,
+        };
+        let back: RemoteRequest = decode(&encode(&ask)).unwrap();
+        assert!(
+            matches!(back, RemoteRequest::FilesThumbnails { hashes, size, .. }
+            if hashes == ["ab12", "cd34"] && size == 256)
+        );
+        let reply = RemoteReply::Thumbnails {
+            found: vec![("ab12".into(), vec![1, 2, 3])],
+            missing: vec!["cd34".into()],
+        };
+        let back: RemoteReply = decode(&encode(&reply)).unwrap();
+        assert!(matches!(back, RemoteReply::Thumbnails { found, missing }
+            if found == [("ab12".to_string(), vec![1u8, 2, 3])] && missing == ["cd34"]));
+    }
 
     #[test]
     fn requests_and_responses_round_trip() {

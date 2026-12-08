@@ -217,6 +217,11 @@ fun Context.menu(title: String?, items: List<Pair<String, () -> Unit>>) {
         .show()
 }
 
+/** A spinner in the middle of what is left of the screen. */
+fun Context.loadingView() = FrameLayout(this).apply {
+    addView(android.widget.ProgressBar(context).apply { isIndeterminate = true }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
+}
+
 /** Shown when a screen has nothing to list. */
 fun Context.empty(icon: Int, title: String, hint: String, action: View? = null) = LinearLayout(this).apply {
     orientation = LinearLayout.VERTICAL

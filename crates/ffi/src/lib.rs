@@ -90,6 +90,20 @@ pub struct EntryInfo {
     pub modified: u64,
 }
 
+/// A thumbnail, by the hash of the picture's content.
+#[derive(uniffi::Record)]
+pub struct ThumbData {
+    pub hash: String,
+    pub jpeg: Vec<u8>,
+}
+
+/// The answer to a request for thumbnails: those found, and the hashes that have none (yet).
+#[derive(uniffi::Record)]
+pub struct ThumbBatch {
+    pub found: Vec<ThumbData>,
+    pub missing: Vec<String>,
+}
+
 /// A file of a space, found in any folder.
 #[derive(uniffi::Record)]
 pub struct TreeEntry {
@@ -508,6 +522,40 @@ impl AmanaClient {
                 content_hash: e.content_hash,
             })
             .collect())
+    }
+
+    /// Every picture of the space, in every folder but the node's own `.thumbnails` and `.albums`,
+    /// with the hash of its content: the photo gallery's list, read a page at a time.
+    pub fn pictures(&self, space: String) -> Result<Vec<TreeEntry>, AmanaError> {
+        Ok(self
+            .inner
+            .pictures(&space)?
+            .into_iter()
+            .map(|e| TreeEntry {
+                path: e.path,
+                size: e.size,
+                modified: e.modified,
+                content_hash: e.content_hash,
+            })
+            .collect())
+    }
+
+    /// The thumbnails of several pictures in one round trip, at most `size` pixels on a side (0:
+    /// as the node stores them). Hashes in neither list were left for a next call.
+    pub fn thumbnails(
+        &self,
+        space: String,
+        hashes: Vec<String>,
+        size: u16,
+    ) -> Result<ThumbBatch, AmanaError> {
+        let (found, missing) = self.inner.thumbnails(&space, &hashes, size)?;
+        Ok(ThumbBatch {
+            found: found
+                .into_iter()
+                .map(|(hash, jpeg)| ThumbData { hash, jpeg })
+                .collect(),
+            missing,
+        })
     }
 
     /// Number of the latest version of the space, `None` if it has none: the sync anchor the

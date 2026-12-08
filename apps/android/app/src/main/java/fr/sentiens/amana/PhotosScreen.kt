@@ -1,18 +1,34 @@
 package fr.sentiens.amana
 
+import android.app.Dialog
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
+import android.content.Context
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
+import android.view.ViewGroup
+import android.view.Window
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import kotlin.concurrent.thread
 import uniffi.amana_ffi.AmanaClient
 
-/** The gallery: every picture of a space by month, and the albums. Reads what the node made for the web gallery. */
+/**
+ * The gallery: every picture of a space by month, and the albums. Reads what the node made for the
+ * web gallery. It opens on what the last visit found (kept on disk) and asks the node for what changed.
+ */
 class PhotosScreen(act: MainActivity) : Screen(act) {
     private sealed interface Item {
-        data class Month(val label: String) : Item
+        data class Month(val label: String, val count: Int, val hashes: List<String>) : Item
         data class Pic(val photo: Photo, val index: Int) : Item
         data class Alb(val album: Album) : Item
     }
@@ -24,72 +40,189 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     private var albums: List<Album> = emptyList()
     private var error: String? = null
     private var loaded = false
+    /** The node is being asked, behind what is already shown. */
+    private var refreshing = false
+    private var lastRefresh = 0L
     /** Each load gets a number: one that is not the latest when it ends is out of date and dropped. */
     private var generation = 0
     /** `null`: the library; "albums": the list of albums; else the id of the open album. */
     private var view: String? = null
     private val selected = linkedSetOf<String>()
+    /** Choosing pictures, even before the first is chosen (the button), not only by a long press. */
+    private var selecting = false
+    private val inSelection get() = selecting || selected.isNotEmpty()
 
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    private val grid = RecyclerView(ctx).apply {
-        layoutManager = GridLayoutManager(ctx, 6).apply {
-            spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                override fun getSpanSize(p: Int) = when (items.getOrNull(p)) { is Item.Month -> 6; is Item.Alb -> 3; else -> 2 }
-            }
-        }
-        clipToPadding = false
-        setPadding(ctx.dp(10), 0, ctx.dp(10), ctx.dp(24))
+    private val headBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val body = FrameLayout(ctx)
+    private val actionBar = LinearLayout(ctx).apply {
+        setPadding(ctx.dp(8), ctx.dp(4), ctx.dp(8), ctx.dp(4))
+        background = ctx.shape(ctx.col(R.color.panel), 0, ctx.col(R.color.line))
     }
+    /** Pictures per row: pinch to change it, from 2 to 8; kept for next time. */
+    private var columns = ctx.getSharedPreferences("gallery-ui", Context.MODE_PRIVATE).getInt("columns", 4).coerceIn(MIN_COLUMNS, MAX_COLUMNS)
+    // 840 is a multiple of every number of columns from 2 to 8: a picture takes 840 / columns.
+    private val layout = GridLayoutManager(ctx, SPANS).apply {
+        spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
+            override fun getSpanSize(p: Int) = when (items.getOrNull(p)) { is Item.Month -> SPANS; is Item.Alb -> SPANS / 2; else -> SPANS / columns }
+        }
+    }
+    private val cellPx get() = ((grid.width - grid.paddingLeft - grid.paddingRight) / columns).coerceAtLeast(ctx.dp(60))
+    private val grid = RecyclerView(ctx).apply {
+        layoutManager = layout
+        clipToPadding = false
+        setPadding(ctx.dp(8), 0, ctx.dp(8), ctx.dp(24))
+        setItemViewCacheSize(24)
+        setHasFixedSize(true)
+    }
+    private val scrubber = Scrubber()
     private var items: List<Item> = emptyList()
+    private var scrollingDown = true
     private val rows = Rows<Item>(::cell, ::bindCell, { if (it is Item.Month) 1 else if (it is Item.Alb) 2 else 0 })
     override val root: View = column
 
     private val album get() = albums.find { it.id == view }
     private val byHash get() = photos.associateBy { it.hash }
-    private val writable = true
 
-    init { grid.adapter = rows }
+    init {
+        grid.adapter = rows
+        // Two fingers: spread to see fewer, larger pictures, pinch to see more of them.
+        val pinch = ScaleGestureDetector(ctx, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            private var acc = 1f
+            override fun onScaleBegin(d: ScaleGestureDetector): Boolean { acc = 1f; return true }
+            override fun onScale(d: ScaleGestureDetector): Boolean {
+                acc *= d.scaleFactor
+                if (acc > 1.25f) { acc = 1f; setColumns(columns - 1) }
+                else if (acc < 0.8f) { acc = 1f; setColumns(columns + 1) }
+                return true
+            }
+        })
+        // Ahead of the scroll: the thumbnails of the next screens, in the direction it goes.
+        val ahead = Runnable {
+            val s = space ?: return@Runnable
+            if (view != null) return@Runnable
+            val first = layout.findFirstVisibleItemPosition(); val last = layout.findLastVisibleItemPosition()
+            if (first < 0) return@Runnable
+            val span = (last - first + 1).coerceAtLeast(columns)
+            val range = if (scrollingDown) (last + 1)..(last + span * 3) else (first - 1) downTo (first - span * 3)
+            Thumbs.prefetch(ctx, s, range.mapNotNull { (items.getOrNull(it) as? Item.Pic)?.photo?.stem })
+        }
+        grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) {
+                if (dy == 0) return
+                scrollingDown = dy > 0
+                r.removeCallbacks(ahead); r.postDelayed(ahead, 120)
+            }
+        })
+        grid.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+            override fun onInterceptTouchEvent(r: RecyclerView, e: MotionEvent): Boolean {
+                if (view == null) pinch.onTouchEvent(e)
+                return pinch.isInProgress
+            }
+        })
+        column.addView(headBox, LinearLayout.LayoutParams(-1, -2))
+        column.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
+        column.addView(actionBar, LinearLayout.LayoutParams(-1, -2))
+    }
 
     override fun onShow() = load()
 
     override fun onBack(): Boolean {
-        if (selected.isNotEmpty()) { selected.clear(); draw(); return true }
+        if (inSelection) { endSelection(); return true }
         if (album != null) { view = "albums"; draw(); return true }
         return false
     }
 
+    private fun setColumns(n: Int) {
+        val to = n.coerceIn(MIN_COLUMNS, MAX_COLUMNS)
+        if (to == columns) return
+        columns = to
+        ctx.getSharedPreferences("gallery-ui", Context.MODE_PRIVATE).edit().putInt("columns", to).apply()
+        val first = layout.findFirstVisibleItemPosition().coerceAtLeast(0)
+        rows.notifyDataSetChanged()
+        layout.scrollToPositionWithOffset(first, 0)
+        grid.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+    }
+
+    private fun endSelection() { selected.clear(); selecting = false; draw() }
+
+    // ---- Loading --------------------------------------------------------------------------
+
+    /**
+     * What the last visit found is shown first (from disk), then the node is asked, photos first:
+     * the albums, which cost a round trip each, come after. Back on the tab within half a minute,
+     * nothing is asked again.
+     */
     private fun load(force: Boolean = false) {
         if (Config.loadTicket(ctx) == null) { draw(); return }
-        val wanted = space ?: PhotoSettings(ctx).space
+        if (!force && loaded && System.currentTimeMillis() - lastRefresh < 30_000) { draw(); return }
+        val account = Accounts.activeId(ctx)
+        val wanted = space ?: Library.lastSpace(ctx, account) ?: PhotoSettings(ctx).space
         val mine = ++generation
+        if (force) Thumbs.forget(wanted)
+        if (!loaded) thread {
+            val cached = Library.cachedPhotos(ctx, account, wanted)
+            val cachedAlbums = Library.cachedAlbums(ctx, account, wanted)
+            if (cached != null) ctx.runOnUiThread {
+                if (mine == generation && !loaded) {
+                    space = wanted; spaces = listOf(wanted); photos = cached; albums = cachedAlbums ?: emptyList(); loaded = true
+                    Thumbs.preloadAll(ctx, wanted, cached.map { it.stem })
+                    draw()
+                }
+            }
+        }
+        refreshing = true
         Node.async(ctx, { c ->
             val all = c.spaces().map { it.name }
             val use = wanted.takeIf { it in all } ?: all.firstOrNull()
             val pics = if (use != null) Library.photos(c, use) else emptyList()
-            val albs = if (use != null) Library.albums(ctx, c, use) else emptyList()
-            Triple(all to use, pics, albs)
+            if (use != null) { Library.storePhotos(ctx, account, use, pics); Library.rememberSpace(ctx, account, use) }
+            Triple(all, use, pics)
         }) { r ->
             if (mine != generation) return@async
-            r.onSuccess { (s, pics, albs) ->
-                spaces = s.first; space = s.second; photos = pics; albums = albs; error = null; loaded = true
+            refreshing = false
+            r.onSuccess { (all, use, pics) ->
+                spaces = all; space = use; photos = pics; error = null; loaded = true; lastRefresh = System.currentTimeMillis()
                 selected.retainAll(pics.map { it.hash }.toSet())
-            }.onFailure { error = Node.message(it) }
+                if (use != null) { Thumbs.prefetch(ctx, use, pics.take(96).map { it.stem }); Thumbs.preloadAll(ctx, use, pics.map { it.stem }) }
+                loadAlbums(mine, account, use)
+            }.onFailure { if (!loaded) error = Node.message(it) else ctx.toast(Node.message(it)) }
             draw()
         }
-        if (force) Thumbs.forget(wanted)
         draw()
     }
 
+    private fun loadAlbums(mine: Int, account: String, use: String?) {
+        if (use == null) { albums = emptyList(); return }
+        Node.async(ctx, { c -> Library.albums(ctx, c, use).also { Library.storeAlbums(ctx, account, use, it) } }) { r ->
+            if (mine != generation) return@async
+            r.onSuccess { albums = it; draw() }
+        }
+    }
+
+    // ---- The screen -----------------------------------------------------------------------
+
     private fun draw() {
-        column.removeAllViews()
+        drawHead()
+        drawBody()
+        drawActions()
+    }
+
+    private fun drawHead() {
+        headBox.removeAllViews()
         val head = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(20), ctx.dp(18), ctx.dp(20), ctx.dp(8)) }
         val title = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
-        if (selected.isNotEmpty()) {
-            title.addView(ctx.iconButton(R.drawable.ic_close) { selected.clear(); draw() })
-            title.addView(ctx.text(ctx.resources.getQuantityString(R.plurals.photos_selected, selected.size, selected.size), 20f, display = true), LinearLayout.LayoutParams(0, -2, 1f))
-            title.addView(ctx.iconButton(R.drawable.ic_album, R.color.accent) { addToAlbum() })
-            if (album != null) title.addView(ctx.iconButton(R.drawable.ic_close, R.color.accent) { removeFromAlbum() })
-            title.addView(ctx.iconButton(R.drawable.ic_delete, R.color.bad) { deleteSelected() })
+        val shownList = list()
+        if (inSelection) {
+            title.addView(ctx.iconButton(R.drawable.ic_close) { endSelection() })
+            title.addView(ctx.text(
+                if (selected.isEmpty()) ctx.s(R.string.photos_select_hint) else ctx.resources.getQuantityString(R.plurals.photos_selected, selected.size, selected.size),
+                20f, display = true), LinearLayout.LayoutParams(0, -2, 1f))
+            val all = shownList.isNotEmpty() && shownList.all { it.hash in selected }
+            title.addView(ctx.pill(ctx.s(if (all) R.string.photos_select_none else R.string.photos_select_all)) {
+                if (all) selected.clear() else selected.addAll(shownList.map { it.hash })
+                draw()
+            })
         } else {
             if (album != null) title.addView(ctx.iconButton(R.drawable.ic_back) { onBack() })
             title.addView(ctx.heading(album?.name ?: ctx.s(R.string.tab_photos)), LinearLayout.LayoutParams(0, -2, 1f))
@@ -97,28 +230,70 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             else if (view == "albums") title.addView(ctx.iconButton(R.drawable.ic_plus, R.color.accent) { newAlbum() })
         }
         head.addView(title)
-        if (selected.isEmpty() && album == null) {
+        if (!inSelection && album == null) {
             val tabs = mutableListOf(ctx.s(R.string.photos_tab_library) to (view == null), ctx.s(R.string.photos_tab_albums) to (view == "albums"))
-            head.addView(ctx.chips(tabs) { i -> view = if (i == 0) null else "albums"; draw() }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
-            if (spaces.size > 1) head.addView(ctx.chips(spaces.map { it to (it == space) }) { i -> space = spaces[i]; view = null; load(true) },
+            val row = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
+            row.addView(ctx.chips(tabs) { i -> view = if (i == 0) null else "albums"; draw() }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (loaded) {
+                val count = if (view == "albums") ctx.resources.getQuantityString(R.plurals.photos_album_count, albums.size, albums.size)
+                    else ctx.resources.getQuantityString(R.plurals.photos_count, shownList.size, shownList.size)
+                row.addView(ctx.muted(if (refreshing) "$count · ${ctx.s(R.string.photos_updating)}" else count, 13f).apply { setPadding(ctx.dp(8), 0, 0, 0) })
+            }
+            head.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
+            if (spaces.size > 1) head.addView(ctx.chips(spaces.map { it to (it == space) }) { i -> space = spaces[i]; view = null; loaded = false; photos = emptyList(); albums = emptyList(); load(true) },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
+        } else if (loaded && !inSelection) {
+            head.addView(ctx.muted(ctx.resources.getQuantityString(R.plurals.photos_count, shownList.size, shownList.size), 13f).apply { setPadding(0, ctx.dp(8), 0, 0) })
         }
-        val shown = if (album != null) list().size else photos.size
-        if (loaded && selected.isEmpty()) head.addView(ctx.muted(if (view == "albums") ctx.resources.getQuantityString(R.plurals.photos_album_count, albums.size, albums.size) else ctx.resources.getQuantityString(R.plurals.photos_count, shown, shown), 13f).apply { setPadding(0, ctx.dp(8), 0, 0) })
-        column.addView(head)
+        headBox.addView(head)
+    }
 
+    private fun message(v: View) { body.removeAllViews(); body.addView(v, FrameLayout.LayoutParams(-1, -2)) }
+
+    private fun drawBody() {
         when {
-            Config.loadTicket(ctx) == null -> column.addView(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_account_title), ctx.s(R.string.photos_no_account_hint),
+            Config.loadTicket(ctx) == null -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_account_title), ctx.s(R.string.photos_no_account_hint),
                 ctx.pill(ctx.s(R.string.photos_open_settings), true) { act.show(MainActivity.SETTINGS) }))
-            error != null -> column.addView(ctx.empty(R.drawable.ic_info, ctx.s(R.string.photos_unreachable_title), error!!, ctx.pill(ctx.s(R.string.photos_try_again), true) { load(true) }))
-            !loaded -> column.addView(ctx.muted(ctx.s(R.string.photos_loading)).apply { setPadding(ctx.dp(20), ctx.dp(20), 0, 0) })
-            space == null -> column.addView(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_space_title), ctx.s(R.string.photos_no_space_hint)))
-            view == "albums" && albums.isEmpty() -> column.addView(ctx.empty(R.drawable.ic_album, ctx.s(R.string.photos_no_album_title), ctx.s(R.string.photos_no_album_hint),
+            error != null -> message(ctx.empty(R.drawable.ic_info, ctx.s(R.string.photos_unreachable_title), error!!, ctx.pill(ctx.s(R.string.photos_try_again), true) { error = null; load(true) }))
+            !loaded -> { body.removeAllViews(); body.addView(ctx.loadingView(), FrameLayout.LayoutParams(-1, -1)) }
+            space == null -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_space_title), ctx.s(R.string.photos_no_space_hint)))
+            view == "albums" && albums.isEmpty() -> message(ctx.empty(R.drawable.ic_album, ctx.s(R.string.photos_no_album_title), ctx.s(R.string.photos_no_album_hint),
                 ctx.pill(ctx.s(R.string.photos_new_album), true) { newAlbum() }))
-            view == null && photos.isEmpty() -> column.addView(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_pictures_title), ctx.s(R.string.photos_no_pictures_hint),
+            view == null && photos.isEmpty() -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_pictures_title), ctx.s(R.string.photos_no_pictures_hint),
                 ctx.pill(ctx.s(R.string.photos_photo_backup), true) { act.show(MainActivity.SETTINGS) }))
-            else -> { buildItems(); column.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f)) }
+            else -> {
+                // The grid stays where it is (and so does its scroll position) while the selection or the data change.
+                if (grid.parent !== body) {
+                    body.removeAllViews()
+                    body.addView(grid, FrameLayout.LayoutParams(-1, -1))
+                    body.addView(scrubber, FrameLayout.LayoutParams(-1, -1))
+                }
+                buildItems()
+                scrubber.visibility = if (view == null && photos.size > 60) View.VISIBLE else View.GONE
+            }
         }
+    }
+
+    /** Pictures to act on: what is chosen, from the bottom bar. */
+    private fun drawActions() {
+        actionBar.removeAllViews()
+        actionBar.visibility = if (inSelection && grid.parent === body) View.VISIBLE else View.GONE
+        if (actionBar.visibility == View.GONE) return
+        val any = selected.isNotEmpty()
+        actionBar.addView(action(R.drawable.ic_album, ctx.s(R.string.photos_action_album), R.color.accent, any) { addToAlbum() })
+        if (album != null) actionBar.addView(action(R.drawable.ic_close, ctx.s(R.string.photos_action_remove), R.color.text, any) { removeFromAlbum() })
+        actionBar.addView(action(R.drawable.ic_delete, ctx.s(R.string.photos_action_delete), R.color.bad, any) { deleteSelected() })
+    }
+
+    private fun action(icon: Int, label: String, tint: Int, enabled: Boolean, onClick: () -> Unit) = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setPadding(ctx.dp(4), ctx.dp(8), ctx.dp(4), ctx.dp(8))
+        alpha = if (enabled) 1f else 0.4f
+        addView(ctx.icon(icon, tint).apply { layoutParams = LinearLayout.LayoutParams(ctx.dp(22), ctx.dp(22)) })
+        addView(ctx.text(label, 12f, tint).apply { gravity = Gravity.CENTER; setPadding(0, ctx.dp(4), 0, 0) })
+        if (enabled) { background = ctx.pressable(0, 12); isClickable = true; setOnClickListener { onClick() } }
+        layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
     }
 
     /** What the grid shows: the library or the open album. */
@@ -129,10 +304,17 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         items = if (view == "albums") albums.map { Item.Alb(it) } else {
             val shown = list()
             val out = mutableListOf<Item>()
-            var month = -1
-            shown.forEachIndexed { i, p ->
-                if (album == null && p.month != month) { month = p.month; out += Item.Month(monthLabel(month)) }
-                out += Item.Pic(p, i)
+            if (album != null) shown.forEachIndexed { i, p -> out += Item.Pic(p, i) }
+            else {
+                var i = 0
+                while (i < shown.size) {
+                    val month = shown[i].month
+                    var end = i
+                    while (end < shown.size && shown[end].month == month) end++
+                    out += Item.Month(monthLabel(month), end - i, shown.subList(i, end).map { it.hash })
+                    for (j in i until end) out += Item.Pic(shown[j], j)
+                    i = end
+                }
             }
             out
         }
@@ -140,8 +322,13 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     }
 
     private fun cell(type: Int): View = when (type) {
-        1 -> ctx.text("", 16f, display = true).apply {
-            layoutParams = RecyclerView.LayoutParams(-1, -2); setPadding(ctx.dp(8), ctx.dp(16), 0, ctx.dp(6))
+        1 -> LinearLayout(ctx).apply {
+            layoutParams = RecyclerView.LayoutParams(-1, -2)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ctx.dp(8), ctx.dp(14), ctx.dp(4), ctx.dp(4))
+            addView(ctx.text("", 16f, display = true).apply { id = 1 })
+            addView(ctx.muted("", 13f).apply { id = 3; setPadding(ctx.dp(8), 0, 0, 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ctx.text("", 13f, R.color.accent).apply { id = 2; setPadding(ctx.dp(10), ctx.dp(8), ctx.dp(10), ctx.dp(8)); background = ctx.pressable(0, 14) })
         }
         2 -> LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -157,9 +344,9 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         }
         else -> FrameLayout(ctx).apply {
             layoutParams = RecyclerView.LayoutParams(-1, ctx.dp(1))
-            addView(ImageView(ctx).apply { id = 1; scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(-1, -1).apply { setMargins(ctx.dp(2), ctx.dp(2), ctx.dp(2), ctx.dp(2)) })
+            addView(ImageView(ctx).apply { id = 1; scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(-1, -1).apply { setMargins(ctx.dp(1), ctx.dp(1), ctx.dp(1), ctx.dp(1)) })
             addView(ImageView(ctx).apply { id = 2; setImageResource(R.drawable.ic_check); setColorFilter(ctx.col(R.color.accent_on)); setPadding(ctx.dp(3), ctx.dp(3), ctx.dp(3), ctx.dp(3)) },
-                FrameLayout.LayoutParams(ctx.dp(24), ctx.dp(24), Gravity.TOP or Gravity.END).apply { setMargins(0, ctx.dp(8), ctx.dp(8), 0) })
+                FrameLayout.LayoutParams(ctx.dp(24), ctx.dp(24), Gravity.TOP or Gravity.END).apply { setMargins(0, ctx.dp(6), ctx.dp(6), 0) })
             addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                 if (v.layoutParams.height != v.width && v.width > 0) { v.layoutParams.height = v.width; v.requestLayout() }
             }
@@ -169,7 +356,20 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     private fun bindCell(v: View, item: Item) {
         val s = space ?: return
         when (item) {
-            is Item.Month -> (v as android.widget.TextView).text = item.label
+            is Item.Month -> {
+                v.findViewById<TextView>(1).text = item.label
+                v.findViewById<TextView>(3).text = item.count.toString()
+                val all = item.hashes.all { it in selected }
+                v.findViewById<TextView>(2).visibility = View.GONE
+                // A long press on a month selects it all; a tap does as well once selecting.
+                val toggleMonth = {
+                    if (all) selected.removeAll(item.hashes.toSet()) else selected.addAll(item.hashes)
+                    selecting = true
+                    draw()
+                }
+                v.setOnLongClickListener { toggleMonth(); true }
+                v.setOnClickListener { if (inSelection) toggleMonth() }
+            }
             is Item.Alb -> {
                 val a = item.album
                 val by = byHash
@@ -177,23 +377,23 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 val img = v.findViewById<ImageView>(1)
                 img.scaleType = ImageView.ScaleType.CENTER_CROP
                 img.clearColorFilter()
-                if (cover != null) Thumbs.load(ctx, s, cover.stem, img, ctx.getDrawable(R.drawable.ic_image)?.also { it.setTint(ctx.col(R.color.muted)) })
+                if (cover != null) Thumbs.load(ctx, s, cover.stem, img, ctx.getDrawable(R.drawable.ic_image)?.also { it.setTint(ctx.col(R.color.muted)) }, ctx.dp(180))
                 else { img.tag = null; img.setImageResource(R.drawable.ic_album); img.scaleType = ImageView.ScaleType.CENTER; img.setColorFilter(ctx.col(R.color.muted)) }
-                v.findViewById<android.widget.TextView>(2).text = a.name
-                v.findViewById<android.widget.TextView>(3).text = ctx.resources.getQuantityString(R.plurals.photos_count, a.items.count { it in by }, a.items.count { it in by })
+                v.findViewById<TextView>(2).text = a.name
+                v.findViewById<TextView>(3).text = ctx.resources.getQuantityString(R.plurals.photos_count, a.items.count { it in by }, a.items.count { it in by })
                 v.setOnClickListener { view = a.id; draw() }
             }
             is Item.Pic -> {
                 val p = item.photo
-                Thumbs.load(ctx, s, p.stem, v.findViewById(1), ctx.getDrawable(R.drawable.ic_image)?.also { it.setTint(ctx.col(R.color.line)) })
+                Thumbs.load(ctx, s, p.stem, v.findViewById(1), android.graphics.drawable.ColorDrawable(ctx.col(R.color.panel2)), cellPx)
                 val on = p.hash in selected
                 v.findViewById<ImageView>(2).apply {
-                    visibility = if (selected.isNotEmpty()) View.VISIBLE else View.GONE
+                    visibility = if (inSelection) View.VISIBLE else View.GONE
                     background = ctx.shape(if (on) ctx.col(R.color.accent) else 0x66000000, 12, if (on) 0 else 0xFFFFFFFF.toInt())
                     setColorFilter(if (on) ctx.col(R.color.accent_on) else 0)
                 }
                 v.alpha = if (on) 0.7f else 1f
-                v.setOnClickListener { if (selected.isNotEmpty()) toggle(p) else Viewer(ctx, s, list(), item.index).show() }
+                v.setOnClickListener { if (inSelection) toggle(p) else Viewer(ctx, s, list(), item.index).show() }
                 v.setOnLongClickListener { toggle(p); true }
             }
         }
@@ -201,47 +401,271 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
 
     private fun toggle(p: Photo) {
         if (!selected.add(p.hash)) selected.remove(p.hash)
+        selecting = true
         draw()
+    }
+
+    /** The month under the first row on screen, for the scrubber's bubble. */
+    private fun monthAt(position: Int): String? {
+        var i = position.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        while (i >= 0) { (items.getOrNull(i) as? Item.Month)?.let { return it.label }; i-- }
+        return (items.firstOrNull { it is Item.Month } as? Item.Month)?.label
+    }
+
+    /**
+     * A handle at the right edge that follows the scroll and can be dragged to jump through the
+     * years: a bubble tells the month it is at.
+     */
+    private inner class Scrubber : View(ctx) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = ctx.dp(14).toFloat(); color = ctx.col(R.color.accent_on); typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL) }
+        private val yearText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = ctx.dp(12).toFloat(); typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL); textAlign = Paint.Align.RIGHT }
+        private var dragging = false
+        private var dragY = 0f
+        /** Scrolling just happened: the years and the month are shown for a moment. */
+        private var active = false
+        private val fade = Runnable { active = false; invalidate() }
+        private val strip = ctx.dp(44)
+        private val handleH = ctx.dp(56).toFloat()
+        private val pad = ctx.dp(6).toFloat()
+        /** Where each year starts, as a share of the scroll, worked out from the rows of each month. */
+        private var years: List<Pair<String, Float>> = emptyList()
+        private var yearsFor: List<Item>? = null
+
+        init {
+            grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) {
+                    if (dragging) return
+                    active = true; removeCallbacks(fade); postDelayed(fade, 1300); invalidate()
+                }
+            })
+        }
+
+        // The height of everything, worked out from the rows of each month: the grid's own estimate
+        // of it is rough, and the handle must stand where the month really is.
+        private var model: List<Item>? = null
+        private var monthPos = IntArray(0)
+        private var monthY = FloatArray(0)
+        private var total = 1f
+        private var cell = 1f
+        private val head get() = ctx.dp(52).toFloat()
+
+        private fun build() {
+            val cellNow = (grid.width - grid.paddingLeft - grid.paddingRight) / columns.toFloat()
+            if (model === items && cellNow == cell) return
+            model = items; cell = cellNow
+            val pos = mutableListOf<Int>(); val ys = mutableListOf<Float>()
+            var y = 0f
+            items.forEachIndexed { i, item ->
+                if (item is Item.Month) {
+                    pos += i; ys += y
+                    y += head + kotlin.math.ceil(item.count / columns.toDouble()).toFloat() * cell
+                }
+            }
+            monthPos = pos.toIntArray(); monthY = ys.toFloatArray(); total = y + grid.paddingBottom
+        }
+
+        private fun range() = (total - grid.height).coerceAtLeast(1f)
+
+        /** How far the first row on screen is from the top of everything. */
+        private fun offset(): Float {
+            build()
+            val p = layout.findFirstVisibleItemPosition().coerceAtLeast(0)
+            val m = monthPos.indexOfLast { it <= p }.coerceAtLeast(0)
+            if (monthPos.isEmpty()) return 0f
+            val inside = if (p == monthPos[m]) 0f else head + ((p - monthPos[m] - 1) / columns) * cell
+            val top = layout.findViewByPosition(p)?.top ?: 0
+            return monthY[m] + inside - top
+        }
+
+        private fun fraction() = (offset() / range()).coerceIn(0f, 1f)
+        private fun travel() = height - handleH - 2 * pad
+
+        private fun markYears() {
+            build()
+            if (yearsFor === items) return
+            yearsFor = items
+            var last = ""
+            val out = mutableListOf<Pair<String, Float>>()
+            monthPos.forEachIndexed { k, i ->
+                val year = (items[i] as Item.Month).label.takeLast(4)
+                if (year != last) { out += year to (monthY[k] / range()).coerceIn(0f, 1f); last = year }
+            }
+            years = out
+        }
+
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (e.x < width - strip) return false
+                    snapped = -1; dragging = true; parent.requestDisallowInterceptTouchEvent(true)
+                    jump(e.y)
+                }
+                MotionEvent.ACTION_MOVE -> if (dragging) jump(e.y)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { dragging = false; active = true; removeCallbacks(fade); postDelayed(fade, 1300); invalidate() }
+            }
+            return dragging
+        }
+
+        /** The month the finger is on while dragging: the grid goes to its start, and the handle sits on it. */
+        private var snapped = -1
+
+        private fun jump(y: Float) {
+            dragY = y
+            build()
+            if (monthPos.isEmpty()) return
+            val f = ((y - pad - handleH / 2) / travel()).coerceIn(0f, 1f)
+            val at = f * range()
+            val m = monthY.indexOfLast { it <= at }.coerceAtLeast(0)
+            if (m != snapped) {
+                snapped = m
+                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                grid.stopScroll()
+                layout.scrollToPositionWithOffset(monthPos[m], 0)
+            }
+            invalidate()
+        }
+
+        private fun pill(c: Canvas, label: String, right: Float, mid: Float) {
+            val w = text.measureText(label) + ctx.dp(28)
+            val h = ctx.dp(40).toFloat()
+            paint.color = ctx.col(R.color.accent); paint.alpha = 255
+            c.drawRoundRect(RectF(right - w, mid - h / 2, right, mid + h / 2), h / 2, h / 2, paint)
+            c.drawText(label, right - w + ctx.dp(14), mid + text.textSize / 3, text)
+        }
+
+        override fun onDraw(c: Canvas) {
+            build()
+            if (range() < ctx.dp(200)) return
+            // Dragging: the handle sits on the month the grid went to; else it follows the scroll.
+            val f = if (dragging && snapped >= 0) (monthY[snapped] / range()).coerceIn(0f, 1f) else fraction()
+            val top = pad + f * travel()
+            val x = width - ctx.dp(12).toFloat()
+            val showing = dragging || active
+            if (dragging) {
+                // The rail: a month is a dot, a year a label; the finger picks among them.
+                paint.color = ctx.col(R.color.panel); paint.alpha = 215
+                c.drawRoundRect(RectF(width - strip.toFloat(), pad, width.toFloat() - ctx.dp(2), height - pad), ctx.dp(18).toFloat(), ctx.dp(18).toFloat(), paint)
+                paint.color = ctx.col(R.color.muted); paint.alpha = 150
+                var lastDot = -1000f
+                monthY.forEach { my ->
+                    val y = pad + (my / range()).coerceIn(0f, 1f) * travel() + handleH / 2
+                    if (y - lastDot >= ctx.dp(7)) { c.drawCircle(x, y, ctx.dp(1.5f).toFloat(), paint); lastDot = y }
+                }
+            }
+            if (showing) {
+                markYears()
+                yearText.color = ctx.col(if (dragging) R.color.text else R.color.muted)
+                var lastY = -1000f
+                years.forEach { (year, share) ->
+                    val y = pad + share * travel() + handleH / 2
+                    if (y - lastY < ctx.dp(26)) return@forEach
+                    lastY = y
+                    if (!dragging) {
+                        val w = yearText.measureText(year)
+                        paint.color = ctx.col(R.color.panel); paint.alpha = 225
+                        c.drawRoundRect(RectF(x - ctx.dp(16) - w - ctx.dp(6), y - ctx.dp(11), x - ctx.dp(4), y + ctx.dp(11)), ctx.dp(11).toFloat(), ctx.dp(11).toFloat(), paint)
+                    }
+                    c.drawText(year, x - ctx.dp(10), y + yearText.textSize / 3, yearText)
+                }
+            }
+            paint.color = ctx.col(if (dragging) R.color.accent else R.color.muted)
+            paint.alpha = if (dragging) 255 else 140
+            c.drawRoundRect(RectF(x - ctx.dp(3), top, x + ctx.dp(3), top + handleH), ctx.dp(3).toFloat(), ctx.dp(3).toFloat(), paint)
+            if (showing) {
+                val label = if (dragging && snapped >= 0) (items[monthPos[snapped]] as Item.Month).label
+                    else monthAt(layout.findFirstVisibleItemPosition()) ?: return
+                if (dragging) pill(c, label, width - strip.toFloat() - ctx.dp(8), top + handleH / 2)
+                else pill(c, label, width - ctx.dp(16).toFloat(), ctx.dp(34).toFloat())
+            }
+        }
     }
 
     // ---- Albums ---------------------------------------------------------------------------
 
     private fun change(work: (AmanaClient) -> Unit) =
-        Node.async(ctx, work) { r -> r.onFailure { ctx.toast(Node.message(it)) }; load() }
+        Node.async(ctx, work) { r -> r.onFailure { ctx.toast(Node.message(it)) }; reload() }
 
     private fun newAlbum(with: List<String> = emptyList()) {
         val s = space ?: return
         ctx.askText(ctx.s(R.string.photos_new_album), "", ctx.s(R.string.photos_create)) { name ->
             Node.async(ctx, { c -> Library.create(ctx, c, s, name, with) }) { r ->
                 r.onFailure { ctx.toast(Node.message(it)) }
-                r.onSuccess { selected.clear(); view = if (with.isEmpty()) "albums" else view }
-                load()
+                r.onSuccess { selected.clear(); selecting = false; view = if (with.isEmpty()) "albums" else view }
+                reload()
             }
         }
     }
 
+    /** What changed on the node is read again, whatever was read a moment ago. */
+    private fun reload() { lastRefresh = 0; load() }
+
+    /** The albums to put the chosen pictures in, with their covers; the ones that already have them all are marked. */
     private fun addToAlbum() {
         val s = space ?: return
         val hashes = selected.toList()
-        val options = albums.map { a ->
-            a.name to {
-                selected.clear()
+        val dialog = Dialog(ctx).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
+        val sheet = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dp(8), ctx.dp(14), ctx.dp(8), ctx.dp(20))
+            background = ctx.shape(ctx.col(R.color.panel), 24)
+        }
+        sheet.addView(ctx.muted(ctx.resources.getQuantityString(R.plurals.photos_add_title, hashes.size, hashes.size), 12f).apply { setPadding(ctx.dp(14), 0, 0, ctx.dp(6)) })
+        fun row(lead: View, title: String, note: String?, enabled: Boolean, onTap: () -> Unit) = LinearLayout(ctx).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(ctx.dp(14), ctx.dp(8), ctx.dp(14), ctx.dp(8))
+            alpha = if (enabled) 1f else 0.5f
+            if (enabled) { background = ctx.pressable(0, 14); isClickable = true; setOnClickListener { dialog.dismiss(); onTap() } }
+            addView(lead)
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(ctx.text(title, 15f))
+                if (note != null) addView(ctx.muted(note, 12f))
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = ctx.dp(12) })
+        }
+        sheet.addView(row(FrameLayout(ctx).apply {
+            background = ctx.shape(ctx.col(R.color.accent_soft), 10)
+            addView(ctx.icon(R.drawable.ic_plus, R.color.accent, 22).apply { layoutParams = FrameLayout.LayoutParams(ctx.dp(22), ctx.dp(22), Gravity.CENTER) })
+            layoutParams = LinearLayout.LayoutParams(ctx.dp(52), ctx.dp(52))
+        }, ctx.s(R.string.photos_new_album_menu), null, true) { newAlbum(hashes) })
+        val by = byHash
+        albums.forEach { a ->
+            val already = hashes.all { it in a.items }
+            val thumb = ImageView(ctx).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = ctx.shape(ctx.col(R.color.panel2), 10)
+                clipToOutline = true; outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+                layoutParams = LinearLayout.LayoutParams(ctx.dp(52), ctx.dp(52))
+            }
+            (by[a.cover] ?: a.items.firstNotNullOfOrNull { by[it] })?.let { Thumbs.load(ctx, s, it.stem, thumb, null, 160) }
+            val count = ctx.resources.getQuantityString(R.plurals.photos_count, a.items.count { it in by }, a.items.count { it in by })
+            sheet.addView(row(thumb, a.name, if (already) ctx.s(R.string.photos_already_in, count) else count, !already) {
+                selected.clear(); selecting = false
                 change { c ->
                     Library.update(ctx, c, s, a.id) { fresh ->
                         val merged = fresh.items + hashes.filter { it !in fresh.items }
                         fresh.copy(items = merged, cover = fresh.cover ?: merged.firstOrNull())
                     }
                 }
-            }
-        } + (ctx.s(R.string.photos_new_album_menu) to { newAlbum(hashes) })
-        ctx.menu(ctx.s(R.string.photos_add_to_album), options)
+                ctx.toast(ctx.resources.getQuantityString(R.plurals.photos_added_to, hashes.size, hashes.size, a.name))
+            })
+        }
+        dialog.setContentView(ScrollViewOf(sheet))
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        dialog.show()
     }
+
+    private fun ScrollViewOf(v: View) = android.widget.ScrollView(ctx).apply { addView(v) }
 
     private fun removeFromAlbum() {
         val s = space ?: return
         val a = album ?: return
         val gone = selected.toSet()
-        selected.clear()
+        selected.clear(); selecting = false
         change { c ->
             Library.update(ctx, c, s, a.id) { fresh ->
                 val rest = fresh.items.filter { it !in gone }
@@ -266,8 +690,12 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         val s = space ?: return
         val victims = photos.filter { it.hash in selected }
         ctx.confirm(ctx.resources.getQuantityString(R.plurals.photos_delete_title, victims.size, victims.size), ctx.s(R.string.photos_delete_message), ctx.s(R.string.photos_delete)) {
-            selected.clear()
+            selected.clear(); selecting = false
             change { c -> victims.forEach { c.delete(s, it.path) } }
         }
     }
 }
+
+private const val SPANS = 840
+private const val MIN_COLUMNS = 2
+private const val MAX_COLUMNS = 8

@@ -205,6 +205,7 @@ object Accounts {
         File(c.filesDir, a.keyFile).delete()
         File(c.filesDir, a.relayFile).delete()
         PhotoSync.forget(c, a.id) // its backup goes with it
+        Library.forget(c, a.id) // and what its gallery kept
     }
 
     fun newId(): String = (1..8).joinToString("") { "0123456789abcdef"[kotlin.random.Random.nextInt(16)].toString() }

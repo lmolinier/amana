@@ -103,9 +103,15 @@ pub struct Client {
     backend: Arc<ClientBackend>,
     node: EndpointAddr,
     control: Mutex<Option<ControlClient>>,
+    /// The session of the last download: the node's answer is the same for every file of a
+    /// gallery (hundreds of thumbnails), so it is asked for once in a while, not for each file.
+    session: Mutex<Option<(std::time::Instant, Session)>>,
     /// The relay this client was given, to show in a diagnosis.
     relay: Option<String>,
 }
+
+/// How long a session is reused for downloads.
+const SESSION_REUSE: Duration = Duration::from_secs(600);
 
 impl Client {
     /// Prepares a client for the node at `ticket`. The connection is made on the first call.
@@ -128,6 +134,7 @@ impl Client {
             backend,
             node,
             control: Mutex::new(None),
+            session: Mutex::new(None),
             relay,
         })
     }
@@ -425,6 +432,83 @@ impl Client {
         }
     }
 
+    /// Every picture of the space (any folder but the node's own `.thumbnails` and `.albums`), a
+    /// page at a time: a gallery of tens of thousands does not fit in one message. A node that
+    /// does not know the request (an older one) is asked for its whole tree instead.
+    pub fn pictures(&self, space: &str) -> Result<Vec<TreeEntryDto>, ClientError> {
+        self.pictures_in_pages(space, 3000)
+    }
+
+    /// [`Client::pictures`] with the size of a page given (for tests).
+    #[doc(hidden)]
+    pub fn pictures_in_pages(
+        &self,
+        space: &str,
+        page: u32,
+    ) -> Result<Vec<TreeEntryDto>, ClientError> {
+        let mut all = Vec::new();
+        let mut after = String::new();
+        loop {
+            let reply = self.call(
+                &RemoteRequest::FilesPictures {
+                    space: space.into(),
+                    after: after.clone(),
+                    limit: page,
+                },
+                None,
+            );
+            match reply {
+                Ok(RemoteReply::Pictures { entries, next }) => {
+                    all.extend(entries);
+                    match next {
+                        Some(n) => after = n,
+                        None => return Ok(all),
+                    }
+                }
+                Ok(other) => return unexpected(other),
+                Err(ClientError::Remote(_)) if all.is_empty() => {
+                    const PICTURES: [&str; 6] = ["jpg", "jpeg", "png", "gif", "webp", "bmp"];
+                    return Ok(self
+                        .tree(space)?
+                        .into_iter()
+                        .filter(|e| {
+                            let first = e.path.split('/').next().unwrap_or("");
+                            let ext = e.path.rsplit_once('.').map_or("", |(_, x)| x);
+                            first != ".thumbnails"
+                                && first != ".albums"
+                                && PICTURES.iter().any(|p| ext.eq_ignore_ascii_case(p))
+                        })
+                        .collect());
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    /// The thumbnails of several pictures at once (see [`RemoteRequest::FilesThumbnails`]): the
+    /// ones found as (hash, JPEG), and the hashes that have none. Hashes in neither were left
+    /// for a next call. A node that does not know the request gives a `ClientError::Remote`.
+    #[allow(clippy::type_complexity)]
+    pub fn thumbnails(
+        &self,
+        space: &str,
+        hashes: &[String],
+        size: u16,
+    ) -> Result<(Vec<(String, Vec<u8>)>, Vec<String>), ClientError> {
+        let reply = self.call(
+            &RemoteRequest::FilesThumbnails {
+                space: space.into(),
+                hashes: hashes.to_vec(),
+                size,
+            },
+            None,
+        )?;
+        match reply {
+            RemoteReply::Thumbnails { found, missing } => Ok((found, missing)),
+            other => unexpected(other),
+        }
+    }
+
     pub fn rm(&self, space: &str, path: &str) -> Result<(), ClientError> {
         let request = RemoteRequest::FilesRm {
             space: space.into(),
@@ -509,18 +593,36 @@ impl Client {
             RemoteReply::Plan(r) => r,
             other => return unexpected(other),
         };
-        let session: Session = match self.call(&RemoteRequest::Session, None)? {
-            RemoteReply::Session(s) => s,
-            other => return unexpected(other),
-        };
-        self.backend.install(&session);
-        self.runtime.block_on(download::download(
+        let session = self.session()?;
+        let done = self.runtime.block_on(download::download(
             &self.network,
             &session,
             &record,
             out,
             DownloadOptions::default(),
-        ))
+        ));
+        if done.is_err() {
+            // Its peers or its certificate may be the reason: ask again next time.
+            *self.session.locked() = None;
+        }
+        done
+    }
+
+    /// The session for a download: the last one while it is recent (its certificate lasts an
+    /// hour), else a new one from the node.
+    fn session(&self) -> Result<Session, ClientError> {
+        if let Some((at, session)) = &*self.session.locked() {
+            if at.elapsed() < SESSION_REUSE {
+                return Ok(session.clone());
+            }
+        }
+        let session: Session = match self.call(&RemoteRequest::Session, None)? {
+            RemoteReply::Session(s) => s,
+            other => return unexpected(other),
+        };
+        self.backend.install(&session);
+        *self.session.locked() = Some((std::time::Instant::now(), session.clone()));
+        Ok(session)
     }
 }
 

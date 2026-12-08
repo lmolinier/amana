@@ -6,7 +6,6 @@
     <string name="files_open_settings">Ouvrir les Réglages</string>
     <string name="files_unreachable_title">Nœud injoignable</string>
     <string name="files_try_again">Réessayer</string>
-    <string name="files_loading">Chargement…</string>
     <string name="files_no_space_title">Pas encore d’espace</string>
     <string name="files_no_space_hint">Créez un espace pour commencer à stocker des fichiers.</string>
     <string name="files_create_space">Créer un espace</string>
@@ -38,7 +37,6 @@
     <string name="photos_open_settings">Ouvrir les Réglages</string>
     <string name="photos_unreachable_title">Nœud injoignable</string>
     <string name="photos_try_again">Réessayer</string>
-    <string name="photos_loading">Chargement…</string>
     <string name="photos_no_space_title">Pas encore d’espace</string>
     <string name="photos_no_space_hint">Créez un espace dans Fichiers, ou activez la sauvegarde des photos dans les Réglages.</string>
     <string name="photos_no_album_title">Pas encore d’album</string>
@@ -97,4 +95,43 @@
     <string name="docs_space_no_delete">Un espace ne peut pas encore être supprimé</string>
     <string name="docs_space_no_move">Les espaces ne peuvent pas être déplacés</string>
     <string name="docs_no_move_across">Un fichier ne peut pas être déplacé vers un autre espace</string>
+    <string name="photos_select">Sélectionner</string>
+    <string name="photos_select_all">Tout</string>
+    <string name="photos_select_none">Aucune</string>
+    <string name="photos_select_hint">Choisissez des photos</string>
+    <string name="photos_updating">mise à jour…</string>
+    <string name="photos_action_album">Ajouter à un album</string>
+    <string name="photos_action_remove">Retirer de l’album</string>
+    <string name="photos_action_delete">Supprimer</string>
+    <string name="photos_already_in">Déjà dedans · %1$s</string>
+    <plurals name="photos_add_title">
+        <item quantity="one">Ajouter %1$d photo à un album</item>
+        <item quantity="other">Ajouter %1$d photos à un album</item>
+    </plurals>
+    <plurals name="photos_added_to">
+        <item quantity="one">%1$d photo ajoutée à « %2$s »</item>
+        <item quantity="other">%1$d photos ajoutées à « %2$s »</item>
+    </plurals>
+    <string name="files_menu_preview">Aperçu</string>
+    <string name="files_sort">Trier par</string>
+    <string name="files_sort_name">Nom</string>
+    <string name="files_sort_date">Date</string>
+    <string name="files_sort_size">Taille</string>
+    <plurals name="files_count">
+        <item quantity="one">%1$d élément</item>
+        <item quantity="other">%1$d éléments</item>
+    </plurals>
+    <plurals name="files_folders">
+        <item quantity="one">%1$d dossier</item>
+        <item quantity="other">%1$d dossiers</item>
+    </plurals>
+    <string name="preview_open_with">Ouvrir avec…</string>
+    <string name="preview_loading">Chargement…</string>
+    <string name="preview_failed">Ce fichier ne peut pas être lu.</string>
+    <string name="preview_truncated">début seulement</string>
+    <string name="preview_none">Pas d’aperçu pour ce type de fichier.</string>
+    <plurals name="preview_pages">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
 </resources>

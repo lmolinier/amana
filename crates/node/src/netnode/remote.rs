@@ -18,6 +18,9 @@ use amana_remote::{
 };
 
 use super::*;
+
+/// The thumbnails found (content hash, JPEG bytes) and the hashes that have none.
+type ThumbsFound = (Vec<(String, Vec<u8>)>, Vec<String>);
 use crate::{accounts::Accounts, dto::RemoteClientInfo};
 
 /// Lifetime of the device certificate handed to a client. A revoked client keeps this much
@@ -231,6 +234,22 @@ impl Node {
                 RemoteReply::Done
             }
             RemoteRequest::FilesTree { space } => RemoteReply::Tree(self.tree(&space)?),
+            RemoteRequest::FilesPictures {
+                space,
+                after,
+                limit,
+            } => {
+                let (entries, next) = self.pictures_page(&space, &after, limit)?;
+                RemoteReply::Pictures { entries, next }
+            }
+            RemoteRequest::FilesThumbnails {
+                space,
+                hashes,
+                size,
+            } => {
+                let (found, missing) = self.thumbnails(&space, &hashes, size)?;
+                RemoteReply::Thumbnails { found, missing }
+            }
             RemoteRequest::FilesHistory { space } => RemoteReply::History(self.history(&space)?),
             RemoteRequest::FilesPlan { space, path } => {
                 RemoteReply::Plan(self.file_record(&space, &path)?)
@@ -295,6 +314,184 @@ impl Node {
         }
         found.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(found)
+    }
+
+    /// The thumbnails of several pictures at once. They are read by a few threads together (on a
+    /// network disk each file is a round trip), shrunk if a smaller size is asked for, and the
+    /// reply stops when it is full: what is left out is not mentioned, the client asks again.
+    fn thumbnails(
+        &self,
+        space: &str,
+        hashes: &[String],
+        size: u16,
+    ) -> Result<ThumbsFound, NodeError> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const MAX_HASHES: usize = 96;
+        const BUDGET: usize = 3 * 1024 * 1024;
+        const WORKERS: usize = 8;
+
+        self.space(space)?;
+        let side = if size == 0 {
+            0
+        } else {
+            u32::from(size).clamp(16, 512)
+        };
+        let stems: Vec<String> = hashes
+            .iter()
+            .take(MAX_HASHES)
+            .map(|h| h.chars().filter(char::is_ascii_alphanumeric).collect())
+            .collect();
+        let next = AtomicUsize::new(0);
+        let slots: Vec<std::sync::Mutex<Option<Vec<u8>>>> =
+            stems.iter().map(|_| Default::default()).collect();
+        std::thread::scope(|scope| {
+            for _ in 0..WORKERS.min(stems.len()) {
+                scope.spawn(|| loop {
+                    let i = next.fetch_add(1, Ordering::SeqCst);
+                    if i >= stems.len() {
+                        break;
+                    }
+                    let bytes = self.thumbnail_bytes(space, &stems[i], side);
+                    *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = bytes;
+                });
+            }
+        });
+        let (mut found, mut missing, mut total) = (Vec::new(), Vec::new(), 0usize);
+        for (i, slot) in slots.into_iter().enumerate() {
+            let bytes = slot.into_inner().unwrap_or_else(|e| e.into_inner());
+            match bytes {
+                Some(b) => {
+                    if total + b.len() > BUDGET && !found.is_empty() {
+                        break;
+                    }
+                    total += b.len();
+                    found.push((hashes[i].clone(), b));
+                }
+                None => missing.push(hashes[i].clone()),
+            }
+        }
+        Ok((found, missing))
+    }
+
+    /// One thumbnail at `side` pixels (0: as stored), from what was made before if possible.
+    fn thumbnail_bytes(&self, space: &str, stem: &str, side: u32) -> Option<Vec<u8>> {
+        type Key = (String, String, String, u32);
+        type Made = (std::collections::HashMap<Key, Arc<Vec<u8>>>, usize);
+        static MADE: std::sync::LazyLock<std::sync::Mutex<Made>> =
+            std::sync::LazyLock::new(Default::default);
+        const KEEP_BYTES: usize = 24 * 1024 * 1024;
+
+        if stem.is_empty() {
+            return None;
+        }
+        let key = (
+            self.identity.id().to_string(),
+            space.to_string(),
+            stem.to_string(),
+            side,
+        );
+        if let Some(hit) = MADE.lock().unwrap_or_else(|e| e.into_inner()).0.get(&key) {
+            return Some(hit.as_ref().clone());
+        }
+        let shard = stem.get(..2).unwrap_or("_");
+        let mut stored = Vec::new();
+        let found = self
+            .read_file(
+                space,
+                &format!(".thumbnails/{shard}/{stem}.jpg"),
+                &mut stored,
+            )
+            .is_ok()
+            || {
+                stored.clear();
+                self.read_file(space, &format!(".thumbnails/{stem}.jpg"), &mut stored)
+                    .is_ok()
+            };
+        if !found || stored.is_empty() {
+            return None;
+        }
+        if side == 0 {
+            return Some(stored);
+        }
+        let small = shrink_jpeg(&stored, side).unwrap_or(stored);
+        let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
+        if made.1 + small.len() > KEEP_BYTES {
+            made.0.clear();
+            made.1 = 0;
+        }
+        made.1 += small.len();
+        made.0.insert(key, Arc::new(small.clone()));
+        Some(small)
+    }
+
+    /// A page of the pictures of a space, by path. The whole list is made once (the folders are
+    /// walked, the node's own `.thumbnails` and `.albums` left out: they hold two files for each
+    /// picture) and kept for a short while, so that the pages of one gallery do not each walk
+    /// the space again.
+    fn pictures_page(
+        &self,
+        space: &str,
+        after: &str,
+        limit: u32,
+    ) -> Result<(Vec<amana_remote::TreeEntryDto>, Option<String>), NodeError> {
+        type Key = (String, String);
+        type Listing = (std::time::Instant, Arc<Vec<amana_remote::TreeEntryDto>>);
+        static KEPT: std::sync::LazyLock<std::sync::Mutex<HashMap<Key, Listing>>> =
+            std::sync::LazyLock::new(Default::default);
+        const KEEP: Duration = Duration::from_secs(60);
+        const PICTURES: [&str; 6] = ["jpg", "jpeg", "png", "gif", "webp", "bmp"];
+
+        let key = (self.identity.id().to_string(), space.to_string());
+        let kept = {
+            let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+            kept.get(&key)
+                .filter(|(at, _)| !after.is_empty() && at.elapsed() < KEEP)
+                .map(|(_, all)| all.clone())
+        };
+        let all = match kept {
+            Some(all) => all,
+            None => {
+                let mut found = Vec::new();
+                let mut folders = vec![String::new()];
+                while let Some(dir) = folders.pop() {
+                    for entry in self.list_detailed(space, &dir)? {
+                        let path = if dir.is_empty() {
+                            entry.name.clone()
+                        } else {
+                            format!("{dir}/{}", entry.name)
+                        };
+                        if entry.is_dir {
+                            if path != ".thumbnails" && path != ".albums" {
+                                folders.push(path);
+                            }
+                        } else if let Some(content_hash) = entry.content_hash {
+                            let ext = entry.name.rsplit_once('.').map_or("", |(_, e)| e);
+                            if PICTURES.iter().any(|p| ext.eq_ignore_ascii_case(p)) {
+                                found.push(amana_remote::TreeEntryDto {
+                                    path,
+                                    size: entry.size.unwrap_or(0),
+                                    modified: entry.modified.unwrap_or(0),
+                                    content_hash,
+                                });
+                            }
+                        }
+                    }
+                }
+                found.sort_by(|a, b| a.path.cmp(&b.path));
+                let all = Arc::new(found);
+                let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+                kept.retain(|_, (at, _)| at.elapsed() < KEEP);
+                kept.insert(key, (std::time::Instant::now(), all.clone()));
+                all
+            }
+        };
+        let start = all.partition_point(|e| e.path.as_str() <= after);
+        let limit = (limit as usize).clamp(1, 20_000);
+        let page: Vec<_> = all[start..].iter().take(limit).cloned().collect();
+        let next = (start + page.len() < all.len())
+            .then(|| page.last().map(|e| e.path.clone()))
+            .flatten();
+        Ok((page, next))
     }
 
     /// The chunk list of a file, with the keys: enough to read it, nothing more.
@@ -651,4 +848,19 @@ pub(crate) fn parse_device(hex_key: &str) -> Result<DeviceId, NodeError> {
             NodeError::Invalid("invalid device key (64 hexadecimal characters expected)".into())
         })?;
     Ok(DeviceId::from_bytes(bytes))
+}
+
+/// A JPEG shrunk to fit in a square of `side` pixels; as it is when it already fits.
+fn shrink_jpeg(jpeg: &[u8], side: u32) -> Option<Vec<u8>> {
+    use image::{codecs::jpeg::JpegEncoder, imageops::FilterType, ImageFormat};
+    let image = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg).ok()?;
+    if image.width() <= side && image.height() <= side {
+        return Some(jpeg.to_vec());
+    }
+    let small = image.resize(side, side, FilterType::Triangle);
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, if side <= 48 { 45 } else { 72 })
+        .encode_image(&small.to_rgb8())
+        .ok()?;
+    Some(out)
 }

@@ -81,6 +81,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private val destination = ctx.muted("", 14f)
     private val mobileNote = ctx.muted("", 13f).apply { setPadding(0, 0, 0, ctx.dp(8)) }
     private val mobile = Switch(ctx).apply { text = ctx.s(R.string.backup_switch_mobile); setTextColor(ctx.col(R.color.text)); textSize = 15f }
+    private val foldersText = ctx.muted("", 14f)
     private val videos = Switch(ctx).apply { text = ctx.s(R.string.backup_switch_videos); setTextColor(ctx.col(R.color.text)); textSize = 15f }
     private var loading = false
 
@@ -142,6 +143,14 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             }.also { it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
             ctx.pill(ctx.s(R.string.backup_change)) { chooseSpace() },
         ).apply { setPadding(0, ctx.dp(12), 0, ctx.dp(12)) }
+        val foldersRow = row(
+            LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(ctx.text(ctx.s(R.string.backup_folders), 15f))
+                addView(foldersText)
+            }.also { it.layoutParams = LinearLayout.LayoutParams(0, -2, 1f) },
+            ctx.pill(ctx.s(R.string.backup_change)) { chooseFolders() },
+        ).apply { setPadding(0, ctx.dp(12), 0, ctx.dp(12)) }
         enabled.setOnCheckedChangeListener { _, on ->
             if (loading) return@setOnCheckedChangeListener
             if (on && !PhotoSync.hasPermission(ctx)) ctx.requestPhotoAccess()
@@ -163,7 +172,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         )
         configColumn.addView(ctx.card(
             enabled.apply { setPadding(0, ctx.dp(4), 0, ctx.dp(8)) },
-            divider(), spaceRow, divider(),
+            divider(), spaceRow, divider(), foldersRow, divider(),
             mobile.apply { setPadding(0, ctx.dp(12), 0, ctx.dp(4)) },
             mobileNote,
             divider(),
@@ -200,6 +209,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         videos.isChecked = settings.videos
         loading = false
         destination.text = ctx.s(R.string.backup_space_label, settings.space)
+        drawFolders()
         drawStatus(); drawHistory(); count(); drawRecent()
     }
 
@@ -266,6 +276,44 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     fun permissionAnswered() {
         if (PhotoSync.hasPermission(ctx)) { PhotoSync.apply(ctx); if (settings.enabled) PhotoSync.runNow(ctx) }
         drawStatus(); count()
+    }
+
+    private fun drawFolders() {
+        val chosen = settings.folders
+        foldersText.text = when {
+            chosen == null -> ctx.s(R.string.backup_folders_all)
+            chosen.isEmpty() -> ctx.s(R.string.backup_folders_none)
+            else -> chosen.joinToString(", ") { it.second }
+        }
+    }
+
+    /** Which folders of the phone are saved: a list with a box each; "all" when none is narrowed down. */
+    private fun chooseFolders() {
+        if (!PhotoSync.hasPermission(ctx)) { ctx.requestPhotoAccess(); return }
+        thread {
+            val found = PhotoSync.folders(ctx, settings.videos)
+            ctx.runOnUiThread {
+                if (found.isEmpty()) { ctx.toast(ctx.s(R.string.backup_folders_empty)); return@runOnUiThread }
+                val before = settings.folders
+                val ticked = BooleanArray(found.size) { i -> before == null || before.any { it.first == found[i].id } }
+                android.app.AlertDialog.Builder(ctx, R.style.Theme_Amana_Dialog)
+                    .setTitle(ctx.s(R.string.backup_folders))
+                    .setMultiChoiceItems(found.map { "${it.name}  (${it.count})" }.toTypedArray(), ticked) { _, i, on -> ticked[i] = on }
+                    .setPositiveButton(android.R.string.ok) { _, _ ->
+                        val chosen = found.filterIndexed { i, _ -> ticked[i] }
+                        // Every folder ticked is the same as no choice: new folders are taken too.
+                        settings.folders = if (chosen.size == found.size) null else chosen.map { it.id to it.name }
+                        // The progress mark is past what a newly ticked folder holds: look at everything again
+                        // (what the node has is skipped).
+                        settings.resetProgress()
+                        PhotoSync.apply(ctx)
+                        drawFolders(); count()
+                        if (settings.enabled && PhotoSync.hasPermission(ctx)) PhotoSync.runNow(ctx)
+                    }
+                    .setNegativeButton(R.string.dialog_cancel, null)
+                    .show()
+            }
+        }
     }
 
     private fun chooseSpace() {

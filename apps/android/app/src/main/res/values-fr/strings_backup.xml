@@ -38,6 +38,10 @@
     <string name="backup_mobile_on">Les photos sont aussi sauvegardées en données mobiles.</string>
     <string name="backup_mobile_off">Les photos attendent le Wi-Fi.</string>
     <string name="backup_to">Sauvegarder dans</string>
+    <string name="backup_folders">Dossiers à sauvegarder</string>
+    <string name="backup_folders_all">Tous les dossiers du téléphone</string>
+    <string name="backup_folders_none">Aucun dossier : rien n’est sauvegardé</string>
+    <string name="backup_folders_empty">Aucun dossier de photos trouvé sur le téléphone</string>
     <string name="backup_change">Changer</string>
     <string name="backup_space_label">Espace « %1$s »</string>
     <string name="backup_no_space_yours">Aucun espace à vous sur le nœud pour l’instant.</string>

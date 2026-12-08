@@ -21,13 +21,18 @@ class FilesScreen(act: MainActivity) : Screen(act) {
     private var spaces: List<String> = emptyList()
     private var space: String? = null
     private var path = ""
+    private var raw: List<EntryInfo> = emptyList()
     private var entries: List<EntryInfo> = emptyList()
     private var error: String? = null
     private var loading = false
     private var generation = 0
+    private var sort = Sort.NAME
+    private var descending = false
+
+    private enum class Sort { NAME, DATE, SIZE }
 
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    private val list = RecyclerView(ctx).apply { layoutManager = LinearLayoutManager(ctx); clipToPadding = false; setPadding(ctx.dp(16), 0, ctx.dp(16), ctx.dp(24)) }
+    private val list = RecyclerView(ctx).apply { layoutManager = LinearLayoutManager(ctx); clipToPadding = false; setPadding(0, 0, 0, ctx.dp(24)) }
     private val rows = Rows<EntryInfo>(::row, ::bindRow)
     override val root: View = column
 
@@ -57,8 +62,9 @@ class FilesScreen(act: MainActivity) : Screen(act) {
             loading = false
             r.onSuccess { (all, use, list) ->
                 spaces = all; if (use != space) path = ""; space = use; error = null
-                entries = list.filter { !(path.isEmpty() && isReserved(it.name)) }
-                    .sortedWith(compareByDescending<EntryInfo> { it.isDir }.thenBy { it.name.lowercase() })
+                raw = list.filter { !(path.isEmpty() && isReserved(it.name)) }
+                entries = sorted(raw)
+                learnPictures()
             }.onFailure { error = Node.message(it); entries = emptyList() }
             draw()
         }
@@ -76,12 +82,7 @@ class FilesScreen(act: MainActivity) : Screen(act) {
             head.addView(ctx.chips(spaces.map { it to (it == space) }) { i -> space = spaces[i]; path = ""; load() },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
         }
-        if (path.isNotEmpty()) {
-            val crumb = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, ctx.dp(8), 0, 0) }
-            crumb.addView(ctx.iconButton(R.drawable.ic_back) { onBack() }, LinearLayout.LayoutParams(ctx.dp(36), ctx.dp(36)))
-            crumb.addView(ctx.muted("$space / $path", 14f).apply { setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.START })
-            head.addView(crumb)
-        }
+        if (space != null) head.addView(breadcrumb(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
         column.addView(head)
 
         when {
@@ -89,46 +90,143 @@ class FilesScreen(act: MainActivity) : Screen(act) {
                 ctx.pill(ctx.s(R.string.files_open_settings), true) { act.show(MainActivity.SETTINGS) }))
             error != null -> column.addView(ctx.empty(R.drawable.ic_info, ctx.s(R.string.files_unreachable_title), error!!,
                 ctx.pill(ctx.s(R.string.files_try_again), true) { load(true) }))
-            space == null -> column.addView(if (loading) ctx.muted(ctx.s(R.string.files_loading)).apply { setPadding(ctx.dp(20), ctx.dp(20), 0, 0) }
+            space == null -> column.addView(if (loading) ctx.loadingView().apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }
                 else ctx.empty(R.drawable.ic_folder, ctx.s(R.string.files_no_space_title), ctx.s(R.string.files_no_space_hint),
                     ctx.pill(ctx.s(R.string.files_create_space), true) { newSpace() }))
             entries.isEmpty() && !loading -> column.addView(ctx.empty(R.drawable.ic_folder, ctx.s(R.string.files_empty_title), ctx.s(R.string.files_empty_hint)))
             else -> {
                 rows.items = entries
+                column.addView(toolbar())
                 column.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
             }
         }
     }
 
-    private fun row(type: Int): View = LinearLayout(ctx).apply {
-        layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) }
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(ctx.dp(12), ctx.dp(10), ctx.dp(4), ctx.dp(10))
-        background = ctx.pressable(ctx.col(R.color.panel), 14, ctx.col(R.color.line))
-        val badge = FrameLayout(ctx).apply {
-            id = 1
-            addView(android.widget.ImageView(ctx).apply { id = 2 }, FrameLayout.LayoutParams(ctx.dp(22), ctx.dp(22), Gravity.CENTER))
+    /** The pictures of the space by path, with their hashes: what tells which thumbnail is a file's. */
+    private var known: Map<String, Photo> = emptyMap()
+    private var knownSpace: String? = null
+    private var knownAt = 0L
+
+    private fun learnPictures() {
+        val s = space ?: return
+        val pics = entries.filter { !it.isDir && isPicture(it.name) }
+        if (pics.isEmpty()) return
+        val account = Accounts.activeId(ctx)
+        if (knownSpace != s) { known = emptyMap(); knownSpace = s; knownAt = 0 }
+        if (pics.all { known.containsKey(child(it.name)) } || System.currentTimeMillis() - knownAt < 60_000) return
+        knownAt = System.currentTimeMillis()
+        Node.async(ctx, { c ->
+            val list = Library.cachedPhotos(ctx, account, s)?.takeIf { l -> pics.all { p -> l.any { it.path == child(p.name) } } }
+                ?: Library.photos(c, s).also { Library.storePhotos(ctx, account, s, it) }
+            list.associateBy { it.path }
+        }) { r ->
+            r.onSuccess { if (knownSpace == s) { known = it; rows.notifyDataSetChanged() } }
         }
-        addView(badge, LinearLayout.LayoutParams(ctx.dp(42), ctx.dp(42)))
-        val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(12), 0, ctx.dp(8), 0) }
-        texts.addView(ctx.text("", 15f, weight = 600).apply { id = 3; setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
-        texts.addView(ctx.muted("").apply { id = 4 })
+    }
+
+    private fun sorted(list: List<EntryInfo>): List<EntryInfo> {
+        val by: Comparator<EntryInfo> = when (sort) {
+            Sort.NAME -> compareBy { it.name.lowercase() }
+            Sort.DATE -> compareBy { it.modified.toLong() }
+            Sort.SIZE -> compareBy { it.size.toLong() }
+        }
+        return list.sortedWith(compareByDescending<EntryInfo> { it.isDir }.then(if (descending) by.reversed() else by))
+    }
+
+    /** Where we are, one tappable segment per folder: a tap goes back up to it. */
+    private fun breadcrumb(): View {
+        val parts = if (path.isEmpty()) emptyList() else path.split('/')
+        val row = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
+        fun seg(label: String, depth: Int) {
+            val last = depth == parts.size
+            row.addView(ctx.text(label, 14f, if (last) R.color.text else R.color.accent, weight = if (last) 600 else 400).apply {
+                setPadding(ctx.dp(6), ctx.dp(8), ctx.dp(6), ctx.dp(8)); setSingleLine()
+                if (!last) { background = ctx.pressable(0, 8); setOnClickListener { path = parts.take(depth).joinToString("/"); load() } }
+            })
+            if (!last) row.addView(ctx.muted("›", 14f))
+        }
+        seg(space ?: "", 0)
+        parts.forEachIndexed { i, p -> seg(p, i + 1) }
+        return android.widget.HorizontalScrollView(ctx).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+            post { fullScroll(View.FOCUS_RIGHT) }
+        }
+    }
+
+    /** What is listed and how it is ordered; a second tap on the same order reverses it. */
+    private fun toolbar(): View = LinearLayout(ctx).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(ctx.dp(20), ctx.dp(2), ctx.dp(12), ctx.dp(2))
+        val folders = entries.count { it.isDir }
+        val files = entries.size - folders
+        val counts = listOfNotNull(
+            if (folders > 0) ctx.resources.getQuantityString(R.plurals.files_folders, folders, folders) else null,
+            if (files > 0) ctx.resources.getQuantityString(R.plurals.files_count, files, files) else null,
+        ).joinToString(" · ")
+        addView(ctx.muted(counts, 13f), LinearLayout.LayoutParams(0, -2, 1f))
+        val label = ctx.s(when (sort) { Sort.NAME -> R.string.files_sort_name; Sort.DATE -> R.string.files_sort_date; Sort.SIZE -> R.string.files_sort_size })
+        addView(ctx.text("$label ${if (descending) "↓" else "↑"}", 13f, R.color.accent, weight = 600).apply {
+            setPadding(ctx.dp(10), ctx.dp(10), ctx.dp(10), ctx.dp(10)); background = ctx.pressable(0, 10)
+            setOnClickListener {
+                ctx.menu(ctx.s(R.string.files_sort), listOf(
+                    ctx.s(R.string.files_sort_name) to { pick(Sort.NAME) },
+                    ctx.s(R.string.files_sort_date) to { pick(Sort.DATE) },
+                    ctx.s(R.string.files_sort_size) to { pick(Sort.SIZE) },
+                ))
+            }
+        })
+    }
+
+    private fun pick(by: Sort) {
+        if (by == sort) descending = !descending else { sort = by; descending = by != Sort.NAME }
+        entries = sorted(raw)
+        draw()
+    }
+
+    private fun row(type: Int): View = LinearLayout(ctx).apply {
+        layoutParams = RecyclerView.LayoutParams(-1, ctx.dp(60))
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(ctx.dp(16), 0, ctx.dp(4), 0)
+        background = ctx.pressable(0, 0)
+        addView(FrameLayout(ctx).apply { id = 1 }, LinearLayout.LayoutParams(ctx.dp(40), ctx.dp(40)))
+        val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(14), 0, ctx.dp(8), 0) }
+        texts.addView(ctx.text("", 15f, weight = 500).apply { id = 3; setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.MIDDLE })
+        texts.addView(ctx.muted("", 12f).apply { id = 4; setSingleLine() })
         addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
         addView(ctx.iconButton(R.drawable.ic_more) {}.apply { id = 5 })
     }
 
     private fun bindRow(v: View, e: EntryInfo) {
-        val badge = v.findViewById<FrameLayout>(1)
-        badge.background = ctx.shape(ctx.col(if (e.isDir) R.color.saffron_soft else R.color.accent_soft), 12)
-        v.findViewById<android.widget.ImageView>(2).apply {
-            setImageResource(if (e.isDir) R.drawable.ic_folder else if (isPicture(e.name)) R.drawable.ic_image else R.drawable.ic_file)
-            setColorFilter(ctx.col(R.color.accent))
+        val kind = kindOf(e.name, e.isDir)
+        v.findViewById<FrameLayout>(1).apply {
+            removeAllViews()
+            addView(fileBadge(ctx, e.name, kind, 40).apply { layoutParams = FrameLayout.LayoutParams(ctx.dp(40), ctx.dp(40)) })
+            // A picture the node has a thumbnail of: it covers the badge once it is there.
+            val photo = if (kind == Kind.IMAGE) known[child(e.name)] else null
+            val s = space
+            if (photo != null && s != null) addView(android.widget.ImageView(ctx).apply {
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                clipToOutline = true
+                outlineProvider = object : android.view.ViewOutlineProvider() {
+                    override fun getOutline(view: View, outline: android.graphics.Outline) = outline.setRoundRect(0, 0, view.width, view.height, ctx.dp(8).toFloat())
+                }
+                Thumbs.load(ctx, s, photo.stem, this, null, 120)
+            }, FrameLayout.LayoutParams(ctx.dp(40), ctx.dp(40)))
         }
         v.findViewById<android.widget.TextView>(3).text = e.name
-        v.findViewById<android.widget.TextView>(4).text =
-            listOfNotNull(if (e.isDir) null else size(e.size.toLong()), day(e.modified.toLong()).ifEmpty { null }).joinToString(" · ")
-        v.setOnClickListener { if (e.isDir) { path = child(e.name); load() } else open(e) }
+        val detail = listOfNotNull(day(e.modified.toLong()).ifEmpty { null }, if (e.isDir) null else size(e.size.toLong())).joinToString(" · ")
+        v.findViewById<android.widget.TextView>(4).apply { text = detail; visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE }
+        v.setOnClickListener { if (e.isDir) { path = child(e.name); load() } else preview(e) }
+        v.setOnLongClickListener { rowMenu(e); true }
         v.findViewById<View>(5).setOnClickListener { rowMenu(e) }
+    }
+
+    /** The file inside the app, with the other files of the folder one swipe away. */
+    private fun preview(e: EntryInfo) {
+        val s = space ?: return
+        val files = entries.filter { !it.isDir }
+        Preview(ctx, s, path, files, files.indexOf(e).coerceAtLeast(0)) { open(it) }.show()
     }
 
     private fun child(name: String) = if (path.isEmpty()) name else "$path/$name"
@@ -146,7 +244,10 @@ class FilesScreen(act: MainActivity) : Screen(act) {
 
     private fun rowMenu(e: EntryInfo) {
         val items = mutableListOf<Pair<String, () -> Unit>>()
-        if (!e.isDir) items += ctx.s(R.string.files_menu_open) to { open(e) }
+        if (!e.isDir) {
+            items += ctx.s(R.string.files_menu_preview) to { preview(e) }
+            items += ctx.s(R.string.preview_open_with) to { open(e) }
+        }
         items += ctx.s(R.string.files_menu_rename) to {
             ctx.askText(ctx.s(R.string.files_menu_rename), e.name, ctx.s(R.string.files_menu_rename)) { name -> act2({ it.rename(space!!, child(e.name), (if (path.isEmpty()) "" else "$path/") + name) }) }
         }

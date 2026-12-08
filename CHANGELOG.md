@@ -2,6 +2,44 @@
 
 ## Unreleased
 
+## 0.9.4 — 2026-12-08
+
+#### Changed
+
+- **Android: the backup takes the folders you choose**: the backup settings list the phone's picture
+  folders (Camera, Screenshots, chat apps…) with a box each. A new backup takes the Camera folder
+  only; one that already ran keeps taking everything until you choose. A newly ticked folder is
+  caught up on the next pass.
+
+- **Android: the photo gallery loads fast**: the node lists pictures page by page (`FilesPictures`,
+  appended to the protocol: update the node and the phone together), so a large library no longer
+  overflows the 4 MiB message limit. The list is kept on the phone and shown at once while it
+  refreshes. Thumbnails load newest-first from a memory and disk cache, with prefetch, and the
+  client reuses its session between requests.
+- **Android: thumbnails travel grouped and small**: the node answers up to 96 thumbnails in one
+  message (`FilesThumbnails`, appended to the protocol), shrunk to 256 px JPEG (about 9 KB each
+  instead of 40). The phone keeps a tiny preview of every picture to fill the grid at once,
+  prefetches ahead of the scroll, and loads the whole library in the background (on Wi-Fi only,
+  unless the `preload_mobile` setting is on). The grid zooms from 2 to 8 columns by pinching.
+- **Android: a clearer timeline and selection**: months with their counts, a scrubber like Memories or Google
+  Photos: holding it opens a rail with a dot per month and a label per year, the grid snaps to the
+  start of the month under the finger, with a bubble and a tick, a "Select" mode with a bottom action bar, and an album picker with covers and counts.
+
+- **Android: Files looks like a file explorer, with previews**: a flat list with a coloured badge per
+  kind of file, a tappable path (one segment per folder), sort by name, date or size, and a count.
+  A tap opens the file inside the app: pictures (pinch or double tap to zoom, swipe to the next),
+  text, PDF, video and sound; "Open with…" stays in the menu. Pictures show their thumbnail in the
+  list.
+
+- **Android: the photo grid zooms**: pinch to show from 2 to 8 pictures per row (kept for next time).
+  A thumbnail is now kept in memory at the size of the cell it was asked for, so one made small
+  for the file list is no longer reused, blurred, in the grid.
+
+#### Fixed
+
+- Android: the loading screens show a centred spinner, without a label.
+- Android: a crash in the thumbnail cache trim ("Comparison method violates its general contract").
+
 ## 0.9.3 — 2026-12-08
 
 #### Changed

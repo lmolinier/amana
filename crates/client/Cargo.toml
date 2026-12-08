@@ -1,6 +1,6 @@
 [package]
 name = "amana-client"
-version = "0.9.3"
+version = "0.9.4"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -26,5 +26,6 @@ workspace = true
 
 [dev-dependencies]
 amana-node = { path = "../node" }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "time"] }

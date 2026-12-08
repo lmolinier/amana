@@ -37,6 +37,10 @@
     <string name="backup_mobile_on">Photos also back up over mobile data.</string>
     <string name="backup_mobile_off">Photos wait for Wi-Fi.</string>
     <string name="backup_to">Back up to</string>
+    <string name="backup_folders">Folders to back up</string>
+    <string name="backup_folders_all">All folders of the phone</string>
+    <string name="backup_folders_none">No folder: nothing is backed up</string>
+    <string name="backup_folders_empty">No picture folder found on the phone</string>
     <string name="backup_change">Change</string>
     <string name="backup_space_label">Space “%1$s”</string>
     <string name="backup_no_space_yours">No space of yours on the node yet.</string>

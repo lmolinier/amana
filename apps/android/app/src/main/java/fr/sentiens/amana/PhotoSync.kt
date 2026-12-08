@@ -43,6 +43,34 @@ class PhotoSettings(private val context: Context, val account: String = Accounts
         get() = prefs.getBoolean("videos", true)
         set(v) = prefs.edit().putBoolean("videos", v).apply()
 
+    /**
+     * The folders (as the gallery shows them: "Camera", "Screenshots"…) the backup takes pictures
+     * from, as (bucket id, name); null when it takes them all.
+     */
+    var folders: List<Pair<String, String>>?
+        get() {
+            if (!prefs.getBoolean("foldersChosen", false)) chooseDefaultFolders()
+            return prefs.getStringSet("folders", null)?.map { it.substringBefore('|') to it.substringAfter('|') }?.sortedBy { it.second.lowercase() }
+        }
+        set(v) {
+            val e = prefs.edit().putBoolean("foldersChosen", true)
+            if (v == null) e.remove("folders") else e.putStringSet("folders", v.map { "${it.first}|${it.second}" }.toSet())
+            e.apply()
+        }
+
+    /**
+     * A new backup takes the camera's folder only (the rest of the phone's pictures are
+     * screenshots, downloads, chat apps…); one that already ran keeps taking everything until the
+     * user chooses. Settled once the phone's pictures can be read.
+     */
+    private fun chooseDefaultFolders() {
+        if (!PhotoSync.hasPermission(context)) return
+        val started = mark("images").first != 0L || mark("video").first != 0L
+        if (started) { folders = null; return }
+        // No camera folder yet (an empty gallery): nothing is settled, everything is taken until there is one.
+        PhotoSync.folders(context, false).firstOrNull { it.name.equals("Camera", ignoreCase = true) }?.let { folders = listOf(it.id to it.name) }
+    }
+
     /** The backup is paused until this time (epoch ms); [Long.MAX_VALUE] until it is resumed by hand; 0 when it is not. */
     var pausedUntil: Long
         get() = prefs.getLong("pausedUntil", 0L)
@@ -219,6 +247,36 @@ object PhotoSync {
     private fun trigger(what: String, account: String) =
         androidx.work.Data.Builder().putString(TRIGGER, what).putString(ACCOUNT, account).build()
 
+    /** The SQL that keeps the chosen folders (empty when all are taken), and its arguments. */
+    private fun folderClause(settings: PhotoSettings): Pair<String, Array<String>> {
+        val chosen = settings.folders ?: return "" to emptyArray()
+        if (chosen.isEmpty()) return " AND 0" to emptyArray()
+        return " AND ${MediaStore.Images.Media.BUCKET_ID} IN (${chosen.joinToString(",") { "?" }})" to chosen.map { it.first }.toTypedArray()
+    }
+
+    /** A folder of the phone with pictures or videos: its id, its name, how many files it holds. */
+    class Folder(val id: String, val name: String, val count: Int)
+
+    /** The folders of the phone, the largest first; empty without permission. */
+    fun folders(c: Context, withVideos: Boolean): List<Folder> {
+        if (!hasPermission(c)) return emptyList()
+        val names = LinkedHashMap<String, String>()
+        val counts = HashMap<String, Int>()
+        val bases = listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI) + if (withVideos) listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI) else emptyList()
+        try {
+            for (base in bases) {
+                c.contentResolver.query(base, arrayOf(MediaStore.Images.Media.BUCKET_ID, MediaStore.Images.Media.BUCKET_DISPLAY_NAME), null, null, null)?.use { cur ->
+                    while (cur.moveToNext()) {
+                        val id = cur.getString(0) ?: continue
+                        names.putIfAbsent(id, cur.getString(1) ?: "Other")
+                        counts[id] = (counts[id] ?: 0) + 1
+                    }
+                }
+            }
+        } catch (_: SecurityException) { return emptyList() }
+        return names.map { (id, name) -> Folder(id, name, counts[id] ?: 0) }.sortedByDescending { it.count }
+    }
+
     /** The photos and videos of the phone, past the progress mark: those a pass has yet to look at. */
     internal fun query(c: Context, settings: PhotoSettings, collection: String, base: Uri): List<PhotoWorker.Item> {
         val (markAdded, markId) = settings.mark(collection)
@@ -227,10 +285,11 @@ object PhotoSync {
             MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
         )
         val items = ArrayList<PhotoWorker.Item>()
+        val (inFolders, folderArgs) = folderClause(settings)
         c.contentResolver.query(
             base, projection,
-            "${MediaStore.MediaColumns.DATE_ADDED} > ? OR (${MediaStore.MediaColumns.DATE_ADDED} = ? AND ${MediaStore.MediaColumns._ID} > ?)",
-            arrayOf("$markAdded", "$markAdded", "$markId"),
+            "(${MediaStore.MediaColumns.DATE_ADDED} > ? OR (${MediaStore.MediaColumns.DATE_ADDED} = ? AND ${MediaStore.MediaColumns._ID} > ?))$inFolders",
+            arrayOf("$markAdded", "$markAdded", "$markId") + folderArgs,
             "${MediaStore.MediaColumns.DATE_ADDED} ASC, ${MediaStore.MediaColumns._ID} ASC",
         )?.use { cursor ->
             while (cursor.moveToNext()) {
@@ -259,7 +318,8 @@ object PhotoSync {
             var total = 0
             var waiting = 0
             for ((name, base) in collections) {
-                c.contentResolver.query(base, arrayOf(MediaStore.MediaColumns._ID), null, null, null)?.use { total += it.count }
+                val (inFolders, folderArgs) = folderClause(s)
+                c.contentResolver.query(base, arrayOf(MediaStore.MediaColumns._ID), inFolders.removePrefix(" AND ").ifEmpty { null }, folderArgs.ifEmpty { null }, null)?.use { total += it.count }
                 waiting += query(c, s, name, base).size
             }
             total to waiting

@@ -7,7 +7,6 @@
     <string name="files_open_settings">Open Settings</string>
     <string name="files_unreachable_title">Cannot reach the node</string>
     <string name="files_try_again">Try again</string>
-    <string name="files_loading">Loading…</string>
     <string name="files_no_space_title">No space yet</string>
     <string name="files_no_space_hint">Create a space to start storing files.</string>
     <string name="files_create_space">Create a space</string>
@@ -38,7 +37,6 @@
     <string name="photos_open_settings">Open Settings</string>
     <string name="photos_unreachable_title">Cannot reach the node</string>
     <string name="photos_try_again">Try again</string>
-    <string name="photos_loading">Loading…</string>
     <string name="photos_no_space_title">No space yet</string>
     <string name="photos_no_space_hint">Create a space in Files, or turn on photo backup in Settings.</string>
     <string name="photos_no_album_title">No album yet</string>
@@ -93,4 +91,43 @@
     <string name="docs_space_no_delete">A space cannot be deleted yet</string>
     <string name="docs_space_no_move">Spaces cannot be moved</string>
     <string name="docs_no_move_across">A file cannot move to another space</string>
+    <string name="photos_select">Select</string>
+    <string name="photos_select_all">All</string>
+    <string name="photos_select_none">None</string>
+    <string name="photos_select_hint">Choose pictures</string>
+    <string name="photos_updating">updating…</string>
+    <string name="photos_action_album">Add to album</string>
+    <string name="photos_action_remove">Remove from album</string>
+    <string name="photos_action_delete">Delete</string>
+    <string name="photos_already_in">Already in it · %1$s</string>
+    <plurals name="photos_add_title">
+        <item quantity="one">Add %1$d picture to an album</item>
+        <item quantity="other">Add %1$d pictures to an album</item>
+    </plurals>
+    <plurals name="photos_added_to">
+        <item quantity="one">%1$d picture added to “%2$s”</item>
+        <item quantity="other">%1$d pictures added to “%2$s”</item>
+    </plurals>
+    <string name="files_menu_preview">Preview</string>
+    <string name="files_sort">Sort by</string>
+    <string name="files_sort_name">Name</string>
+    <string name="files_sort_date">Date</string>
+    <string name="files_sort_size">Size</string>
+    <plurals name="files_count">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
+    <plurals name="files_folders">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
+    <string name="preview_open_with">Open with…</string>
+    <string name="preview_loading">Loading…</string>
+    <string name="preview_failed">This file cannot be played.</string>
+    <string name="preview_truncated">beginning only</string>
+    <string name="preview_none">No preview for this kind of file.</string>
+    <plurals name="preview_pages">
+        <item quantity="one">%1$d page</item>
+        <item quantity="other">%1$d pages</item>
+    </plurals>
 </resources>
