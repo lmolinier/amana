@@ -443,6 +443,46 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                 );
             }
         }
+        Reply::Jobs(view) => {
+            use amana_node::jobs::JobState;
+            if view.paused_all {
+                o!(out, "All background work is paused.");
+            } else if !view.paused.is_empty() {
+                o!(out, "Paused: {}.", view.paused.join(", "));
+            }
+            if view.jobs.is_empty() {
+                o!(out, "No background work has run since the daemon started.");
+            }
+            for j in &view.jobs {
+                let state = match j.state {
+                    JobState::Running => format!("running {}/{}", j.done, j.total),
+                    JobState::Paused => format!("paused {}/{}", j.done, j.total),
+                    JobState::Idle if j.total > 0 => format!("up to date (last pass: {})", j.done),
+                    JobState::Idle => "up to date".to_string(),
+                    JobState::Failed => format!(
+                        "failed: {}",
+                        j.error.as_deref().unwrap_or("unknown error")
+                    ),
+                };
+                let failed = if j.failed > 0 {
+                    format!(", {} left for later", j.failed)
+                } else {
+                    String::new()
+                };
+                let when = if j.finished > 0 {
+                    format!(", {}", format_utc(j.finished))
+                } else {
+                    String::new()
+                };
+                o!(
+                    out,
+                    "{:<11} {:<14} [{}] {state}{failed}{when}",
+                    j.kind,
+                    j.space,
+                    j.account
+                );
+            }
+        }
         Reply::Maintenance(m) => {
             use amana_node::schedule::describe_rate;
             let s = &m.scrub;

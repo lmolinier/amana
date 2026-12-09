@@ -391,6 +391,9 @@ pub(crate) fn to_request(command: &Command) -> Request {
         Command::Pack { stats } => Request::Pack { stats_only: *stats },
         Command::Verify { now } => Request::Verify { now: *now },
         Command::Rescan => Request::Rescan,
+        Command::Jobs(JobsCommand::Status) => Request::Jobs,
+        Command::Jobs(JobsCommand::Pause { kind }) => Request::JobsPause { kind: kind.clone() },
+        Command::Jobs(JobsCommand::Resume { kind }) => Request::JobsResume { kind: kind.clone() },
         Command::Gc {
             dry_run,
             hosted,

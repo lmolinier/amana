@@ -206,6 +206,9 @@ pub(crate) enum Command {
     /// Ask the thumbnails and the plugins to look at every file again: missing thumbnails are made,
     /// plugins are told `changed`. The daemon also does it after each integrity check.
     Rescan,
+    /// Background work (thumbnails, indexes): what it is doing, pause and resume.
+    #[command(subcommand)]
+    Jobs(JobsCommand),
     /// Delete orphan chunks (no longer referenced by any version of your spaces).
     Gc {
         /// Count what would be deleted, without deleting anything.
@@ -364,6 +367,23 @@ pub(crate) enum RemoteCommand {
     },
     /// On the node: list the authorized clients.
     List,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum JobsCommand {
+    /// What each job is doing, per space.
+    Status,
+    /// Stop a kind of work (`thumbnails`, `places`, `facts`, `geo`), or all of it. The batch in
+    /// progress is finished; the pause lasts until `resume` or until the daemon restarts.
+    Pause {
+        /// The kind of work; all of it when omitted.
+        kind: Option<String>,
+    },
+    /// Lift a pause and pick up what was left.
+    Resume {
+        /// The kind of work; all of it when omitted.
+        kind: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]

@@ -23,6 +23,7 @@ pub mod geo;
 mod hooks;
 mod hosting;
 pub mod index_store;
+pub mod jobs;
 mod limits;
 mod maintenance;
 mod netnode;

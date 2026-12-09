@@ -8,7 +8,9 @@ const view = ref(null);
 const gcReport = ref(null);
 const packInfo = ref(null);
 const busy = ref('');
+const jobs = ref(null);
 let timer = null;
+let jobsTimer = null;
 
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
@@ -42,6 +44,32 @@ async function load(refill = true) {
   clearTimeout(timer);
   if (v.status.scrub.in_progress) timer = setTimeout(() => load(false), 3000);
 }
+
+async function loadJobs() {
+  clearTimeout(jobsTimer);
+  try { jobs.value = await api('GET', '/api/maintenance/jobs'); } catch { /* the next poll tries again */ }
+  const active = jobs.value?.jobs.some((j) => j.state === 'running');
+  jobsTimer = setTimeout(loadJobs, active ? 2000 : 10000);
+}
+
+async function pauseJobs(kind) {
+  const v = await act(() => api('POST', '/api/maintenance/jobs/pause', { kind }));
+  if (v) jobs.value = v;
+}
+
+async function resumeJobs(kind) {
+  const v = await act(() => api('POST', '/api/maintenance/jobs/resume', { kind }), 'Work resumed');
+  if (v) { jobs.value = v; await loadJobs(); }
+}
+
+const jobText = (j) => {
+  if (j.state === 'running') return `running ${j.done} / ${j.total}`;
+  if (j.state === 'paused') return `paused at ${j.done} / ${j.total}`;
+  if (j.state === 'failed') return `failed: ${j.error || 'unknown error'}`;
+  return j.total ? `up to date (${j.done} made in the last pass)` : 'up to date';
+};
+const isPaused = (kind) => jobs.value && (jobs.value.paused_all || jobs.value.paused.includes(kind));
+const kinds = () => [...new Set((jobs.value?.jobs ?? []).map((j) => j.kind))];
 
 async function run(label, call, done) {
   busy.value = label;
@@ -93,8 +121,8 @@ async function removeWindow(rule) {
   if (await act(() => api('POST', '/api/maintenance/limits/remove', { name: rule.name }), 'Time window removed')) await load();
 }
 
-onMounted(load);
-onBeforeUnmount(() => clearTimeout(timer));
+onMounted(() => { load(); loadJobs(); });
+onBeforeUnmount(() => { clearTimeout(timer); clearTimeout(jobsTimer); });
 </script>
 
 <template>
@@ -126,6 +154,34 @@ onBeforeUnmount(() => clearTimeout(timer));
       <div class="row end">
         <button class="btn" :disabled="view.status.scrub.in_progress" @click="verify">Check now</button>
         <button class="btn" :disabled="busy === 'rescan'" @click="rescan">Look at every file again</button>
+      </div>
+    </div>
+
+    <div class="card" v-if="jobs">
+      <h2>Background work</h2>
+      <p class="muted">Thumbnails and indexes (places, dates, place names) of the spaces this node owns. A pause lasts until it is lifted or the daemon restarts.</p>
+      <p v-if="jobs.paused_all" class="error">All background work is paused.</p>
+      <p v-if="!jobs.jobs.length" class="muted">Nothing has run since the daemon started.</p>
+      <table v-else class="table">
+        <tbody>
+          <tr v-for="j in jobs.jobs" :key="j.account + j.kind + j.space">
+            <td><b>{{ j.kind }}</b></td>
+            <td>{{ j.space }}</td>
+            <td>
+              <span class="dot" :class="{ warn: j.state === 'running' || j.state === 'paused', err: j.state === 'failed' }"></span>
+              {{ jobText(j) }}<span v-if="j.failed" class="muted"> · {{ j.failed }} left for later</span>
+            </td>
+            <td class="muted">{{ j.finished ? ago(j.finished) : '' }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="row end">
+        <template v-for="k in kinds()" :key="k">
+          <button v-if="isPaused(k)" class="btn" :disabled="jobs.paused_all" @click="resumeJobs(k)">Resume {{ k }}</button>
+          <button v-else class="btn" @click="pauseJobs(k)">Pause {{ k }}</button>
+        </template>
+        <button v-if="jobs.paused_all || jobs.paused.length" class="btn" @click="resumeJobs(null)">Resume all</button>
+        <button v-else class="btn" @click="pauseJobs(null)">Pause all</button>
       </div>
     </div>
 

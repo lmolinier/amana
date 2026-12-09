@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use amana_node::{sheets, KdfParams, Node};
+use amana_node::{jobs::JobState, sheets, KdfParams, Node};
 use amana_photos::index::{self, corrections, places, Config, IndexHook, Indexer, Input, Store};
 use amana_photos::Thumbnailer;
 
@@ -49,13 +49,14 @@ fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 
 /// An indexer for the tests: records the width and the size of the original, and counts.
 struct Probe {
+    kind: &'static str,
     version: AtomicU32,
     calls: Arc<AtomicUsize>,
 }
 
 impl Indexer for Probe {
     fn kind(&self) -> &'static str {
-        "probe"
+        self.kind
     }
     fn version(&self) -> u32 {
         self.version.load(Ordering::Relaxed)
@@ -75,9 +76,14 @@ impl Indexer for Probe {
 }
 
 fn probe(version: u32) -> (Vec<Box<dyn Indexer>>, Arc<AtomicUsize>) {
+    probe_of("probe", version)
+}
+
+fn probe_of(kind: &'static str, version: u32) -> (Vec<Box<dyn Indexer>>, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
     (
         vec![Box::new(Probe {
+            kind,
             version: AtomicU32::new(version),
             calls: calls.clone(),
         })],
@@ -136,6 +142,38 @@ fn an_index_that_is_off_is_not_made_and_the_configuration_turns_it_on() {
     config.save(&node, "pics").unwrap();
     index::pass(&node, "pics", &indexers);
     assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn the_jobs_are_reported_and_a_pause_leaves_the_work_for_later() {
+    let (node, _dir, _, _) = with_pictures();
+    let mine = |kind: &str| {
+        node.jobs_status()
+            .jobs
+            .into_iter()
+            .find(|j| j.kind == kind && j.space == "pics" && j.account == node_account(&node))
+    };
+    // The thumbnails were made: the job says so.
+    let thumbs = mine("thumbnails").expect("thumbnail job");
+    assert_eq!((thumbs.state, thumbs.done, thumbs.total), (JobState::Idle, 2, 2));
+
+    // Pausing the kind stops the pass before it writes anything.
+    node.jobs_pause(Some("pausable"));
+    let (indexers, calls) = probe_of("pausable", 1);
+    index::pass(&node, "pics", &indexers);
+    assert_eq!(calls.load(Ordering::Relaxed), 0);
+    assert_eq!(mine("pausable").unwrap().state, JobState::Paused);
+
+    // Lifting it, the next pass does the work.
+    node.jobs_resume(Some("pausable"));
+    index::pass(&node, "pics", &indexers);
+    assert_eq!(calls.load(Ordering::Relaxed), 2);
+    let probe_job = mine("pausable").unwrap();
+    assert_eq!((probe_job.state, probe_job.done), (JobState::Idle, 2));
+}
+
+fn node_account(node: &Node) -> String {
+    node.identity_id_string().chars().take(8).collect()
 }
 
 #[test]

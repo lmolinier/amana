@@ -104,6 +104,34 @@ pub(crate) async fn rescan(ctx: Ctx) -> ApiResult<serde_json::Value> {
     node_call(move || node.rescan().map(|()| json!({}))).await
 }
 
+pub(crate) async fn jobs(ctx: Ctx) -> ApiResult<amana_node::jobs::JobsView> {
+    let node = ctx.node.clone();
+    node_call(move || Ok(node.jobs_status())).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct JobsBody {
+    /// The kind of work; all of it when absent.
+    #[serde(default)]
+    kind: Option<String>,
+}
+
+pub(crate) async fn jobs_pause(
+    ctx: Ctx,
+    Json(b): Json<JobsBody>,
+) -> ApiResult<amana_node::jobs::JobsView> {
+    let node = ctx.node.clone();
+    node_call(move || Ok(node.jobs_pause(b.kind.as_deref()))).await
+}
+
+pub(crate) async fn jobs_resume(
+    ctx: Ctx,
+    Json(b): Json<JobsBody>,
+) -> ApiResult<amana_node::jobs::JobsView> {
+    let node = ctx.node.clone();
+    node_call(move || Ok(node.jobs_resume(b.kind.as_deref()))).await
+}
+
 #[derive(Deserialize)]
 pub(crate) struct RetentionBody {
     #[serde(default)]

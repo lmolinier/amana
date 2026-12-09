@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use amana_node::{sheets, FileEvent, Hook, Node};
+use amana_node::{jobs, sheets, FileEvent, Hook, Node};
 
 use super::{
     config::{self, Config},
@@ -146,7 +146,7 @@ pub fn pass(node: &Arc<Node>, space: &str, indexers: &[Box<dyn Indexer>]) {
     // Where the pictures are, only if somebody reads them: a walk of the whole space.
     let paths: OnceCell<HashMap<String, String>> = OnceCell::new();
 
-    for indexer in on {
+    'kinds: for indexer in on {
         let store = Store::new(node, space, indexer.kind());
         let versions = store.versions();
         if !known.is_empty() {
@@ -162,8 +162,10 @@ pub fn pass(node: &Arc<Node>, space: &str, indexers: &[Box<dyn Indexer>]) {
             .filter(|p| versions.get(&p.1).is_none_or(|v| *v < indexer.version()))
             .collect();
         if todo.is_empty() {
+            jobs::idle(node, indexer.kind(), space);
             continue;
         }
+        jobs::start(node, indexer.kind(), space, todo.len());
         tracing::info!(
             "index {}: {} picture(s) to do in {space}",
             indexer.kind(),
@@ -171,6 +173,10 @@ pub fn pass(node: &Arc<Node>, space: &str, indexers: &[Box<dyn Indexer>]) {
         );
         let params = config.params(indexer.kind());
         for batch in todo.chunks(BATCH) {
+            if jobs::paused(indexer.kind()) {
+                jobs::stopped(node, indexer.kind(), space);
+                continue 'kinds;
+            }
             let mut made = Vec::with_capacity(batch.len());
             for (sheet, stem, meta) in batch {
                 let thumbnail = sheets::thumbnail(node, space, stem).unwrap_or_default();
@@ -204,11 +210,15 @@ pub fn pass(node: &Arc<Node>, space: &str, indexers: &[Box<dyn Indexer>]) {
                     Err(_) => tracing::warn!("index {} panicked on {stem}", indexer.kind()),
                 }
             }
+            let ok = made.len();
             if let Err(e) = store.put(made) {
                 tracing::warn!("index {} of {space}: {e}", indexer.kind());
+                jobs::finish(node, indexer.kind(), space, Some(e.to_string()));
                 return;
             }
+            jobs::advance(node, indexer.kind(), space, ok, batch.len() - ok);
         }
+        jobs::finish(node, indexer.kind(), space, None);
     }
 }
 

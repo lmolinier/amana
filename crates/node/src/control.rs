@@ -209,6 +209,18 @@ pub enum Request {
     },
     /// Asks the hooks (thumbnails, plugins) to look at every file again.
     Rescan,
+    /// What the background work (thumbnails, indexes) is doing.
+    Jobs,
+    /// Pauses the background work of one kind (`thumbnails`, `places`…), or all of it.
+    JobsPause {
+        #[serde(default)]
+        kind: Option<String>,
+    },
+    /// Lifts a pause.
+    JobsResume {
+        #[serde(default)]
+        kind: Option<String>,
+    },
     /// Deletes orphan chunks (local, and on hosts if `hosted`).
     Gc {
         #[serde(default)]
@@ -317,6 +329,7 @@ pub enum Reply {
     Pack(crate::maintenance::PackInfo),
     Retention(crate::retention::RetentionInfo),
     Maintenance(crate::maintenance::MaintenanceStatus),
+    Jobs(crate::jobs::JobsView),
     Gc(crate::maintenance::GcReport),
     SpaceDeleted(crate::maintenance::DeleteSpaceReport),
     Audit(crate::audit::AuditReport),
@@ -556,6 +569,9 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
             node.rescan()?;
             Reply::Done
         }
+        Request::Jobs => Reply::Jobs(node.jobs_status()),
+        Request::JobsPause { kind } => Reply::Jobs(node.jobs_pause(kind.as_deref())),
+        Request::JobsResume { kind } => Reply::Jobs(node.jobs_resume(kind.as_deref())),
         Request::Gc {
             dry_run,
             hosted,
@@ -1173,6 +1189,7 @@ mod tests {
                 "community_leave",
             ),
             (Request::Rescan, "rescan"),
+            (Request::Jobs, "jobs"),
         ] {
             let json = serde_json::to_value(&request).unwrap();
             assert_eq!(json["cmd"], name);

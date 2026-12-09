@@ -2,8 +2,15 @@
 
 ## Unreleased
 
+## 0.9.6 — 2026-12-09
+
 #### Added
 
+- **Background work is visible and controllable on the daemon**: `amana jobs status` shows, per
+  space, what the thumbnails and each index are doing (progress, failures, last run);
+  `amana jobs pause|resume [kind]` stops a kind of work (or all of it) after the batch in
+  progress and picks it up again. The same is in the web interface, under Maintenance →
+  Background work. A pause lasts until it is lifted or the daemon restarts.
 - **Foundations for gallery indexes** (places, events, search, people): the node that owns a
   space now computes, in the background and once the thumbnails exist, the records of each
   *index* that is on, and keeps them in the space under `.index/<kind>/<year>/<month>.rec` (a few

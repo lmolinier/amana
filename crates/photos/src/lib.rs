@@ -278,7 +278,17 @@ impl Thumbnailer {
     /// and writes each batch to the sheets before the next. One that fails is left for a later pass.
     fn make_all(&self, node: &Arc<Node>, space: &str, mut todo: Vec<Todo>) {
         todo.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.path.cmp(&b.path)));
+        const KIND: &str = "thumbnails";
+        if todo.is_empty() {
+            amana_node::jobs::idle(node, KIND, space);
+            return;
+        }
+        amana_node::jobs::start(node, KIND, space, todo.len());
         for batch in todo.chunks(BATCH) {
+            if amana_node::jobs::paused(KIND) {
+                amana_node::jobs::stopped(node, KIND, space);
+                return;
+            }
             let (done, finished) = std::sync::mpsc::channel::<Option<New>>();
             let mut sent = 0;
             for item in batch.iter().cloned() {
@@ -306,11 +316,15 @@ impl Thumbnailer {
                     Err(_) => break,
                 }
             }
+            let (ok, failed) = (made.len(), batch.len() - made.len());
             if let Err(e) = sheets::store(node, space, made) {
                 tracing::warn!("thumbnail sheets of {space}: {e}");
+                amana_node::jobs::finish(node, KIND, space, Some(e.to_string()));
                 return;
             }
+            amana_node::jobs::advance(node, KIND, space, ok, failed);
         }
+        amana_node::jobs::finish(node, KIND, space, None);
     }
 }
 
