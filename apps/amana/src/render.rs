@@ -459,10 +459,9 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                     JobState::Paused => format!("paused {}/{}", j.done, j.total),
                     JobState::Idle if j.total > 0 => format!("up to date (last pass: {})", j.done),
                     JobState::Idle => "up to date".to_string(),
-                    JobState::Failed => format!(
-                        "failed: {}",
-                        j.error.as_deref().unwrap_or("unknown error")
-                    ),
+                    JobState::Failed => {
+                        format!("failed: {}", j.error.as_deref().unwrap_or("unknown error"))
+                    }
                 };
                 let failed = if j.failed > 0 {
                     format!(", {} left for later", j.failed)

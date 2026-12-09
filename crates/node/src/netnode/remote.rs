@@ -191,6 +191,27 @@ fn serve(
         RemoteRequest::FilesPut { space, path } => {
             node.add_file(&space, &path, upload).map(RemoteReply::File)
         }
+        // The background work is the daemon's: every account sees its own, the administrator
+        // sees and controls all of it.
+        RemoteRequest::Jobs => Ok(RemoteReply::Jobs(
+            node.jobs_view(owner == crate::ADMIN_ACCOUNT),
+        )),
+        RemoteRequest::JobsPause { kind } | RemoteRequest::JobsResume { kind }
+            if owner != crate::ADMIN_ACCOUNT =>
+        {
+            let _ = kind;
+            Err(NodeError::Invalid(
+                "only the administrator controls the background work".into(),
+            ))
+        }
+        RemoteRequest::JobsPause { kind } => {
+            node.jobs_pause(kind.as_deref());
+            Ok(RemoteReply::Jobs(node.jobs_view(true)))
+        }
+        RemoteRequest::JobsResume { kind } => {
+            node.jobs_resume(kind.as_deref());
+            Ok(RemoteReply::Jobs(node.jobs_view(true)))
+        }
         other => {
             let device = *device;
             // Reads of shared spaces fetch from peers, which must not happen inside the
@@ -284,7 +305,10 @@ impl Node {
             RemoteRequest::SpaceShare { .. }
             | RemoteRequest::SpaceUnshare { .. }
             | RemoteRequest::SpaceReaders { .. }
-            | RemoteRequest::SpaceManage { .. } => {
+            | RemoteRequest::SpaceManage { .. }
+            | RemoteRequest::Jobs
+            | RemoteRequest::JobsPause { .. }
+            | RemoteRequest::JobsResume { .. } => {
                 return Err(NodeError::Invalid("internal routing error".into()))
             }
             RemoteRequest::RelayInfo => {

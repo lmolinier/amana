@@ -111,6 +111,62 @@ pub struct IndexRecord {
     pub body: Vec<u8>,
 }
 
+/// One piece of background work of the node, in one space.
+#[derive(uniffi::Record)]
+pub struct JobDto {
+    pub account: String,
+    /// `thumbnails`, `places`, `facts`, `geo`…
+    pub kind: String,
+    pub space: String,
+    /// `running`, `paused`, `idle` or `failed`.
+    pub state: String,
+    pub done: u64,
+    pub failed: u64,
+    pub total: u64,
+    pub error: Option<String>,
+    /// Unix seconds.
+    pub started: u64,
+    pub finished: u64,
+}
+
+/// What the background work of the node is doing, and what is paused.
+#[derive(uniffi::Record)]
+pub struct JobsDto {
+    pub paused_all: bool,
+    pub paused: Vec<String>,
+    pub jobs: Vec<JobDto>,
+}
+
+fn jobs_dto(view: amana_client::JobsView) -> JobsDto {
+    use amana_client::JobState;
+    JobsDto {
+        paused_all: view.paused_all,
+        paused: view.paused,
+        jobs: view
+            .jobs
+            .into_iter()
+            .map(|j| JobDto {
+                account: j.account,
+                kind: j.kind,
+                space: j.space,
+                state: match j.state {
+                    JobState::Running => "running",
+                    JobState::Paused => "paused",
+                    JobState::Idle => "idle",
+                    JobState::Failed => "failed",
+                }
+                .to_string(),
+                done: j.done,
+                failed: j.failed,
+                total: j.total,
+                error: j.error,
+                started: j.started,
+                finished: j.finished,
+            })
+            .collect(),
+    }
+}
+
 /// A file of a space, found in any folder.
 #[derive(uniffi::Record)]
 pub struct TreeEntry {
@@ -569,6 +625,21 @@ impl AmanaClient {
             .into_iter()
             .map(|(hash, body)| IndexRecord { hash, body })
             .collect())
+    }
+
+    /// What the background work of the node is doing (all of it for the administrator).
+    pub fn jobs(&self) -> Result<JobsDto, AmanaError> {
+        Ok(jobs_dto(self.inner.jobs()?))
+    }
+
+    /// Pauses a kind of background work, or all of it when `kind` is empty (administrator).
+    pub fn jobs_pause(&self, kind: Option<String>) -> Result<JobsDto, AmanaError> {
+        Ok(jobs_dto(self.inner.jobs_pause(kind.as_deref())?))
+    }
+
+    /// Lifts a pause, for a kind or for all of it (administrator).
+    pub fn jobs_resume(&self, kind: Option<String>) -> Result<JobsDto, AmanaError> {
+        Ok(jobs_dto(self.inner.jobs_resume(kind.as_deref())?))
     }
 
     /// The pictures of the space that answer a search (a date, a place, a folder, a camera…): the

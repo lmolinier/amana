@@ -20,6 +20,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     private val accountsBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private val key = ctx.text("", 12f, R.color.muted).apply { setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE }
     private val copy: TextView
+    private val jobs = JobsCard(act)
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(18), ctx.dp(16), ctx.dp(32)) }
     override val root: View = ScrollView(ctx).apply { addView(column) }
 
@@ -60,6 +61,9 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
                 else -> R.string.security_key_software
             })),
         ), gap())
+
+        // --- Background work of the node ---
+        column.addView(jobs.root, gap())
 
         // --- Advanced ---
         copy = ctx.pill(ctx.s(R.string.settings_key_copy)) {
@@ -126,5 +130,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    override fun onShow() = draw()
+    override fun onShow() { draw(); jobs.start() }
+
+    override fun onHide() = jobs.stop()
 }

@@ -440,6 +440,18 @@ pub enum RemoteRequest {
         after: u64,
         limit: u32,
     },
+    /// What the background work (thumbnails, indexes) of the account is doing; the administrator
+    /// sees that of every account. The reply is `Jobs`. Added after the others.
+    Jobs,
+    /// Pauses a kind of background work (`thumbnails`, `places`…), or all of it: administrator
+    /// only, the daemon's work is shared. The reply is `Jobs`.
+    JobsPause {
+        kind: Option<String>,
+    },
+    /// Lifts a pause (administrator only). The reply is `Jobs`.
+    JobsResume {
+        kind: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -483,6 +495,45 @@ pub enum RemoteReply {
         hashes: Vec<String>,
         next: Option<u64>,
     },
+    Jobs(JobsView),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Running,
+    /// Stopped by a pause, with work left.
+    Paused,
+    /// Nothing left to do.
+    Idle,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobInfo {
+    /// Which account of the daemon (the start of its identity).
+    pub account: String,
+    /// `thumbnails`, `places`, `facts`, `geo`…
+    pub kind: String,
+    pub space: String,
+    pub state: JobState,
+    /// Of the last pass: what is made, what failed, what there was to do.
+    pub done: u64,
+    pub failed: u64,
+    pub total: u64,
+    #[serde(default)]
+    pub error: Option<String>,
+    /// Unix seconds: when the pass started, and when the job last ended or stopped.
+    pub started: u64,
+    pub finished: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobsView {
+    /// Every kind is paused.
+    pub paused_all: bool,
+    pub paused: Vec<String>,
+    pub jobs: Vec<JobInfo>,
 }
 
 /// How a device reaches the node through its relay. The token is the node's own secret for the

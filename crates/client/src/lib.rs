@@ -24,7 +24,8 @@ use std::{
 
 use amana_net::{ControlClient, EndpointAddr, NetError, Network, NetworkConfig};
 pub use amana_remote::{
-    EnrollInfo, EnrollToken, PairToken, ReaderInfo, RelayInfo, ShareReport, UsageInfo,
+    EnrollInfo, EnrollToken, JobInfo, JobState, JobsView, PairToken, ReaderInfo, RelayInfo,
+    ShareReport, UsageInfo,
 };
 use amana_remote::{
     EntryDto, FileSummary, RemoteReply, RemoteRequest, RemoteResponse, Session, SpaceSummary,
@@ -106,6 +107,8 @@ pub struct Client {
     /// The session of the last download: the node's answer is the same for every file of a
     /// gallery (hundreds of thumbnails), so it is asked for once in a while, not for each file.
     session: Mutex<Option<(std::time::Instant, Session)>>,
+    /// The peers downloads come from, connected once for all the files.
+    peers: Arc<download::Peers>,
     /// The relay this client was given, to show in a diagnosis.
     relay: Option<String>,
 }
@@ -135,6 +138,7 @@ impl Client {
             node,
             control: Mutex::new(None),
             session: Mutex::new(None),
+            peers: Arc::default(),
             relay,
         })
     }
@@ -543,6 +547,32 @@ impl Client {
         }
     }
 
+    /// What the background work of the account (of every account, for the administrator) is doing.
+    pub fn jobs(&self) -> Result<JobsView, ClientError> {
+        self.jobs_call(RemoteRequest::Jobs)
+    }
+
+    /// Pauses a kind of background work (`thumbnails`, `places`…), or all of it (administrator).
+    pub fn jobs_pause(&self, kind: Option<&str>) -> Result<JobsView, ClientError> {
+        self.jobs_call(RemoteRequest::JobsPause {
+            kind: kind.map(str::to_string),
+        })
+    }
+
+    /// Lifts a pause (administrator).
+    pub fn jobs_resume(&self, kind: Option<&str>) -> Result<JobsView, ClientError> {
+        self.jobs_call(RemoteRequest::JobsResume {
+            kind: kind.map(str::to_string),
+        })
+    }
+
+    fn jobs_call(&self, request: RemoteRequest) -> Result<JobsView, ClientError> {
+        match self.call(&request, None)? {
+            RemoteReply::Jobs(view) => Ok(view),
+            other => unexpected(other),
+        }
+    }
+
     /// The thumbnails of several pictures at once (see [`RemoteRequest::FilesThumbnails`]): the
     /// ones found as (hash, JPEG), and the hashes that have none. Hashes in neither were left
     /// for a next call. A node that does not know the request gives a `ClientError::Remote`.
@@ -658,10 +688,12 @@ impl Client {
             &record,
             out,
             DownloadOptions::default(),
+            &self.peers,
         ));
         if done.is_err() {
             // Its peers or its certificate may be the reason: ask again next time.
             *self.session.locked() = None;
+            self.peers.clear();
         }
         done
     }

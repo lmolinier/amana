@@ -141,4 +141,27 @@
         <item quantity="one">%1$d page</item>
         <item quantity="other">%1$d pages</item>
     </plurals>
+
+    <!-- Traitements de fond du nœud -->
+    <string name="jobs_title">Traitements du nœud</string>
+    <string name="jobs_note">Vignettes et index (lieux, dates, noms de lieux). Seul l’administrateur peut les mettre en pause.</string>
+    <string name="jobs_none">Rien n’a tourné depuis le démarrage du nœud.</string>
+    <string name="jobs_all_paused">Tous les traitements sont en pause.</string>
+    <string name="jobs_paused">En pause : %1$s</string>
+    <string name="jobs_running">En cours : %1$d / %2$d</string>
+    <string name="jobs_paused_at">En pause à %1$d / %2$d</string>
+    <string name="jobs_failed">Échec : %1$s</string>
+    <string name="jobs_idle">À jour</string>
+    <string name="jobs_left">%1$d remis à plus tard</string>
+    <string name="jobs_pause">Suspendre %1$s</string>
+    <string name="jobs_resume">Reprendre %1$s</string>
+    <string name="jobs_kind_thumbnails">Vignettes</string>
+    <string name="jobs_kind_places">Lieux</string>
+    <string name="jobs_kind_facts">Dates et appareil</string>
+    <string name="jobs_kind_geo">Noms de lieux</string>
+    <string name="jobs_state_running">En cours…</string>
+    <string name="jobs_state_paused">En pause</string>
+    <string name="jobs_state_failed">Problème</string>
+    <string name="jobs_pause_all">Tout suspendre</string>
+    <string name="jobs_resume_all">Tout reprendre</string>
 </resources>

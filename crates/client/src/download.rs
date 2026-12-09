@@ -1,12 +1,17 @@
 //! Multi-peer download: each chunk comes from whichever trusted peer has it.
 
-use std::{collections::HashMap, io::Write, sync::Arc};
+use std::{
+    collections::HashMap,
+    io::Write,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use amana_crypto::Hasher;
 use amana_library::{open_chunk, FileRecord};
 use amana_net::{Fetched, Network, Outcome, PartialChunk, Peer, Swarm, Verify};
 use amana_remote::Session;
-use tokio::{task::JoinSet, time::timeout};
+use tokio::{sync::mpsc, time::timeout};
 
 use crate::{decode_ticket, ClientError, DownloadOptions};
 
@@ -41,14 +46,41 @@ struct Source {
     device: String,
 }
 
+/// How long a peer that could not be reached is left alone before it is tried again.
+const RETRY_AFTER: Duration = Duration::from_secs(60);
+/// Once a first peer is connected, how long the others are waited for: a peer that is down must
+/// not hold a download back for as long as its connection attempt lasts.
+const GRACE: Duration = Duration::from_millis(400);
+
+/// The peers downloads come from, kept from one download to the next: a connection costs round
+/// trips (handshake, path discovery), a gallery asks for hundreds of files, and a peer that is
+/// down is not tried again at each of them.
+#[derive(Default)]
+pub(crate) struct Peers {
+    live: Mutex<HashMap<String, Peer>>,
+    failed: Mutex<HashMap<String, Instant>>,
+}
+
+impl Peers {
+    /// Forgets the connections (after an error: they may be the reason).
+    pub(crate) fn clear(&self) {
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        self.failed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+}
+
 pub(crate) async fn download(
     network: &Network,
     session: &Session,
     record: &FileRecord,
     out: &mut dyn Write,
     options: DownloadOptions,
+    peers: &Arc<Peers>,
 ) -> Result<DownloadReport, ClientError> {
-    let sources = connect_all(network, session, options).await;
+    let sources = connect_all(network, session, options, peers).await;
     if sources.is_empty() && !record.chunks.is_empty() {
         return Err(ClientError::Invalid(
             "no peer could be reached to download from".into(),
@@ -143,32 +175,97 @@ pub(crate) async fn download(
     })
 }
 
-/// Connects to every peer the node vouches for, in parallel. Unreachable peers are skipped.
+/// The peers the node vouches for: the ones already connected, else the first that answers (and
+/// the others that answer within [`GRACE`]). The attempts that are not over go on in the
+/// background, so that the next download finds those peers connected.
 async fn connect_all(
     network: &Network,
     session: &Session,
     options: DownloadOptions,
+    peers: &Arc<Peers>,
 ) -> Vec<Source> {
-    let mut tasks = JoinSet::new();
+    let mut sources: Vec<Source> = Vec::new();
+    let (tx, mut rx) = mpsc::unbounded_channel::<Source>();
+    let mut attempts = 0usize;
+    // A peer that failed is left alone only while another one serves: with none, try them all.
+    let any_live = {
+        let live = peers.live.lock().unwrap_or_else(|e| e.into_inner());
+        session
+            .peers
+            .iter()
+            .any(|p| live.get(&p.device).is_some_and(Peer::is_open))
+    };
     for plan in &session.peers {
+        let live = peers
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&plan.device)
+            .filter(|p| p.is_open())
+            .cloned();
+        if let Some(peer) = live {
+            sources.push(Source {
+                peer,
+                device: plan.device.clone(),
+            });
+            continue;
+        }
+        let recently_failed = peers
+            .failed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&plan.device)
+            .is_some_and(|at| at.elapsed() < RETRY_AFTER);
         let Ok(addr) = decode_ticket(&plan.ticket) else {
             continue;
         };
-        let (network, device) = (network.clone(), plan.device.clone());
-        tasks.spawn(async move {
-            let peer = timeout(options.connect_timeout, network.connect(addr))
+        if recently_failed && any_live {
+            continue;
+        }
+        attempts += 1;
+        let (network, device, peers, tx) = (
+            network.clone(),
+            plan.device.clone(),
+            peers.clone(),
+            tx.clone(),
+        );
+        tokio::spawn(async move {
+            let connected = timeout(options.connect_timeout, network.connect(addr))
                 .await
-                .ok()?
-                .ok()?;
-            Some(Source { peer, device })
+                .ok()
+                .and_then(Result::ok)
+                .filter(|peer| peer.access().can_fetch_from());
+            match connected {
+                Some(peer) => {
+                    peers
+                        .live
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(device.clone(), peer.clone());
+                    let _ = tx.send(Source { peer, device });
+                }
+                None => {
+                    peers
+                        .failed
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(device, Instant::now());
+                }
+            }
         });
     }
-    let mut sources = Vec::new();
-    while let Some(joined) = tasks.join_next().await {
-        if let Ok(Some(source)) = joined {
-            if source.peer.access().can_fetch_from() {
-                sources.push(source);
-            }
+    drop(tx);
+    // Nobody connected yet: wait for the first one (all the attempts end, one way or another, and
+    // the channel closes), then briefly for the others.
+    if sources.is_empty() && attempts > 0 {
+        if let Some(first) = rx.recv().await {
+            sources.push(first);
+            let _ = timeout(GRACE, async {
+                while let Some(more) = rx.recv().await {
+                    sources.push(more);
+                }
+            })
+            .await;
         }
     }
     // A stable order.

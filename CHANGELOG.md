@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.9.7 — 2026-12-09
+
+#### Added
+
+- **Background work in the Android app**: Settings shows what the node is doing (thumbnails,
+  indexes, per space) and lets the administrator's account pause and resume each kind or all of
+  it. The other accounts see their own work and cannot pause it.
+
+#### Fixed
+
+- **Full-size photos took ~16 s to open** when one of the peers the node lists was unreachable:
+  a download waited for every peer's connection attempt to end. It now starts with the first
+  peer that answers (the others get 400 ms), keeps the connections for the next files and
+  leaves a peer that is down alone for a minute. About 1.5 s instead of 16 s on the test node.
+
 ## 0.9.6 — 2026-12-09
 
 #### Added

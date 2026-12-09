@@ -155,7 +155,10 @@ fn the_jobs_are_reported_and_a_pause_leaves_the_work_for_later() {
     };
     // The thumbnails were made: the job says so.
     let thumbs = mine("thumbnails").expect("thumbnail job");
-    assert_eq!((thumbs.state, thumbs.done, thumbs.total), (JobState::Idle, 2, 2));
+    assert_eq!(
+        (thumbs.state, thumbs.done, thumbs.total),
+        (JobState::Idle, 2, 2)
+    );
 
     // Pausing the kind stops the pass before it writes anything.
     node.jobs_pause(Some("pausable"));

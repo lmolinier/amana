@@ -11,47 +11,9 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use serde::{Deserialize, Serialize};
-
 use crate::Node;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum JobState {
-    Running,
-    /// Stopped by a pause, with work left.
-    Paused,
-    /// Nothing left to do.
-    Idle,
-    Failed,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct JobInfo {
-    /// Which account of the daemon (the start of its identity).
-    pub account: String,
-    /// `thumbnails`, `places`, `facts`, `geo`…
-    pub kind: String,
-    pub space: String,
-    pub state: JobState,
-    /// Of the last pass: what is made, what failed, what there was to do.
-    pub done: u64,
-    pub failed: u64,
-    pub total: u64,
-    #[serde(default)]
-    pub error: Option<String>,
-    /// Unix seconds: when the pass started, and when the job last ended or stopped.
-    pub started: u64,
-    pub finished: u64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct JobsView {
-    /// Every kind is paused.
-    pub paused_all: bool,
-    pub paused: Vec<String>,
-    pub jobs: Vec<JobInfo>,
-}
+pub use amana_remote::{JobInfo, JobState, JobsView};
 
 #[derive(Default)]
 struct Registry {
@@ -157,11 +119,22 @@ pub fn idle(node: &Node, kind: &str, space: &str) {
 impl Node {
     /// What the background work is doing, for every account of this daemon.
     pub fn jobs_status(&self) -> JobsView {
+        self.jobs_view(true)
+    }
+
+    /// Like [`Node::jobs_status`]; with `all` false, only the jobs of this node's account.
+    pub fn jobs_view(&self, all: bool) -> JobsView {
+        let mine = account(self);
         let registry = registry();
         JobsView {
             paused_all: registry.paused_all,
             paused: registry.paused.iter().cloned().collect(),
-            jobs: registry.jobs.values().cloned().collect(),
+            jobs: registry
+                .jobs
+                .values()
+                .filter(|j| all || j.account == mine)
+                .cloned()
+                .collect(),
         }
     }
 

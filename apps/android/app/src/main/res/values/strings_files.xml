@@ -137,4 +137,27 @@
         <item quantity="one">%1$d page</item>
         <item quantity="other">%1$d pages</item>
     </plurals>
+
+    <!-- Background work of the node -->
+    <string name="jobs_title">Node background work</string>
+    <string name="jobs_note">Thumbnails and indexes (places, dates, place names). Only the administrator can pause them.</string>
+    <string name="jobs_none">Nothing has run since the node started.</string>
+    <string name="jobs_all_paused">All background work is paused.</string>
+    <string name="jobs_paused">Paused: %1$s</string>
+    <string name="jobs_running">Running: %1$d / %2$d</string>
+    <string name="jobs_paused_at">Paused at %1$d / %2$d</string>
+    <string name="jobs_failed">Failed: %1$s</string>
+    <string name="jobs_idle">Up to date</string>
+    <string name="jobs_left">%1$d left for later</string>
+    <string name="jobs_pause">Pause %1$s</string>
+    <string name="jobs_resume">Resume %1$s</string>
+    <string name="jobs_kind_thumbnails">Thumbnails</string>
+    <string name="jobs_kind_places">Places</string>
+    <string name="jobs_kind_facts">Dates and camera</string>
+    <string name="jobs_kind_geo">Place names</string>
+    <string name="jobs_state_running">Working…</string>
+    <string name="jobs_state_paused">Paused</string>
+    <string name="jobs_state_failed">Problem</string>
+    <string name="jobs_pause_all">Pause all</string>
+    <string name="jobs_resume_all">Resume all</string>
 </resources>
