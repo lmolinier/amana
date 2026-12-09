@@ -15,6 +15,15 @@
 
 #### Fixed
 
+- **A space with tens of thousands of versions no longer keeps the node busy and swollen**: the
+  replication pass read and checked every version of the space (56 000 files on a network disk)
+  at each turn only to find nothing had changed, and peers asking for the latest versions had
+  the whole history read too. It now looks at the newest version first, and reads only the
+  versions that are asked for.
+- **Android: the full-screen photo is the original**, with pinch to zoom, double tap and drag,
+  a wheel while it downloads (the thumbnail is small), and the neighbours' files fetched ahead.
+  Zoomed in, the part on screen is decoded from the original at its own resolution (region
+  decoding), so a 50-megapixel photo is sharp to the last pixel.
 - **The node no longer swells to ~380 MB when a phone opens its photos**: a folder holding
   thousands of files (a flat `.thumbnails`) was decoded again for every file read in it, 96 times
   per batch on 8 threads. Opened folders are now kept (bounded, and only handed to a reader who

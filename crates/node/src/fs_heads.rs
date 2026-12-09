@@ -174,6 +174,22 @@ impl HeadStore for FsHeadStore {
         result
     }
 
+    fn after(
+        &self,
+        space: &SpaceId,
+        after: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<Head>, HeadStoreError> {
+        // Only the files that are wanted are read (and checked), not the whole history.
+        let dir = self.space_dir(space);
+        Self::sequence_numbers(&dir)?
+            .into_iter()
+            .filter(|s| after.is_none_or(|a| *s > a))
+            .take(limit)
+            .map(|seq| Self::read_head(&dir, seq))
+            .collect()
+    }
+
     fn history(&self, space: &SpaceId) -> Result<Vec<Head>, HeadStoreError> {
         let dir = self.space_dir(space);
         let seqs = Self::sequence_numbers(&dir)?;

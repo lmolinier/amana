@@ -481,8 +481,8 @@ object Thumbs {
 
     // ---- Originals -------------------------------------------------------------------------
 
-    /** A picture at screen size, from the original, turned the way the camera meant. */
-    fun original(ctx: Context, c: uniffi.amana_ffi.AmanaClient, space: String, photo: Photo, max: Int = 2048): Bitmap? {
+    /** The original file of a picture, downloaded to the cache if it is not there yet. */
+    fun originalFile(ctx: Context, c: uniffi.amana_ffi.AmanaClient, space: String, photo: Photo): File {
         val file = File(ctx.cacheDir, "orig/${Accounts.activeId(ctx)}/${photo.stem}")
         if (!file.exists()) {
             file.parentFile?.mkdirs()
@@ -490,6 +490,12 @@ object Thumbs {
             try { c.download(space, photo.path, part.path); if (!part.renameTo(file)) part.delete() } finally { part.delete() }
             trim(file.parentFile!!, 200L * 1024 * 1024)
         }
+        return file
+    }
+
+    /** A picture at screen size, from the original, turned the way the camera meant. */
+    fun original(ctx: Context, c: uniffi.amana_ffi.AmanaClient, space: String, photo: Photo, max: Int = 2048): Bitmap? {
+        val file = originalFile(ctx, c, space, photo)
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         var sample = 1

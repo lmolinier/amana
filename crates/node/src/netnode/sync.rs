@@ -206,11 +206,13 @@ impl Node {
             skipped: false,
             error: None,
         };
-        let history = self
+        // Only the newest version to begin with: a space with tens of thousands of versions must
+        // not have them all read and checked at each pass just to find that nothing changed.
+        let tip = self
             .heads
-            .history(&space.id())
+            .latest(&space.id())
             .map_err(|e| NetError::Protocol(e.to_string()))?;
-        let Some(tip) = history.last() else {
+        let Some(tip) = tip.as_ref() else {
             report.skipped = true;
             return Ok(report);
         };
@@ -303,6 +305,10 @@ impl Node {
         }
 
         // Missing versions (with a reconnection if the link dropped in the meantime).
+        let history = self
+            .heads
+            .history(&space.id())
+            .map_err(|e| NetError::Protocol(e.to_string()))?;
         for round in 0..ATTEMPT_ROUNDS {
             match self.push_heads(space, &history, &host, &mut report).await {
                 Ok(()) => break,

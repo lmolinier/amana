@@ -227,17 +227,19 @@ impl Backend for NodeBackend {
         limit: usize,
     ) -> Result<Vec<amana_library::Head>, BackendError> {
         let node = self.node()?;
-        let mut history = node.heads.history(space).map_err(internal)?;
-        if history.is_empty() {
+        let mut found = node
+            .heads
+            .after(space, after_seq, limit)
+            .map_err(internal)?;
+        if found.is_empty() {
             if let Some(hosted) = node.hosting.heads_for(space) {
-                history = hosted.heads.history(space).map_err(internal)?;
+                found = hosted
+                    .heads
+                    .after(space, after_seq, limit)
+                    .map_err(internal)?;
             }
         }
-        Ok(history
-            .into_iter()
-            .filter(|h| after_seq.is_none_or(|s| h.body.seq > s))
-            .take(limit)
-            .collect())
+        Ok(found)
     }
 
     fn put_heads(

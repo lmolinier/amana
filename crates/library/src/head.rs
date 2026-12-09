@@ -78,6 +78,23 @@ pub trait HeadStore: Send + Sync {
     /// Full history, from oldest to newest.
     fn history(&self, space: &SpaceId) -> Result<Vec<Head>, HeadStoreError>;
 
+    /// The versions after number `after` (all when `None`), oldest first, at most `limit`: what a
+    /// peer that has the beginning asks for. A store that can do better than reading the whole
+    /// history should.
+    fn after(
+        &self,
+        space: &SpaceId,
+        after: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<Head>, HeadStoreError> {
+        Ok(self
+            .history(space)?
+            .into_iter()
+            .filter(|h| after.is_none_or(|s| h.body.seq > s))
+            .take(limit)
+            .collect())
+    }
+
     fn get(&self, space: &SpaceId, hash: &Hash) -> Result<Option<Head>, HeadStoreError> {
         Ok(self.history(space)?.into_iter().find(|h| h.hash() == *hash))
     }
