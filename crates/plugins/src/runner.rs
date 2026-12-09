@@ -25,7 +25,7 @@ const RESTART_AFTER: Duration = Duration::from_secs(5);
 /// Files told to a plugin in one batch when it is told about the files that already exist.
 const REPLAY_BATCH: usize = 200;
 /// Folders the daemon keeps for itself in a space: not part of a plugin's files.
-const DAEMON_FOLDERS: [&str; 2] = [".thumbnails", ".albums"];
+const DAEMON_FOLDERS: [&str; 3] = [".thumbnails", ".sheets", ".albums"];
 static SCRATCH: AtomicU64 = AtomicU64::new(0);
 
 /// A plugin, as a node [`Hook`]. Its program runs on a thread of its own: a slow plugin does not

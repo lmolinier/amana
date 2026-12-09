@@ -5,7 +5,7 @@
   - **Files**: browse the spaces and folders, open a file in the app of your choice, upload,
     rename, delete, make folders and spaces.
   - **Photos**: the pictures of a space by month, shown with the thumbnails the node keeps in
-    `.thumbnails/` (so nothing is decoded on the phone), a full-screen viewer (swipe, details:
+    `.sheets/` (so nothing is decoded on the phone), a full-screen viewer (swipe, details:
     date taken, camera, exposure), and **albums**, kept in the same files as the web interface
     (`.albums/`): create, add and remove pictures, rename, delete. Pictures backed up from the
     phone appear there.

@@ -74,8 +74,10 @@ object Thumbs {
         into.tag = key
         mem.get(key)?.let { into.setImageBitmap(it); return }
         val preview = micro(ctx, account, space).preview(ctx, stem)
-        if (preview != null) into.setImageDrawable(preview) else into.setImageDrawable(placeholder)
-        if (missing[base]?.let { System.currentTimeMillis() - it < RETRY_MISSING_MS } == true) return
+        val isMissing = missing[base]?.let { System.currentTimeMillis() - it < RETRY_MISSING_MS } == true
+        if (preview != null) into.setImageDrawable(preview)
+        else into.setImageDrawable(if (isMissing && placeholder != null) withIcon(ctx, placeholder) else placeholder)
+        if (isMissing) return
         val app = ctx.applicationContext
         synchronized(waiting) {
             val views = waiting[key]
@@ -90,6 +92,17 @@ object Thumbs {
         }
     }
 
+    /** `base` with a picture icon in the middle: what a cell shows when there is nothing to show. */
+    private fun withIcon(ctx: Context, base: Drawable): Drawable {
+        if (base is android.graphics.drawable.LayerDrawable) return base
+        val icon = ctx.getDrawable(R.drawable.ic_image)?.mutate()?.also { it.setTint(ctx.col(R.color.muted)) } ?: return base
+        val size = ctx.dp(28)
+        return android.graphics.drawable.LayerDrawable(arrayOf(base, icon)).also {
+            it.setLayerSize(1, size, size)
+            it.setLayerGravity(1, android.view.Gravity.CENTER)
+        }
+    }
+
     private fun wanted(key: String): Boolean = synchronized(waiting) {
         val views = waiting[key] ?: return false
         views.removeAll { it.tag != key }
@@ -98,7 +111,13 @@ object Thumbs {
 
     private fun done(key: String, bitmap: Bitmap?) {
         val views = synchronized(waiting) { waiting.remove(key) } ?: return
-        if (bitmap == null) return
+        if (bitmap == null) {
+            // The node has no thumbnail for it: an icon in the cell rather than an empty one.
+            if (missing[key.substringBefore('@')] != null) views.forEach { v ->
+                v.post { if (v.tag == key) v.drawable?.let { d -> v.setImageDrawable(withIcon(v.context, d)) } }
+            }
+            return
+        }
         views.forEach { v -> v.post { if (v.tag == key) v.setImageBitmap(bitmap) } }
     }
 

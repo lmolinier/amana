@@ -461,6 +461,12 @@ impl Node {
     }
 
     /// Like [`Node::list`], with the hash of the content of each file.
+    /// The account's identity as text: what separates the caches that several accounts of one
+    /// daemon share.
+    pub(crate) fn identity_id_string(&self) -> String {
+        self.identity.id().to_string()
+    }
+
     pub fn list_detailed(
         &self,
         space: &str,

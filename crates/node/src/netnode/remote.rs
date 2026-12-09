@@ -393,27 +393,29 @@ impl Node {
         if let Some(hit) = MADE.lock().unwrap_or_else(|e| e.into_inner()).0.get(&key) {
             return Some(hit.as_ref().clone());
         }
-        let shard = stem.get(..2).unwrap_or("_");
-        let mut stored = Vec::new();
-        let found = self
-            .read_file(
+        // The sheets first; the files of a space that was not moved to them yet after.
+        let mut stored = crate::sheets::thumbnail(self, space, stem).unwrap_or_default();
+        let found = !stored.is_empty() || {
+            let shard = stem.get(..2).unwrap_or("_");
+            self.read_file(
                 space,
                 &format!(".thumbnails/{shard}/{stem}.jpg"),
                 &mut stored,
             )
             .is_ok()
-            || {
-                stored.clear();
-                self.read_file(space, &format!(".thumbnails/{stem}.jpg"), &mut stored)
-                    .is_ok()
-            };
+                || {
+                    stored.clear();
+                    self.read_file(space, &format!(".thumbnails/{stem}.jpg"), &mut stored)
+                        .is_ok()
+                }
+        };
         if !found || stored.is_empty() {
             return None;
         }
-        if side == 0 {
+        if side == 0 || side >= crate::sheets::SIDE {
             return Some(stored);
         }
-        let small = shrink_jpeg(&stored, side).unwrap_or(stored);
+        let small = crate::sheets::shrink_jpeg(&stored, side).unwrap_or(stored);
         let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
         if made.1 + small.len() > KEEP_BYTES {
             made.0.clear();
@@ -461,7 +463,7 @@ impl Node {
                             format!("{dir}/{}", entry.name)
                         };
                         if entry.is_dir {
-                            if path != ".thumbnails" && path != ".albums" {
+                            if path != ".thumbnails" && path != ".sheets" && path != ".albums" {
                                 folders.push(path);
                             }
                         } else if let Some(content_hash) = entry.content_hash {
@@ -848,19 +850,4 @@ pub(crate) fn parse_device(hex_key: &str) -> Result<DeviceId, NodeError> {
             NodeError::Invalid("invalid device key (64 hexadecimal characters expected)".into())
         })?;
     Ok(DeviceId::from_bytes(bytes))
-}
-
-/// A JPEG shrunk to fit in a square of `side` pixels; as it is when it already fits.
-fn shrink_jpeg(jpeg: &[u8], side: u32) -> Option<Vec<u8>> {
-    use image::{codecs::jpeg::JpegEncoder, imageops::FilterType, ImageFormat};
-    let image = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg).ok()?;
-    if image.width() <= side && image.height() <= side {
-        return Some(jpeg.to_vec());
-    }
-    let small = image.resize(side, side, FilterType::Triangle);
-    let mut out = Vec::new();
-    JpegEncoder::new_with_quality(&mut out, if side <= 48 { 45 } else { 72 })
-        .encode_image(&small.to_rgb8())
-        .ok()?;
-    Some(out)
 }

@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+#### Changed
+
+- **Thumbnails are kept in sheets, not in two files per picture**: `.sheets/<year>/<month>.sheet`
+  holds the thumbnails and descriptions of a month (400 pictures at most, then `<month>-2`), with
+  a small `.idx` header next to it. A library of ten thousand pictures was 15 000 files in one
+  folder, and every one a disk access and a version of the space; it is now a few dozen. The
+  thumbnails are 256 px (they were 512), so that a phone gets all of them before it asks; the
+  node makes them in the background, newest first, as pictures come and when it starts. A space
+  with the old `.thumbnails/` folder is moved to sheets by the node by itself, and the folder is
+  removed in one step. The protocol and the apps are unchanged.
+
+#### Fixed
+
+- **The node no longer swells to ~380 MB when a phone opens its photos**: a folder holding
+  thousands of files (a flat `.thumbnails`) was decoded again for every file read in it, 96 times
+  per batch on 8 threads. Opened folders are now kept (bounded, and only handed to a reader who
+  holds the key they were sealed with); the same gallery now peaks near 90 MB.
+- **Android: a picture the node has no thumbnail for shows a picture icon** in its cell instead
+  of an empty one.
+
 ## 0.9.5 — 2026-12-08
 
 #### Changed

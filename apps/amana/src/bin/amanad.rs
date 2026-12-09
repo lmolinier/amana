@@ -73,7 +73,7 @@ struct RunArgs {
     /// docs/plugins.md. Default: `plugins.toml` in the data directory, if it exists.
     #[arg(long, env = "AMANAD_PLUGINS_FILE")]
     plugins_file: Option<PathBuf>,
-    /// Do not make thumbnails of the pictures (kept in each space, in `.thumbnails/`).
+    /// Do not make thumbnails of the pictures (kept in each space, in `.sheets/`).
     #[arg(long, env = "AMANAD_NO_THUMBNAILS")]
     no_thumbnails: bool,
     /// Seconds between two automatic synchronizations (0: disabled).

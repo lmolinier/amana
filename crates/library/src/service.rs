@@ -19,7 +19,7 @@ use fastcdc::v2020::{
 
 use crate::{
     manifest::{ChunkRef, Directory, FileRecord, Node},
-    Head, HeadBody, HeadStore, LibraryError, Space, SpacePath,
+    Epoch, Head, HeadBody, HeadStore, LibraryError, Space, SpaceId, SpacePath,
 };
 
 const KIND_DIRECTORY: &[u8] = b"amana/v1/directory";
@@ -104,7 +104,17 @@ pub struct Library {
     heads: Arc<dyn HeadStore>,
     clock: Arc<dyn Clock>,
     chunking: ChunkingConfig,
+    /// Folders already opened, by identifier: a folder never changes under its identifier.
+    opened: Mutex<(HashMap<ChunkId, Opened>, usize)>,
 }
+
+/// A folder opened for a space, with the key epoch it was sealed with: only a reader that holds
+/// that key may be served from the cache.
+type Opened = (SpaceId, Epoch, Arc<Directory>);
+
+/// What the cache of opened folders may hold, in entries (a few MiB): a folder with thousands of
+/// files (a flat folder of thumbnails) is otherwise opened again for every file read in it.
+const OPENED_ENTRIES: usize = 40_000;
 
 impl Library {
     pub fn new(
@@ -118,6 +128,7 @@ impl Library {
             heads,
             clock,
             chunking,
+            opened: Mutex::new((HashMap::new(), 0)),
         }
     }
 
@@ -335,10 +346,10 @@ impl Library {
             };
         };
         let dir = if parsed.is_root() {
-            self.load_dir(space, &head.body.root)?
+            self.shared_dir(space, &head.body.root)?
         } else {
             match self.lookup(space, &head.body.root, parsed.components())? {
-                Node::Dir(id) => self.load_dir(space, &id)?,
+                Node::Dir(id) => self.shared_dir(space, &id)?,
                 Node::File(_) => return Err(LibraryError::NotADirectory(path.to_string())),
             }
         };
@@ -652,7 +663,7 @@ impl Library {
         let mut dir_id = *root;
         let mut walked = String::new();
         for (i, name) in components.iter().enumerate() {
-            let dir = self.load_dir(space, &dir_id)?;
+            let dir = self.shared_dir(space, &dir_id)?;
             if !walked.is_empty() {
                 walked.push('/');
             }
@@ -759,6 +770,44 @@ impl Library {
         let id = ChunkId::of(&bytes);
         sealed.push((id, bytes));
         Ok(id)
+    }
+
+    /// A folder for reading: opened once, then kept (see [`OPENED_ENTRIES`]).
+    fn shared_dir(&self, space: &Space, id: &ChunkId) -> Result<Arc<Directory>, LibraryError> {
+        if let Some((of, epoch, dir)) = self
+            .opened
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .0
+            .get(id)
+        {
+            if *of == space.id() && space.key(*epoch).is_ok() {
+                return Ok(dir.clone());
+            }
+        }
+        let bytes = self.chunks.get(id)?;
+        let epoch = bytes
+            .get(..4)
+            .and_then(|b| <[u8; 4]>::try_from(b).ok())
+            .map(Epoch::from_be_bytes);
+        let plain = space.open_object(KIND_DIRECTORY, &bytes)?;
+        let dir = Arc::new(canonical::decode::<Directory>(&plain)?);
+        let size = dir.entries.len() + 1;
+        if let (Some(epoch), true) = (epoch, size <= OPENED_ENTRIES) {
+            let mut opened = self.opened.lock().unwrap_or_else(|e| e.into_inner());
+            if opened.1 + size > OPENED_ENTRIES {
+                opened.0.clear();
+                opened.1 = 0;
+            }
+            if opened
+                .0
+                .insert(*id, (space.id(), epoch, dir.clone()))
+                .is_none()
+            {
+                opened.1 += size;
+            }
+        }
+        Ok(dir)
     }
 
     fn load_dir(&self, space: &Space, id: &ChunkId) -> Result<Directory, LibraryError> {

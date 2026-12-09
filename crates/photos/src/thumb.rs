@@ -8,8 +8,8 @@ use image::{
 use crate::meta::{self, Meta};
 
 /// The thumbnail fits in a square of this many pixels.
-const SIDE: u32 = 512;
-const QUALITY: u8 = 80;
+const SIDE: u32 = amana_node::sheets::SIDE;
+const QUALITY: u8 = 75;
 
 /// No side of a picture is longer than this: a header that claims more is refused before anything
 /// is allocated (a 100 MP phone photo is about 11 600 pixels wide).
@@ -107,6 +107,6 @@ mod tests {
         let (jpeg, meta) = generate(&png(5000, 3500)).unwrap(); // 17.5 MP: the one-at-a-time path
         assert_eq!((meta.width, meta.height), (5000, 3500));
         let thumb = image::load_from_memory(&jpeg).unwrap();
-        assert_eq!((thumb.width(), thumb.height()), (512, 358));
+        assert_eq!((thumb.width(), thumb.height()), (256, 179));
     }
 }
