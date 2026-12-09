@@ -485,6 +485,37 @@ impl Client {
         }
     }
 
+    /// Every record of one kind of index of the space (`places`…) as (hash of the picture, body),
+    /// a page at a time. A node that does not know the request gives a `ClientError::Remote`.
+    pub fn index_records(
+        &self,
+        space: &str,
+        kind: &str,
+    ) -> Result<Vec<(String, Vec<u8>)>, ClientError> {
+        let mut all = Vec::new();
+        let mut after = 0;
+        loop {
+            match self.call(
+                &RemoteRequest::IndexRecords {
+                    space: space.into(),
+                    kind: kind.into(),
+                    after,
+                    limit: 2000,
+                },
+                None,
+            )? {
+                RemoteReply::IndexRecords { records, next } => {
+                    all.extend(records);
+                    match next {
+                        Some(n) => after = n,
+                        None => return Ok(all),
+                    }
+                }
+                other => return unexpected(other),
+            }
+        }
+    }
+
     /// The thumbnails of several pictures at once (see [`RemoteRequest::FilesThumbnails`]): the
     /// ones found as (hash, JPEG), and the hashes that have none. Hashes in neither were left
     /// for a next call. A node that does not know the request gives a `ClientError::Remote`.

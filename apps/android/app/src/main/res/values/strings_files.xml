@@ -46,6 +46,10 @@
     <string name="photos_no_pictures_hint">Turn on photo backup in Settings, or add pictures to this space.</string>
     <string name="photos_photo_backup">Photo backup</string>
     <string name="photos_tab_library">Library</string>
+    <string name="photos_tab_places">Places</string>
+    <string name="photos_place">Place</string>
+    <string name="photos_no_places_title">No places yet</string>
+    <string name="photos_no_places_hint">Pictures with a position (GPS) will appear here once the node has worked them out.</string>
     <string name="photos_tab_albums">Albums</string>
     <plurals name="photos_selected">
         <item quantity="one">%d selected</item>

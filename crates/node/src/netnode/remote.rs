@@ -21,6 +21,8 @@ use super::*;
 
 /// The thumbnails found (content hash, JPEG bytes) and the hashes that have none.
 type ThumbsFound = (Vec<(String, Vec<u8>)>, Vec<String>);
+/// A page of an index: (picture, body) and where the next page starts.
+type IndexPage = (Vec<(String, Vec<u8>)>, Option<u64>);
 use crate::{accounts::Accounts, dto::RemoteClientInfo};
 
 /// Lifetime of the device certificate handed to a client. A revoked client keeps this much
@@ -250,6 +252,15 @@ impl Node {
                 let (found, missing) = self.thumbnails(&space, &hashes, size)?;
                 RemoteReply::Thumbnails { found, missing }
             }
+            RemoteRequest::IndexRecords {
+                space,
+                kind,
+                after,
+                limit,
+            } => {
+                let (records, next) = self.index_page(&space, &kind, after, limit)?;
+                RemoteReply::IndexRecords { records, next }
+            }
             RemoteRequest::FilesHistory { space } => RemoteReply::History(self.history(&space)?),
             RemoteRequest::FilesPlan { space, path } => {
                 RemoteReply::Plan(self.file_record(&space, &path)?)
@@ -314,6 +325,40 @@ impl Node {
         }
         found.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(found)
+    }
+
+    /// A page of the records of an index: `after` records are skipped, at most `limit` (and about
+    /// 2 MiB) are sent. The kind names a folder: nothing else is read through it.
+    fn index_page(
+        &self,
+        space: &str,
+        kind: &str,
+        after: u64,
+        limit: u32,
+    ) -> Result<IndexPage, NodeError> {
+        const BUDGET: usize = 2 * 1024 * 1024;
+        self.space(space)?;
+        if kind.is_empty() || !kind.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err(NodeError::Invalid("index kind".into()));
+        }
+        let limit = (limit as usize).clamp(1, 5000);
+        let store = crate::index_store::Store::new(self, space, kind);
+        let mut records = Vec::new();
+        let (mut seen, mut bytes, mut more) = (0u64, 0usize, false);
+        store.each(|_, stem, body| {
+            seen += 1;
+            if seen <= after {
+                return;
+            }
+            if more || records.len() >= limit || bytes + body.len() > BUDGET {
+                more = true;
+                return;
+            }
+            bytes += body.len();
+            records.push((stem.to_string(), body.to_vec()));
+        });
+        let next = more.then_some(after + records.len() as u64);
+        Ok((records, next))
     }
 
     /// The thumbnails of several pictures at once. They are read by a few threads together (on a
@@ -463,7 +508,11 @@ impl Node {
                             format!("{dir}/{}", entry.name)
                         };
                         if entry.is_dir {
-                            if path != ".thumbnails" && path != ".sheets" && path != ".albums" {
+                            if path != ".thumbnails"
+                                && path != ".sheets"
+                                && path != ".index"
+                                && path != ".albums"
+                            {
                                 folders.push(path);
                             }
                         } else if let Some(content_hash) = entry.content_hash {

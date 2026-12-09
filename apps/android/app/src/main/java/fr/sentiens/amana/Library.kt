@@ -36,7 +36,7 @@ fun isPicture(name: String) = name.substringAfterLast('.', "").lowercase() in PI
 /** Where the node keeps a thumbnail: in a folder named after the first two characters of the hash. */
 fun thumbPath(stem: String, ext: String) = "$THUMBNAILS/${stem.take(2).ifEmpty { "_" }}/$stem.$ext"
 
-fun isReserved(path: String) = path.substringBefore('/') in setOf(THUMBNAILS, ALBUMS)
+fun isReserved(path: String) = path.substringBefore('/') in setOf(THUMBNAILS, ".sheets", ".index", ALBUMS)
 
 data class Photo(val path: String, val size: Long, val modified: Long, val hash: String) {
     val name get() = path.substringAfterLast('/')
@@ -69,6 +69,15 @@ object Library {
             .filter { isPicture(it.path) && !isReserved(it.path) }
             .map { Photo(it.path, it.size.toLong(), it.modified.toLong(), it.contentHash) }
             .sortedWith(compareByDescending<Photo> { it.month }.thenByDescending { it.modified }.thenByDescending { it.path })
+
+    /** Where the pictures were taken, as the node worked it out (the `places` index): those with a position. */
+    fun places(c: AmanaClient, space: String): List<Spot> =
+        c.indexRecords(space, "places").mapNotNull { r ->
+            runCatching {
+                val j = org.json.JSONObject(String(r.body, Charsets.UTF_8))
+                Spot(r.hash.filter { it.isLetterOrDigit() }, j.getDouble("lat"), j.getDouble("lon"))
+            }.getOrNull()
+        }
 
     /** The albums: each is a small file of its own, read four at a time (a round trip each). */
     fun albums(ctx: Context, c: AmanaClient, space: String): List<Album> {

@@ -15,6 +15,7 @@
 //! Spaces from before the sheets have a `.thumbnails/` folder with two files for each picture:
 //! they are moved into the sheets, and the folder is removed.
 
+pub mod index;
 mod meta;
 mod thumb;
 
@@ -35,7 +36,7 @@ pub use meta::Meta;
 pub const THUMBNAIL_DIR: &str = ".thumbnails";
 /// Hidden folders of the applications: their content is not looked at, and a change in it is not
 /// a reason to do anything.
-pub const RESERVED_DIRS: [&str; 3] = [THUMBNAIL_DIR, sheets::DIR, ".albums"];
+pub const RESERVED_DIRS: [&str; 4] = [THUMBNAIL_DIR, sheets::DIR, index::DIR, ".albums"];
 /// Pictures larger than this are not decoded.
 const MAX_PICTURE_BYTES: u64 = 96 * 1024 * 1024;
 
@@ -55,13 +56,13 @@ pub fn is_picture(name: &str) -> bool {
         .is_some_and(|(_, ext)| EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
-fn is_reserved(path: &str) -> bool {
+pub(crate) fn is_reserved(path: &str) -> bool {
     let first = path.split('/').next().unwrap_or("");
     RESERVED_DIRS.contains(&first)
 }
 
 /// The hash as it is written in names: hexadecimal only.
-fn stem(content_hash: &str) -> String {
+pub(crate) fn stem(content_hash: &str) -> String {
     content_hash
         .chars()
         .filter(char::is_ascii_alphanumeric)

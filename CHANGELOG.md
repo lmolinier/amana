@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+#### Added
+
+- **Foundations for gallery indexes** (places, events, search, people): the node that owns a
+  space now computes, in the background and once the thumbnails exist, the records of each
+  *index* that is on, and keeps them in the space under `.index/<kind>/<year>/<month>.rec` (a few
+  files, replicated and encrypted like the thumbnails). Each record carries the version of the
+  indexer, so a better model replaces only the older records; records of deleted pictures are
+  removed. Settings live in `.index/config.json` (which indexes are on, their parameters), and
+  corrections (a face merged or split, a place fixed) are kept apart in
+  `.index/_user/<kind>/<id>.json`, one small file each, so that making an index again never loses
+  them and two devices never overwrite each other. First indexer: `places` (GPS position and a
+  5 km cell, for the map).
+- **Places map in the Android gallery**: a new *Lieux* tab shows where the pictures were taken
+  on an OpenStreetMap map (© OpenStreetMap contributors). Only the tiles in view are downloaded,
+  by at most two connections, with an identifying User-Agent, and kept on the phone for two weeks
+  (120 MB at most), as the tile usage policy asks; what the server of the tiles can learn is the
+  area looked at, never the pictures. A world map from Natural Earth (public domain, 150 KB in the
+  app) is drawn underneath, so the map shows at once and still works offline. Nearby pictures are
+  grouped in a round thumbnail of one of them with their number, and the groups split as you zoom
+  (pinch, drag, double-tap); tapping one opens its pictures. The app asks the node for the
+  `places` index with a new remote request (`IndexRecords`, appended to the protocol, paged).
+
 #### Changed
 
 - **Thumbnails are kept in sheets, not in two files per picture**: `.sheets/<year>/<month>.sheet`

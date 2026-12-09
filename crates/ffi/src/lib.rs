@@ -104,6 +104,13 @@ pub struct ThumbBatch {
     pub missing: Vec<String>,
 }
 
+/// What an index says of a picture, by the hash of its content.
+#[derive(uniffi::Record)]
+pub struct IndexRecord {
+    pub hash: String,
+    pub body: Vec<u8>,
+}
+
 /// A file of a space, found in any folder.
 #[derive(uniffi::Record)]
 pub struct TreeEntry {
@@ -547,6 +554,20 @@ impl AmanaClient {
                 modified: e.modified,
                 content_hash: e.content_hash,
             })
+            .collect())
+    }
+
+    /// Every record of one kind of index of the space (`places`…): what the node computed.
+    pub fn index_records(
+        &self,
+        space: String,
+        kind: String,
+    ) -> Result<Vec<IndexRecord>, AmanaError> {
+        Ok(self
+            .inner
+            .index_records(&space, &kind)?
+            .into_iter()
+            .map(|(hash, body)| IndexRecord { hash, body })
             .collect())
     }
 

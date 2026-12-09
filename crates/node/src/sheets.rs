@@ -306,11 +306,16 @@ pub fn present(node: &Node, space: &str) -> BTreeSet<String> {
 /// Calls `each` with the name and the description of every picture, one sheet at a time (a
 /// sheet is dropped before the next is read).
 pub fn each_meta(node: &Node, space: &str, mut each: impl FnMut(&str, &[u8])) {
+    each_meta_in(node, space, |_, stem, meta| each(stem, meta));
+}
+
+/// Like [`each_meta`], with the sheet each picture is in (`2026/05`, `2026/05-2`…): its month.
+pub fn each_meta_in(node: &Node, space: &str, mut each: impl FnMut(&str, &str, &[u8])) {
     let idx = index(node, space);
     for (key, (hash, _)) in &idx.sheets {
         if let Some(entries) = open(node, space, key, hash) {
             for e in entries.iter() {
-                each(&e.stem, &e.meta);
+                each(key, &e.stem, &e.meta);
             }
         }
     }

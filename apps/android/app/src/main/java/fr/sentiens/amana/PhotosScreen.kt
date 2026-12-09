@@ -38,6 +38,11 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     private var space: String? = null
     private var photos: List<Photo> = emptyList()
     private var albums: List<Album> = emptyList()
+    /** Where the pictures were taken (`null`: not asked yet) and, when one place is open, its pictures. */
+    private var spots: List<Spot>? = null
+    private var spotsAt = 0L
+    private var spotsLoading = false
+    private var placeStems: Set<String> = emptySet()
     private var error: String? = null
     private var loaded = false
     /** The node is being asked, behind what is already shown. */
@@ -130,6 +135,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     override fun onBack(): Boolean {
         if (inSelection) { endSelection(); return true }
         if (album != null) { view = "albums"; draw(); return true }
+        if (view == "place") { view = "places"; draw(); return true }
         return false
     }
 
@@ -224,23 +230,25 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 draw()
             })
         } else {
-            if (album != null) title.addView(ctx.iconButton(R.drawable.ic_back) { onBack() })
-            title.addView(ctx.heading(album?.name ?: ctx.s(R.string.tab_photos)), LinearLayout.LayoutParams(0, -2, 1f))
+            if (album != null || view == "place") title.addView(ctx.iconButton(R.drawable.ic_back) { onBack() })
+            title.addView(ctx.heading(album?.name ?: if (view == "place") ctx.s(R.string.photos_place) else ctx.s(R.string.tab_photos)), LinearLayout.LayoutParams(0, -2, 1f))
             if (album != null) title.addView(ctx.iconButton(R.drawable.ic_more) { albumMenu(album!!) })
             else if (view == "albums") title.addView(ctx.iconButton(R.drawable.ic_plus, R.color.accent) { newAlbum() })
         }
         head.addView(title)
-        if (!inSelection && album == null) {
-            val tabs = mutableListOf(ctx.s(R.string.photos_tab_library) to (view == null), ctx.s(R.string.photos_tab_albums) to (view == "albums"))
+        if (!inSelection && album == null && view != "place") {
+            val tabs = mutableListOf(ctx.s(R.string.photos_tab_library) to (view == null), ctx.s(R.string.photos_tab_albums) to (view == "albums"), ctx.s(R.string.photos_tab_places) to (view == "places"))
             val row = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
-            row.addView(ctx.chips(tabs) { i -> view = if (i == 0) null else "albums"; draw() }, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(ctx.chips(tabs) { i -> view = when (i) { 0 -> null; 1 -> "albums"; else -> "places" }; draw() }, LinearLayout.LayoutParams(0, -2, 1f))
             if (loaded) {
                 val count = if (view == "albums") ctx.resources.getQuantityString(R.plurals.photos_album_count, albums.size, albums.size)
+                    else if (view == "places") ctx.resources.getQuantityString(R.plurals.photos_count, spots?.size ?: 0, spots?.size ?: 0)
                     else ctx.resources.getQuantityString(R.plurals.photos_count, shownList.size, shownList.size)
-                row.addView(ctx.muted(if (refreshing) "$count · ${ctx.s(R.string.photos_updating)}" else count, 13f).apply { setPadding(ctx.dp(8), 0, 0, 0) })
+                // Under the tabs: next to them it would push the last tab out of the screen.
+                head.addView(ctx.muted(if (refreshing) "$count · ${ctx.s(R.string.photos_updating)}" else count, 13f).apply { setPadding(ctx.dp(2), ctx.dp(8), 0, 0) })
             }
-            head.addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
-            if (spaces.size > 1) head.addView(ctx.chips(spaces.map { it to (it == space) }) { i -> space = spaces[i]; view = null; loaded = false; photos = emptyList(); albums = emptyList(); load(true) },
+            head.addView(row, 1, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
+            if (spaces.size > 1) head.addView(ctx.chips(spaces.map { it to (it == space) }) { i -> space = spaces[i]; view = null; loaded = false; photos = emptyList(); albums = emptyList(); spots = null; load(true) },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
         } else if (loaded && !inSelection) {
             head.addView(ctx.muted(ctx.resources.getQuantityString(R.plurals.photos_count, shownList.size, shownList.size), 13f).apply { setPadding(0, ctx.dp(8), 0, 0) })
@@ -259,6 +267,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             space == null -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_space_title), ctx.s(R.string.photos_no_space_hint)))
             view == "albums" && albums.isEmpty() -> message(ctx.empty(R.drawable.ic_album, ctx.s(R.string.photos_no_album_title), ctx.s(R.string.photos_no_album_hint),
                 ctx.pill(ctx.s(R.string.photos_new_album), true) { newAlbum() }))
+            view == "places" -> drawPlaces()
             view == null && photos.isEmpty() -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_pictures_title), ctx.s(R.string.photos_no_pictures_hint),
                 ctx.pill(ctx.s(R.string.photos_photo_backup), true) { act.show(MainActivity.SETTINGS) }))
             else -> {
@@ -272,6 +281,34 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 scrubber.visibility = if (view == null && photos.size > 60) View.VISIBLE else View.GONE
             }
         }
+    }
+
+    /** The map of the places; the node's `places` index is asked for when it was not, or a while ago. */
+    private fun drawPlaces() {
+        val known = spots
+        if (known == null || System.currentTimeMillis() - spotsAt > 60_000) {
+            if (!spotsLoading) {
+                spotsLoading = true
+                val use = space!!
+                Node.async(ctx, { c -> Library.places(c, use) }) { r ->
+                    spotsLoading = false
+                    if (use != space) return@async
+                    r.onSuccess { spots = it; spotsAt = System.currentTimeMillis() }
+                        .onFailure { ctx.toast(Node.message(it)); if (spots == null) spots = emptyList() }
+                    draw()
+                }
+            }
+            if (known == null) { body.removeAllViews(); body.addView(ctx.loadingView(), FrameLayout.LayoutParams(-1, -1)); return }
+        }
+        if (known.isEmpty()) {
+            message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_places_title), ctx.s(R.string.photos_no_places_hint)))
+            return
+        }
+        val current = body.getChildAt(0)
+        if (current is PlacesMap && body.tag === known) return
+        body.removeAllViews()
+        body.tag = known
+        body.addView(PlacesMap(ctx, space!!, known) { here -> placeStems = here.map { it.stem }.toSet(); view = "place"; draw() }, FrameLayout.LayoutParams(-1, -1))
     }
 
     /** Pictures to act on: what is chosen, from the bottom bar. */
@@ -298,7 +335,8 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
 
     /** What the grid shows: the library or the open album. */
     private fun list(): List<Photo> =
-        album?.let { a -> val by = byHash; a.items.mapNotNull { by[it] } } ?: photos
+        album?.let { a -> val by = byHash; a.items.mapNotNull { by[it] } }
+            ?: if (view == "place") photos.filter { it.stem in placeStems } else photos
 
     private fun buildItems() {
         items = if (view == "albums") albums.map { Item.Alb(it) } else {

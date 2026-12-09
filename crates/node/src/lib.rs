@@ -21,6 +21,7 @@ mod error;
 mod fs_heads;
 mod hooks;
 mod hosting;
+pub mod index_store;
 mod limits;
 mod maintenance;
 mod netnode;

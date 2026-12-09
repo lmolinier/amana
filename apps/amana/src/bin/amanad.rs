@@ -559,6 +559,7 @@ fn start_hooks(
     let mut hooks: Vec<Arc<dyn amana_node::Hook>> = Vec::new();
     if !no_thumbnails {
         hooks.push(amana_photos::Thumbnailer::hook());
+        hooks.push(amana_photos::index::IndexHook::hook());
     }
     let scratch = data_dir.join("plugin-scratch");
     for spec in plugins {

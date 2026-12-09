@@ -420,6 +420,16 @@ pub enum RemoteRequest {
         hashes: Vec<String>,
         size: u16,
     },
+    /// The records of one kind of index (`places`…) of a space, a page at a time: `after` is the
+    /// number of records already received (0: from the first), at most `limit`. Only the records
+    /// that say something are sent. The reply is `IndexRecords`. Added after the others: the
+    /// variants are positional.
+    IndexRecords {
+        space: String,
+        kind: String,
+        after: u64,
+        limit: u32,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -452,6 +462,11 @@ pub enum RemoteReply {
     Thumbnails {
         found: Vec<(String, Vec<u8>)>,
         missing: Vec<String>,
+    },
+    /// A page of records (picture hash, body), and where the next one starts (`None`: the last).
+    IndexRecords {
+        records: Vec<(String, Vec<u8>)>,
+        next: Option<u64>,
     },
 }
 
@@ -502,6 +517,29 @@ mod tests {
             matches!(back, RemoteRequest::FilesPictures { space, after, limit }
             if space == "photos" && after == "a/b.jpg" && limit == 500)
         );
+    }
+
+    #[test]
+    fn the_index_request_is_appended_and_round_trips() {
+        let ask = RemoteRequest::IndexRecords {
+            space: "photos".into(),
+            kind: "places".into(),
+            after: 40,
+            limit: 100,
+        };
+        let back: RemoteRequest = decode(&encode(&ask)).unwrap();
+        assert!(
+            matches!(back, RemoteRequest::IndexRecords { kind, after: 40, .. } if kind == "places")
+        );
+        let reply = RemoteReply::IndexRecords {
+            records: vec![("ab".into(), vec![1])],
+            next: Some(41),
+        };
+        let back: RemoteReply = decode(&encode(&reply)).unwrap();
+        assert!(matches!(
+            back,
+            RemoteReply::IndexRecords { next: Some(41), .. }
+        ));
     }
 
     #[test]

@@ -46,6 +46,10 @@
     <string name="photos_no_pictures_hint">Activez la sauvegarde des photos dans les Réglages, ou ajoutez des images à cet espace.</string>
     <string name="photos_photo_backup">Sauvegarde des photos</string>
     <string name="photos_tab_library">Photothèque</string>
+    <string name="photos_tab_places">Lieux</string>
+    <string name="photos_place">Lieu</string>
+    <string name="photos_no_places_title">Aucun lieu pour le moment</string>
+    <string name="photos_no_places_hint">Les photos avec une position (GPS) apparaîtront ici dès que le nœud les aura analysées.</string>
     <string name="photos_tab_albums">Albums</string>
     <plurals name="photos_selected">
         <item quantity="one">%d sélectionnée</item>

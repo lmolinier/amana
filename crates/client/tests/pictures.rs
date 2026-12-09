@@ -126,3 +126,43 @@ fn thumbnails_come_together_at_the_size_asked_and_the_missing_are_told() {
 
     node.stop_network();
 }
+
+#[test]
+fn index_records_come_in_pages_and_only_the_ones_that_say_something() {
+    use amana_node::index_store::{New, Record, Store};
+    let dir = tempfile::tempdir().unwrap();
+    let (node, _) = Node::init(&dir.path().join("node"), PASS, KdfParams::INSECURE_FAST).unwrap();
+    let node = Arc::new(node);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    node.start_network(rt.handle().clone(), local_network())
+        .unwrap();
+    node.create_space("photos").unwrap();
+    let keys = tempfile::tempdir().unwrap();
+    let key = ClientKey::load_or_create(&keys.path().join("key")).unwrap();
+    let ticket = node.net_info().unwrap().ticket;
+    node.remote_authorize(&key.device_id().to_string(), "test")
+        .unwrap();
+    let client = Client::new(&ticket, &key, ClientOptions::default()).unwrap();
+
+    assert!(client.index_records("photos", "places").unwrap().is_empty());
+    let new = |month: &str, stem: &str, body: &[u8]| New {
+        month: month.into(),
+        record: Record {
+            stem: stem.into(),
+            version: 1,
+            body: body.to_vec(),
+        },
+    };
+    let items: Vec<New> = (0..2500)
+        .map(|i| new("2026-05", &format!("h{i:05}"), format!("p{i}").as_bytes()))
+        .chain([new("2026-06", "empty", b"")])
+        .collect();
+    Store::new(&node, "photos", "places").put(items).unwrap();
+
+    let all = client.index_records("photos", "places").unwrap();
+    assert_eq!(all.len(), 2500, "the empty one is not sent");
+    assert_eq!(all[0], ("h00000".to_string(), b"p0".to_vec()));
+    // A kind is a folder name, nothing more.
+    assert!(client.index_records("photos", "../x").is_err());
+    node.stop_network();
+}
