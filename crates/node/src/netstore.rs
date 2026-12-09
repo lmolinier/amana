@@ -45,6 +45,10 @@ impl ChunkStore for NetChunkStore {
         self.local.put(id, bytes)
     }
 
+    fn touch(&self, id: &ChunkId) {
+        self.local.touch(id);
+    }
+
     fn get(&self, id: &ChunkId) -> Result<Vec<u8>, StorageError> {
         match self.local.get(id) {
             Err(StorageError::NotFound(_)) => {}

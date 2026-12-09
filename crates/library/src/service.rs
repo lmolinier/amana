@@ -782,6 +782,8 @@ impl Library {
             .get(id)
         {
             if *of == space.id() && space.key(*epoch).is_ok() {
+                // Kept in memory, but used: the chunk must not look unused to the cache.
+                self.chunks.touch(id);
                 return Ok(dir.clone());
             }
         }

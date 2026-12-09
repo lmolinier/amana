@@ -88,6 +88,10 @@ pub trait ChunkStore: Send + Sync {
 
     fn has(&self, id: &ChunkId) -> Result<bool, StorageError>;
 
+    /// Notes that a chunk was used without reading it (a caller that kept it in memory): stores
+    /// that evict the least recently used one need it. A hint; nothing by default.
+    fn touch(&self, _id: &ChunkId) {}
+
     /// Deletes a chunk. Returns `true` if it existed.
     fn delete(&self, id: &ChunkId) -> Result<bool, StorageError>;
 
