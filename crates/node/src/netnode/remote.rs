@@ -23,6 +23,8 @@ use super::*;
 type ThumbsFound = (Vec<(String, Vec<u8>)>, Vec<String>);
 /// A page of an index: (picture, body) and where the next page starts.
 type IndexPage = (Vec<(String, Vec<u8>)>, Option<u64>);
+/// A page of search hits (content hashes) and where the next page starts.
+type SearchPage = (Vec<String>, Option<u64>);
 use crate::{accounts::Accounts, dto::RemoteClientInfo};
 
 /// Lifetime of the device certificate handed to a client. A revoked client keeps this much
@@ -261,6 +263,15 @@ impl Node {
                 let (records, next) = self.index_page(&space, &kind, after, limit)?;
                 RemoteReply::IndexRecords { records, next }
             }
+            RemoteRequest::Search {
+                space,
+                query,
+                after,
+                limit,
+            } => {
+                let (hashes, next) = self.search_page(&space, &query, after, limit)?;
+                RemoteReply::SearchHits { hashes, next }
+            }
             RemoteRequest::FilesHistory { space } => RemoteReply::History(self.history(&space)?),
             RemoteRequest::FilesPlan { space, path } => {
                 RemoteReply::Plan(self.file_record(&space, &path)?)
@@ -481,6 +492,23 @@ impl Node {
         after: &str,
         limit: u32,
     ) -> Result<(Vec<amana_remote::TreeEntryDto>, Option<String>), NodeError> {
+        // The first page is a fresh list; the next ones are cut from it.
+        let all = self.picture_list(space, !after.is_empty())?;
+        let start = all.partition_point(|e| e.path.as_str() <= after);
+        let limit = (limit as usize).clamp(1, 20_000);
+        let page: Vec<_> = all[start..].iter().take(limit).cloned().collect();
+        let next = (start + page.len() < all.len())
+            .then(|| page.last().map(|e| e.path.clone()))
+            .flatten();
+        Ok((page, next))
+    }
+
+    /// Every picture of the space, by path; the list of the last minute is reused when `reuse`.
+    fn picture_list(
+        &self,
+        space: &str,
+        reuse: bool,
+    ) -> Result<Arc<Vec<amana_remote::TreeEntryDto>>, NodeError> {
         type Key = (String, String);
         type Listing = (std::time::Instant, Arc<Vec<amana_remote::TreeEntryDto>>);
         static KEPT: std::sync::LazyLock<std::sync::Mutex<HashMap<Key, Listing>>> =
@@ -492,56 +520,133 @@ impl Node {
         let kept = {
             let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
             kept.get(&key)
-                .filter(|(at, _)| !after.is_empty() && at.elapsed() < KEEP)
+                .filter(|(at, _)| reuse && at.elapsed() < KEEP)
                 .map(|(_, all)| all.clone())
         };
-        let all = match kept {
-            Some(all) => all,
-            None => {
-                let mut found = Vec::new();
-                let mut folders = vec![String::new()];
-                while let Some(dir) = folders.pop() {
-                    for entry in self.list_detailed(space, &dir)? {
-                        let path = if dir.is_empty() {
-                            entry.name.clone()
-                        } else {
-                            format!("{dir}/{}", entry.name)
-                        };
-                        if entry.is_dir {
-                            if path != ".thumbnails"
-                                && path != ".sheets"
-                                && path != ".index"
-                                && path != ".albums"
-                            {
-                                folders.push(path);
-                            }
-                        } else if let Some(content_hash) = entry.content_hash {
-                            let ext = entry.name.rsplit_once('.').map_or("", |(_, e)| e);
-                            if PICTURES.iter().any(|p| ext.eq_ignore_ascii_case(p)) {
-                                found.push(amana_remote::TreeEntryDto {
-                                    path,
-                                    size: entry.size.unwrap_or(0),
-                                    modified: entry.modified.unwrap_or(0),
-                                    content_hash,
-                                });
-                            }
-                        }
+        if let Some(all) = kept {
+            return Ok(all);
+        }
+        let mut found = Vec::new();
+        let mut folders = vec![String::new()];
+        while let Some(dir) = folders.pop() {
+            for entry in self.list_detailed(space, &dir)? {
+                let path = if dir.is_empty() {
+                    entry.name.clone()
+                } else {
+                    format!("{dir}/{}", entry.name)
+                };
+                if entry.is_dir {
+                    if path != ".thumbnails"
+                        && path != ".sheets"
+                        && path != ".index"
+                        && path != ".albums"
+                    {
+                        folders.push(path);
+                    }
+                } else if let Some(content_hash) = entry.content_hash {
+                    let ext = entry.name.rsplit_once('.').map_or("", |(_, e)| e);
+                    if PICTURES.iter().any(|p| ext.eq_ignore_ascii_case(p)) {
+                        found.push(amana_remote::TreeEntryDto {
+                            path,
+                            size: entry.size.unwrap_or(0),
+                            modified: entry.modified.unwrap_or(0),
+                            content_hash,
+                        });
                     }
                 }
-                found.sort_by(|a, b| a.path.cmp(&b.path));
-                let all = Arc::new(found);
-                let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-                kept.retain(|_, (at, _)| at.elapsed() < KEEP);
-                kept.insert(key, (std::time::Instant::now(), all.clone()));
-                all
             }
+        }
+        found.sort_by(|a, b| a.path.cmp(&b.path));
+        let all = Arc::new(found);
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|_, (at, _)| at.elapsed() < KEEP);
+        kept.insert(key, (std::time::Instant::now(), all.clone()));
+        Ok(all)
+    }
+
+    /// The pictures that answer a search (see [`crate::search`]): their content hashes, a page of
+    /// them. What is known of a picture comes from the `facts` and `geo` indexes of the space.
+    fn search_page(
+        &self,
+        space: &str,
+        query: &str,
+        after: u64,
+        limit: u32,
+    ) -> Result<SearchPage, NodeError> {
+        use crate::{
+            geo,
+            index_store::Store,
+            search::{self, Doc},
         };
-        let start = all.partition_point(|e| e.path.as_str() <= after);
+        self.space(space)?;
+        let clauses = search::parse(query);
+        if clauses.is_empty() {
+            return Ok((Vec::new(), None));
+        }
+        let stem = |h: &str| {
+            h.chars()
+                .filter(char::is_ascii_alphanumeric)
+                .collect::<String>()
+        };
+        // stem → (taken, camera and lens)
+        let mut facts: HashMap<String, (String, String)> = HashMap::new();
+        Store::new(self, space, "facts").each(|_, stem, body| {
+            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(body) {
+                let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("");
+                facts.insert(
+                    stem.to_string(),
+                    (
+                        text("t").to_string(),
+                        search::fold(&format!("{} {}", text("c"), text("l"))),
+                    ),
+                );
+            }
+        });
+        // stem → the names of the place; one text for all the pictures of a same place.
+        let mut places: HashMap<String, Arc<str>> = HashMap::new();
+        let mut texts: HashMap<Vec<u8>, Arc<str>> = HashMap::new();
+        Store::new(self, space, "geo").each(|_, stem, body| {
+            let text = texts.entry(body.to_vec()).or_insert_with(|| {
+                let v: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
+                let text = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("");
+                let cc = text("k");
+                let mut names = String::new();
+                for city in [text("c"), text("m")].into_iter().filter(|c| !c.is_empty()) {
+                    names.push_str(&format!(
+                        "{} {} ",
+                        search::fold(city),
+                        geo::aliases(city, cc)
+                    ));
+                }
+                if let Some((en, fr)) = geo::country(cc) {
+                    names.push_str(&format!("{} {}", search::fold(en), search::fold(fr)));
+                }
+                Arc::from(names)
+            });
+            places.insert(stem.to_string(), text.clone());
+        });
+
+        let all = self.picture_list(space, true)?;
+        let mut hits = Vec::new();
+        for e in all.iter() {
+            let s = stem(&e.content_hash);
+            let fact = facts.get(&s);
+            let doc = Doc {
+                path: search::fold(&e.path),
+                date: fact
+                    .and_then(|f| search::date_of_taken(&f.0))
+                    .or_else(|| Some(search::date_of_unix(e.modified))),
+                camera: fact.map(|f| f.1.clone()).unwrap_or_default(),
+                place: places.get(&s).map(|p| p.to_string()).unwrap_or_default(),
+            };
+            if search::matches(&clauses, &doc) {
+                hits.push(e.content_hash.clone());
+            }
+        }
         let limit = (limit as usize).clamp(1, 20_000);
-        let page: Vec<_> = all[start..].iter().take(limit).cloned().collect();
-        let next = (start + page.len() < all.len())
-            .then(|| page.last().map(|e| e.path.clone()))
-            .flatten();
+        let start = (after as usize).min(hits.len());
+        let page: Vec<String> = hits[start..].iter().take(limit).cloned().collect();
+        let next = (start + page.len() < hits.len()).then_some((start + page.len()) as u64);
         Ok((page, next))
     }
 

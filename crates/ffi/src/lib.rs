@@ -571,6 +571,12 @@ impl AmanaClient {
             .collect())
     }
 
+    /// The pictures of the space that answer a search (a date, a place, a folder, a camera…): the
+    /// hashes of their content.
+    pub fn search(&self, space: String, query: String) -> Result<Vec<String>, AmanaError> {
+        Ok(self.inner.search(&space, &query)?)
+    }
+
     /// The thumbnails of several pictures in one round trip, at most `size` pixels on a side (0:
     /// as the node stores them). Hashes in neither list were left for a next call.
     pub fn thumbnails(

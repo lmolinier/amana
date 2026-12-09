@@ -226,3 +226,47 @@ fn a_position_becomes_a_place() {
     assert_eq!((place.lat, place.lon), (48.8566, 2.3522));
     assert_eq!(place.cell, places::cell_of(48.8566, 2.3522));
 }
+
+#[test]
+fn facts_and_geo_are_made_from_the_description_of_a_picture() {
+    let meta = amana_photos::Meta {
+        taken: Some("2024-08-12T10:00:00".into()),
+        camera: Some("Apple iPhone 13".into()),
+        gps: Some((48.8156, 2.3194)), // Montrouge
+        ..Default::default()
+    };
+    let original = || Ok(Vec::new());
+    let params = serde_json::Value::Null;
+    let input = |meta: &amana_photos::Meta| {
+        let meta = meta.clone();
+        let facts = index::facts::Facts.process(&Input {
+            stem: "x",
+            meta: &meta,
+            thumbnail: &[],
+            params: &params,
+            original: &original,
+        });
+        let geo = index::geo::Geo.process(&Input {
+            stem: "x",
+            meta: &meta,
+            thumbnail: &[],
+            params: &params,
+            original: &original,
+        });
+        (facts.unwrap(), geo.unwrap())
+    };
+    let (facts, geo) = input(&meta);
+    let facts: serde_json::Value = serde_json::from_slice(&facts).unwrap();
+    assert_eq!(facts["t"], "2024-08-12T10:00:00");
+    assert_eq!(facts["c"], "Apple iPhone 13");
+    assert!(facts.get("l").is_none());
+    let geo: serde_json::Value = serde_json::from_slice(&geo).unwrap();
+    assert_eq!(
+        (geo["k"].as_str(), geo["m"].as_str()),
+        (Some("FR"), Some("Paris"))
+    );
+
+    // Nothing known: nothing recorded.
+    let (facts, geo) = input(&amana_photos::Meta::default());
+    assert!(facts.is_empty() && geo.is_empty());
+}

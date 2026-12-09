@@ -848,6 +848,16 @@ To measure: `cargo install cargo-llvm-cov`, then `cargo llvm-cov --workspace`; w
 [GNU AGPL-3.0 or later](LICENSE). If you run a modified version as a network-accessible service,
 you must offer its source code to its users.
 
+Data that ships with the code, or that the apps use:
+
+- Place names: [GeoNames](https://www.geonames.org/) (cities of 15000 people and more), CC BY 4.0,
+  in `crates/node/data/geo.tsv` (see `make-geo.py` next to it).
+- World map in the Android app, and the names of the countries: [Natural Earth](https://www.naturalearthdata.com/),
+  public domain.
+- Map tiles of the places screen: © [OpenStreetMap](https://www.openstreetmap.org/copyright)
+  contributors (ODbL), downloaded by the app as it needs them, following their
+  [tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
+
 ## Publishing a release
 
 1. Update `version` in `Cargo.toml` (workspace and crates) and in `CHANGELOG.md`.

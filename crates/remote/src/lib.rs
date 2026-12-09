@@ -430,6 +430,16 @@ pub enum RemoteRequest {
         after: u64,
         limit: u32,
     },
+    /// The pictures of a space that answer a search (words: a date, a place, a folder, a camera…),
+    /// a page at a time: `after` is the number of hits already received, at most `limit`. The node
+    /// works it out from its indexes. The reply is `SearchHits`. Added after the others: the
+    /// variants are positional.
+    Search {
+        space: String,
+        query: String,
+        after: u64,
+        limit: u32,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -466,6 +476,11 @@ pub enum RemoteReply {
     /// A page of records (picture hash, body), and where the next one starts (`None`: the last).
     IndexRecords {
         records: Vec<(String, Vec<u8>)>,
+        next: Option<u64>,
+    },
+    /// A page of the content hashes of the pictures found, and where the next page starts.
+    SearchHits {
+        hashes: Vec<String>,
         next: Option<u64>,
     },
 }
@@ -517,6 +532,26 @@ mod tests {
             matches!(back, RemoteRequest::FilesPictures { space, after, limit }
             if space == "photos" && after == "a/b.jpg" && limit == 500)
         );
+    }
+
+    #[test]
+    fn the_search_request_is_appended_and_round_trips() {
+        let ask = RemoteRequest::Search {
+            space: "photos".into(),
+            query: "tunisie août 2024".into(),
+            after: 0,
+            limit: 500,
+        };
+        let back: RemoteRequest = decode(&encode(&ask)).unwrap();
+        assert!(
+            matches!(back, RemoteRequest::Search { query, limit: 500, .. } if query == "tunisie août 2024")
+        );
+        let reply = RemoteReply::SearchHits {
+            hashes: vec!["ab".into()],
+            next: None,
+        };
+        let back: RemoteReply = decode(&encode(&reply)).unwrap();
+        assert!(matches!(back, RemoteReply::SearchHits { next: None, .. }));
     }
 
     #[test]

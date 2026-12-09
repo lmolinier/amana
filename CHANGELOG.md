@@ -24,6 +24,17 @@
   (pinch, drag, double-tap); tapping one opens its pictures. The app asks the node for the
   `places` index with a new remote request (`IndexRecords`, appended to the protocol, paged).
 
+- **Search in the photo gallery** (Android): a field above the library finds pictures by date
+  ("juin 2026", "14 juillet 2024", "2024", "12/06/2024", "noël"), by place ("Paris", "Tunisie":
+  French or English, big cities also under their other names), by folder or file name, and by
+  camera; every word must be found. The node works it out from its indexes, so the phone only
+  sends the words (new remote request `Search`, appended to the protocol, paged).
+- **Place names**: a new `geo` index names the place of each picture with a GPS position
+  (nearest city of the 34 000 of GeoNames, its country, and the big city nearby, so that a
+  picture taken in a suburb is found under "Paris" too), from a list inside the node: nothing is
+  asked of any service. A `facts` index keeps the date taken and the camera of each picture
+  apart from the thumbnails, so a search reads a few hundred kilobytes.
+
 #### Changed
 
 - **Thumbnails are kept in sheets, not in two files per picture**: `.sheets/<year>/<month>.sheet`

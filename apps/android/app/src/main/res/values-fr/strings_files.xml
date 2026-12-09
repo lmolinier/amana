@@ -50,6 +50,9 @@
     <string name="photos_place">Lieu</string>
     <string name="photos_no_places_title">Aucun lieu pour le moment</string>
     <string name="photos_no_places_hint">Les photos avec une position (GPS) apparaîtront ici dès que le nœud les aura analysées.</string>
+    <string name="photos_search_hint">Rechercher : lieu, date, dossier…</string>
+    <string name="photos_search_none_title">Aucune photo trouvée</string>
+    <string name="photos_search_none_hint">Essayez un lieu (Paris), un mois et une année (juin 2024), un dossier ou un appareil.</string>
     <string name="photos_tab_albums">Albums</string>
     <plurals name="photos_selected">
         <item quantity="one">%d sélectionnée</item>

@@ -59,6 +59,27 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
 
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private val headBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    /** The search field: it lives outside the head, which is made again at each change, so that it keeps what is typed and the keyboard. */
+    private val searchField = ctx.field(ctx.s(R.string.photos_search_hint)).apply {
+        imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+        setPadding(ctx.dp(44), ctx.dp(11), ctx.dp(44), ctx.dp(11))
+        background = ctx.shape(ctx.col(R.color.panel), 24, ctx.col(R.color.line))
+    }
+    private val searchBox = FrameLayout(ctx).apply {
+        setPadding(ctx.dp(20), ctx.dp(2), ctx.dp(20), ctx.dp(6))
+        addView(searchField, FrameLayout.LayoutParams(-1, -2))
+        addView(ctx.icon(R.drawable.ic_search, R.color.muted).apply { layoutParams = FrameLayout.LayoutParams(ctx.dp(20), ctx.dp(20), Gravity.CENTER_VERTICAL or Gravity.START).apply { leftMargin = ctx.dp(14) } })
+    }
+    private val searchClear = ctx.iconButton(R.drawable.ic_close) { searchField.setText("") }.apply {
+        layoutParams = FrameLayout.LayoutParams(ctx.dp(44), ctx.dp(44), Gravity.CENTER_VERTICAL or Gravity.END)
+        visibility = View.GONE
+    }
+    /** The words last searched, the hashes of what they found, and what is waiting to be sent. */
+    private var searched = ""
+    private var found: Set<String> = emptySet()
+    private var searchGeneration = 0
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var muteSearch = false
     private val body = FrameLayout(ctx)
     private val actionBar = LinearLayout(ctx).apply {
         setPadding(ctx.dp(8), ctx.dp(4), ctx.dp(8), ctx.dp(4))
@@ -125,17 +146,60 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 return pinch.isInProgress
             }
         })
+        searchBox.addView(searchClear)
+        searchField.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(e: android.text.Editable?) {
+                searchClear.visibility = if (e.isNullOrEmpty()) View.GONE else View.VISIBLE
+                if (!muteSearch) { handler.removeCallbacks(runSearch); handler.postDelayed(runSearch, 350) }
+            }
+        })
+        searchField.setOnEditorActionListener { v, action, _ ->
+            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                handler.removeCallbacks(runSearch); runSearch.run()
+                (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
+                true
+            } else false
+        }
         column.addView(headBox, LinearLayout.LayoutParams(-1, -2))
+        column.addView(searchBox, LinearLayout.LayoutParams(-1, -2))
         column.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         column.addView(actionBar, LinearLayout.LayoutParams(-1, -2))
     }
 
     override fun onShow() = load()
 
+    /** The words typed are sent to the node, which finds the pictures; nothing is sent for nothing, and an answer that is not the latest is dropped. */
+    private val runSearch = Runnable {
+        val q = searchField.text.toString().trim()
+        val use = space
+        if (q.isEmpty() || use == null) { if (view == "search") { view = null; draw() }; searched = ""; return@Runnable }
+        if (q == searched && view == "search") return@Runnable
+        val mine = ++searchGeneration
+        Node.async(ctx, { c -> c.search(use, q) }) { r ->
+            if (mine != searchGeneration) return@async
+            r.onSuccess { hashes ->
+                searched = q
+                found = hashes.map { h -> h.filter { it.isLetterOrDigit() } }.toSet()
+                view = "search"; draw()
+            }.onFailure { ctx.toast(Node.message(it)) }
+        }
+    }
+
+    /** Leaves the search, with what was typed. */
+    private fun clearSearch() {
+        searchGeneration++
+        handler.removeCallbacks(runSearch)
+        muteSearch = true; searchField.setText(""); muteSearch = false
+        searched = ""; found = emptySet()
+    }
+
     override fun onBack(): Boolean {
         if (inSelection) { endSelection(); return true }
         if (album != null) { view = "albums"; draw(); return true }
         if (view == "place") { view = "places"; draw(); return true }
+        if (view == "search") { clearSearch(); view = null; draw(); return true }
         return false
     }
 
@@ -216,6 +280,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
 
     private fun drawHead() {
         headBox.removeAllViews()
+        searchBox.visibility = if (!inSelection && album == null && (view == null || view == "search") && loaded && photos.isNotEmpty()) View.VISIBLE else View.GONE
         val head = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(20), ctx.dp(18), ctx.dp(20), ctx.dp(8)) }
         val title = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
         val shownList = list()
@@ -239,7 +304,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         if (!inSelection && album == null && view != "place") {
             val tabs = mutableListOf(ctx.s(R.string.photos_tab_library) to (view == null), ctx.s(R.string.photos_tab_albums) to (view == "albums"), ctx.s(R.string.photos_tab_places) to (view == "places"))
             val row = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
-            row.addView(ctx.chips(tabs) { i -> view = when (i) { 0 -> null; 1 -> "albums"; else -> "places" }; draw() }, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(ctx.chips(tabs) { i -> clearSearch(); view = when (i) { 0 -> null; 1 -> "albums"; else -> "places" }; draw() }, LinearLayout.LayoutParams(0, -2, 1f))
             if (loaded) {
                 val count = if (view == "albums") ctx.resources.getQuantityString(R.plurals.photos_album_count, albums.size, albums.size)
                     else if (view == "places") ctx.resources.getQuantityString(R.plurals.photos_count, spots?.size ?: 0, spots?.size ?: 0)
@@ -248,7 +313,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 head.addView(ctx.muted(if (refreshing) "$count · ${ctx.s(R.string.photos_updating)}" else count, 13f).apply { setPadding(ctx.dp(2), ctx.dp(8), 0, 0) })
             }
             head.addView(row, 1, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
-            if (spaces.size > 1) head.addView(ctx.chips(spaces.map { it to (it == space) }) { i -> space = spaces[i]; view = null; loaded = false; photos = emptyList(); albums = emptyList(); spots = null; load(true) },
+            if (spaces.size > 1) head.addView(ctx.chips(spaces.map { it to (it == space) }) { i -> clearSearch(); space = spaces[i]; view = null; loaded = false; photos = emptyList(); albums = emptyList(); spots = null; load(true) },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
         } else if (loaded && !inSelection) {
             head.addView(ctx.muted(ctx.resources.getQuantityString(R.plurals.photos_count, shownList.size, shownList.size), 13f).apply { setPadding(0, ctx.dp(8), 0, 0) })
@@ -268,6 +333,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             view == "albums" && albums.isEmpty() -> message(ctx.empty(R.drawable.ic_album, ctx.s(R.string.photos_no_album_title), ctx.s(R.string.photos_no_album_hint),
                 ctx.pill(ctx.s(R.string.photos_new_album), true) { newAlbum() }))
             view == "places" -> drawPlaces()
+            view == "search" && list().isEmpty() -> message(ctx.empty(R.drawable.ic_search, ctx.s(R.string.photos_search_none_title), ctx.s(R.string.photos_search_none_hint)))
             view == null && photos.isEmpty() -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_pictures_title), ctx.s(R.string.photos_no_pictures_hint),
                 ctx.pill(ctx.s(R.string.photos_photo_backup), true) { act.show(MainActivity.SETTINGS) }))
             else -> {
@@ -336,7 +402,11 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     /** What the grid shows: the library or the open album. */
     private fun list(): List<Photo> =
         album?.let { a -> val by = byHash; a.items.mapNotNull { by[it] } }
-            ?: if (view == "place") photos.filter { it.stem in placeStems } else photos
+            ?: when (view) {
+                "place" -> photos.filter { it.stem in placeStems }
+                "search" -> photos.filter { it.stem in found }
+                else -> photos
+            }
 
     private fun buildItems() {
         items = if (view == "albums") albums.map { Item.Alb(it) } else {

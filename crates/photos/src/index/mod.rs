@@ -17,6 +17,8 @@
 
 pub mod config;
 pub mod corrections;
+pub mod facts;
+pub mod geo;
 pub mod places;
 mod runner;
 
@@ -70,5 +72,9 @@ pub trait Indexer: Send + Sync {
 
 /// The indexers the node has.
 pub fn standard() -> Vec<Box<dyn Indexer>> {
-    vec![Box::new(places::Places)]
+    vec![
+        Box::new(places::Places),
+        Box::new(facts::Facts),
+        Box::new(geo::Geo),
+    ]
 }

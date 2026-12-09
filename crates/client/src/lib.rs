@@ -516,6 +516,33 @@ impl Client {
         }
     }
 
+    /// The pictures of a space that answer a search (a date, a place, a folder, a camera…), as the
+    /// hashes of their content. A node that does not know the request gives a `ClientError::Remote`.
+    pub fn search(&self, space: &str, query: &str) -> Result<Vec<String>, ClientError> {
+        let mut all = Vec::new();
+        let mut after = 0;
+        loop {
+            match self.call(
+                &RemoteRequest::Search {
+                    space: space.into(),
+                    query: query.into(),
+                    after,
+                    limit: 5000,
+                },
+                None,
+            )? {
+                RemoteReply::SearchHits { hashes, next } => {
+                    all.extend(hashes);
+                    match next {
+                        Some(n) => after = n,
+                        None => return Ok(all),
+                    }
+                }
+                other => return unexpected(other),
+            }
+        }
+    }
+
     /// The thumbnails of several pictures at once (see [`RemoteRequest::FilesThumbnails`]): the
     /// ones found as (hash, JPEG), and the hashes that have none. Hashes in neither were left
     /// for a next call. A node that does not know the request gives a `ClientError::Remote`.

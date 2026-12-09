@@ -50,6 +50,9 @@
     <string name="photos_place">Place</string>
     <string name="photos_no_places_title">No places yet</string>
     <string name="photos_no_places_hint">Pictures with a position (GPS) will appear here once the node has worked them out.</string>
+    <string name="photos_search_hint">Search: place, date, folder…</string>
+    <string name="photos_search_none_title">No picture found</string>
+    <string name="photos_search_none_hint">Try a place (Paris), a month and a year (June 2024), a folder or a camera.</string>
     <string name="photos_tab_albums">Albums</string>
     <plurals name="photos_selected">
         <item quantity="one">%d selected</item>
