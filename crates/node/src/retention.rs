@@ -198,17 +198,24 @@ impl Node {
         self.retention.locked().clone()
     }
 
-    /// Chunks of one of **our** spaces that retention keeps (and therefore to replicate, audit,
-    /// verify). Without configured retention: all versions.
-    pub(crate) fn retained_chunks(
-        &self,
-        library: &amana_library::Library,
-        space: &Space,
-        lenient: bool,
-    ) -> Result<Vec<ChunkId>, LibraryError> {
+    /// The versions of one of **our** spaces that retention keeps. Without configured retention:
+    /// all of them.
+    pub(crate) fn retained_heads(&self, space: &Space) -> Result<Vec<Head>, LibraryError> {
         let history = self.heads.history(&space.id())?;
-        let kept = self.retention_policy().retained(&history, self.clock.now());
-        library.reachable_chunks_of(space, &kept, lenient)
+        Ok(self.retention_policy().retained(&history, self.clock.now()))
+    }
+
+    /// Chunks of one of **our** spaces that retention keeps (and therefore to replicate, audit,
+    /// verify).
+    ///
+    /// Remembered from one call to the next: a space written all day (thumbnails, indexes) is
+    /// asked about after each write, and must not have its whole history read again each time.
+    pub(crate) fn retained_chunks(&self, space: &Space) -> Result<Vec<ChunkId>, LibraryError> {
+        let kept = self.retained_heads(space)?;
+        let mut indexes = self.reachable.locked();
+        let index = indexes.entry(space.id()).or_default();
+        self.library.extend_reachable(space, &kept, index)?;
+        Ok(index.chunks())
     }
 }
 

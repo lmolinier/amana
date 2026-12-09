@@ -145,8 +145,7 @@ impl Node {
             .replication_factor
             .load(std::sync::atomic::Ordering::SeqCst);
         for space in &owned {
-            let ids =
-                tokio::task::block_in_place(|| self.retained_chunks(&self.library, space, false))?;
+            let ids = tokio::task::block_in_place(|| self.retained_chunks(space))?;
             let hosts: Vec<Peer> =
                 choose_hosts(&space.id(), &peers, factor, &self.unreliable_hosts())
                     .into_iter()

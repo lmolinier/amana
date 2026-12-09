@@ -11,9 +11,6 @@ use amana_shared_kernel::{canonical, LockExt};
 
 use amana_store_fs::private::{create_new_private, create_private_dir};
 
-/// A space with more versions than this is read from disk each time, not kept in memory.
-const MAX_CACHED_VERSIONS: usize = 50_000;
-
 /// On-disk head storage: one file per version.
 ///
 /// ```text
@@ -180,37 +177,86 @@ impl HeadStore for FsHeadStore {
         after: Option<u64>,
         limit: usize,
     ) -> Result<Vec<Head>, HeadStoreError> {
-        // Only the files that are wanted are read (and checked), not the whole history.
-        let dir = self.space_dir(space);
-        Self::sequence_numbers(&dir)?
-            .into_iter()
-            .filter(|s| after.is_none_or(|a| *s > a))
-            .take(limit)
-            .map(|seq| Self::read_head(&dir, seq))
-            .collect()
+        let mut cache = self.history.locked();
+        let known = self.refreshed(&mut cache, space)?;
+        let from = after.map_or(0, |a| known.partition_point(|h| h.body.seq <= a));
+        Ok(known[from..].iter().take(limit).cloned().collect())
     }
 
     fn history(&self, space: &SpaceId) -> Result<Vec<Head>, HeadStoreError> {
-        let dir = self.space_dir(space);
-        let seqs = Self::sequence_numbers(&dir)?;
         let mut cache = self.history.locked();
-        let known = cache.entry(*space).or_default();
-        // What is kept must still be the beginning of what is on disk; if not, start again.
-        let intact = match known.last() {
-            None => true,
-            Some(last) => seqs.get(known.len() - 1) == Some(&last.body.seq),
-        };
-        if !intact {
-            known.clear();
+        Ok(self.refreshed(&mut cache, space)?.clone())
+    }
+}
+
+impl FsHeadStore {
+    /// Reads the versions `seqs`, several at a time: each file is a round trip on a network disk,
+    /// and a space with tens of thousands of them takes the better part of an hour one by one.
+    fn read_heads(dir: &Path, seqs: &[u64]) -> Result<Vec<Head>, HeadStoreError> {
+        const PARALLEL_READS: usize = 32;
+        const PER_THREAD_MIN: usize = 64;
+        if seqs.len() < PER_THREAD_MIN * 2 {
+            return seqs.iter().map(|&seq| Self::read_head(dir, seq)).collect();
         }
-        for &seq in &seqs[known.len()..] {
-            known.push(Self::read_head(&dir, seq)?);
-        }
-        let all = known.clone();
-        if all.len() > MAX_CACHED_VERSIONS {
-            cache.remove(space);
+        let per_thread = seqs.len().div_ceil(PARALLEL_READS).max(PER_THREAD_MIN);
+        let parts: Vec<Result<Vec<Head>, HeadStoreError>> = std::thread::scope(|scope| {
+            let workers: Vec<_> = seqs
+                .chunks(per_thread)
+                .map(|part| {
+                    scope.spawn(move || {
+                        part.iter()
+                            .map(|&seq| Self::read_head(dir, seq))
+                            .collect::<Result<Vec<_>, _>>()
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .map(|w| {
+                    w.join()
+                        .unwrap_or_else(|_| Err(HeadStoreError::Backend("reader panicked".into())))
+                })
+                .collect()
+        });
+        let mut all = Vec::with_capacity(seqs.len());
+        for part in parts {
+            all.extend(part?);
         }
         Ok(all)
+    }
+
+    /// The versions of a space, read from disk only as far as they are not already kept.
+    fn refreshed<'a>(
+        &self,
+        cache: &'a mut HashMap<SpaceId, Vec<Head>>,
+        space: &SpaceId,
+    ) -> Result<&'a Vec<Head>, HeadStoreError> {
+        let dir = self.space_dir(space);
+        let known = cache.entry(*space).or_default();
+        // Nothing to list while what is kept still holds: its first and last files are there and
+        // the next number is not. A folder of tens of thousands of files is a long listing on a
+        // network disk, and this is asked after every write.
+        let unchanged = match (known.first(), known.last()) {
+            (Some(first), Some(last)) => {
+                Self::head_path(&dir, first.body.seq).exists()
+                    && Self::head_path(&dir, last.body.seq).exists()
+                    && !Self::head_path(&dir, last.body.seq + 1).exists()
+            }
+            _ => false,
+        };
+        if !unchanged {
+            let seqs = Self::sequence_numbers(&dir)?;
+            // What is kept must still be the beginning of what is on disk; if not, start again.
+            let intact = match known.last() {
+                None => true,
+                Some(last) => seqs.get(known.len() - 1) == Some(&last.body.seq),
+            };
+            if !intact {
+                known.clear();
+            }
+            known.extend(Self::read_heads(&dir, &seqs[known.len()..])?);
+        }
+        Ok(known)
     }
 }
 
@@ -392,6 +438,28 @@ mod tests {
         store.remove_space(&space).unwrap();
         assert!(store.history(&space).unwrap().is_empty());
         assert_eq!(store.get(&space, &h1.hash()).unwrap(), None);
+    }
+
+    #[test]
+    fn a_long_history_read_in_parallel_comes_back_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FsHeadStore::open(dir.path()).unwrap();
+        let alice = person();
+        let space = Space::create(&alice).id();
+        let mut prev = None;
+        for seq in 0..300u64 {
+            let h = head(&alice, space, seq, prev, format!("r{seq}").as_bytes());
+            prev = Some(h.hash());
+            store.append(&h).unwrap();
+        }
+        let reopened = FsHeadStore::open(dir.path()).unwrap();
+        let seqs: Vec<u64> = reopened
+            .history(&space)
+            .unwrap()
+            .iter()
+            .map(|h| h.body.seq)
+            .collect();
+        assert_eq!(seqs, (0..300).collect::<Vec<_>>());
     }
 
     #[test]

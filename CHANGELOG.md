@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+#### Fixed
+
+- **The daemon no longer spends its time re-reading the history of a large space.** A space with
+  more than 50 000 versions (a photo backup) was read from disk again, version by version and
+  signature by signature, at every synchronization, every `retention show` and every Finder
+  poll: on the test node the synchronization thread used 8 minutes of CPU in 44, and
+  `retention show` took over 20 minutes. The history is now kept in memory whatever its size
+  (read in parallel the first time, and listed on disk only when it has changed), the chunks that
+  retention keeps are brought up to date one new version at a time, and a version already
+  checked by the store is not checked again at each walk. `retention show` now answers in half
+  a second.
+- The Finder extension asks the node for the number of the newest version instead of for the
+  whole history.
+
 ## 0.9.7 — 2026-12-09
 
 #### Added

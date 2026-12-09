@@ -452,6 +452,11 @@ pub enum RemoteRequest {
     JobsResume {
         kind: Option<String>,
     },
+    /// Number of the newest version of a space, without the history that leads to it: what a
+    /// client polling for changes asks. The reply is `Latest`. Added after the others.
+    FilesLatest {
+        space: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -496,6 +501,8 @@ pub enum RemoteReply {
         next: Option<u64>,
     },
     Jobs(JobsView),
+    /// The number of the newest version, `None` if the space has none.
+    Latest(Option<u64>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

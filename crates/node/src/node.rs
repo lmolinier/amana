@@ -121,6 +121,8 @@ pub struct Node {
     pub(crate) remote_clients: Mutex<Vec<crate::dto::RemoteClientInfo>>,
     /// Disk I/O budget of background tasks, and their persistent state.
     pub(crate) retention: Mutex<crate::retention::RetentionPolicy>,
+    /// What retention keeps of each of our spaces, brought up to date version by version.
+    pub(crate) reachable: Mutex<HashMap<SpaceId, amana_library::ReachableIndex>>,
     pub(crate) budget: Arc<crate::budget::DiskBudget>,
     pub(crate) maint: Mutex<crate::maintenance::MaintenanceFile>,
     pub(crate) maint_tx: Mutex<Option<std::sync::mpsc::Sender<()>>>,
@@ -322,6 +324,7 @@ impl Node {
             net: RwLock::new(None),
             remote_clients: Mutex::new(Node::load_remote_clients(dir)?),
             retention: Mutex::new(Node::load_retention(dir)?),
+            reachable: Mutex::new(HashMap::new()),
             budget: Arc::new(crate::budget::DiskBudget::new(Node::disk_rate_from(
                 &policy,
             ))),
@@ -524,6 +527,15 @@ impl Node {
             to: to.to_string(),
         });
         Ok(())
+    }
+
+    /// Number of the newest version of the space, `None` if it has none.
+    pub fn latest_seq(&self, space: &str) -> Result<Option<u64>, NodeError> {
+        let space = self.space(space)?;
+        if !space.is_owned_by(&self.identity.id()) {
+            self.refresh_space(&space);
+        }
+        Ok(self.library.latest_seq(&space)?)
     }
 
     pub fn history(&self, space: &str) -> Result<Vec<VersionDto>, NodeError> {

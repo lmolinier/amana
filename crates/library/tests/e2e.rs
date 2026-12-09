@@ -972,3 +972,54 @@ fn a_chunk_that_cannot_be_written_fails_the_whole_file() {
     let mut out = Vec::new();
     assert!(library.read_file(&space, "big.bin", &mut out).is_err());
 }
+
+#[test]
+fn an_index_kept_up_to_date_gives_what_the_whole_history_gives() {
+    let w = world();
+    let alice = person();
+    let space = Space::create(&alice);
+    let mut index = amana_library::ReachableIndex::default();
+    let sorted = |mut ids: Vec<ChunkId>| {
+        ids.sort_by_key(|id| id.to_string());
+        ids
+    };
+    for round in 0..4u64 {
+        for i in 0..3 {
+            w.library
+                .add_file(
+                    &space,
+                    &alice,
+                    &format!("photos/f{round}-{i}.bin"),
+                    &data(20_000, round * 10 + i + 1)[..],
+                )
+                .unwrap();
+        }
+        let history = w.heads.history(&space.id()).unwrap();
+        w.library
+            .extend_reachable(&space, &history, &mut index)
+            .unwrap();
+        assert_eq!(
+            sorted(index.chunks()),
+            sorted(w.library.reachable_chunks(&space, true).unwrap()),
+            "round {round}"
+        );
+    }
+    // Retention pruned the oldest versions: the index forgets what only they reached.
+    let history = w.heads.history(&space.id()).unwrap();
+    let kept = &history[history.len() - 2..];
+    w.library
+        .extend_reachable(&space, kept, &mut index)
+        .unwrap();
+    assert_eq!(
+        sorted(index.chunks()),
+        sorted(w.library.reachable_chunks_of(&space, kept, false).unwrap())
+    );
+    // A missing chunk is an error, and leaves nothing half-known behind.
+    let w2 = world();
+    let mut index = amana_library::ReachableIndex::default();
+    assert!(w2
+        .library
+        .extend_reachable(&space, kept, &mut index)
+        .is_err());
+    assert!(index.chunks().is_empty());
+}

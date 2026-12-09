@@ -294,6 +294,7 @@ impl Node {
                 RemoteReply::SearchHits { hashes, next }
             }
             RemoteRequest::FilesHistory { space } => RemoteReply::History(self.history(&space)?),
+            RemoteRequest::FilesLatest { space } => RemoteReply::Latest(self.latest_seq(&space)?),
             RemoteRequest::FilesPlan { space, path } => {
                 RemoteReply::Plan(self.file_record(&space, &path)?)
             }

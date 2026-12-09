@@ -632,6 +632,19 @@ impl Client {
         }
     }
 
+    /// Number of the newest version of a space, `None` if it has none.
+    pub fn latest_seq(&self, space: &str) -> Result<Option<u64>, ClientError> {
+        match self.call(
+            &RemoteRequest::FilesLatest {
+                space: space.into(),
+            },
+            None,
+        )? {
+            RemoteReply::Latest(seq) => Ok(seq),
+            other => unexpected(other),
+        }
+    }
+
     pub fn history(&self, space: &str) -> Result<Vec<VersionDto>, ClientError> {
         match self.call(
             &RemoteRequest::FilesHistory {

@@ -227,7 +227,7 @@ impl Node {
         // Chunks missing at the host.
         let ids = ids
             .get_or_try_init(|| async {
-                tokio::task::block_in_place(|| self.retained_chunks(&self.library, space, false))
+                tokio::task::block_in_place(|| self.retained_chunks(space))
             })
             .await
             .map_err(|e| NetError::Protocol(e.to_string()))?;

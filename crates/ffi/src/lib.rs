@@ -669,7 +669,7 @@ impl AmanaClient {
     /// Number of the latest version of the space, `None` if it has none: the sync anchor the
     /// Finder asks about to know whether something changed.
     pub fn latest_seq(&self, space: String) -> Result<Option<u64>, AmanaError> {
-        Ok(self.inner.history(&space)?.iter().map(|v| v.seq).max())
+        Ok(self.inner.latest_seq(&space)?)
     }
 
     pub fn history(&self, space: String) -> Result<Vec<VersionInfo>, AmanaError> {

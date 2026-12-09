@@ -116,6 +116,21 @@ type Opened = (SpaceId, Epoch, Arc<Directory>);
 /// files (a flat folder of thumbnails) is otherwise opened again for every file read in it.
 const OPENED_ENTRIES: usize = 40_000;
 
+/// The chunks reachable from a set of versions, kept between calls: see
+/// [`Library::extend_reachable`].
+#[derive(Debug, Default)]
+pub struct ReachableIndex {
+    versions: HashSet<Hash>,
+    seen: HashSet<ChunkId>,
+}
+
+impl ReachableIndex {
+    /// The chunks, in no particular order.
+    pub fn chunks(&self) -> Vec<ChunkId> {
+        self.seen.iter().copied().collect()
+    }
+}
+
 impl Library {
     pub fn new(
         chunks: Arc<dyn ChunkStore>,
@@ -466,7 +481,7 @@ impl Library {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for head in heads {
-            self.verify_head(space, head)?;
+            self.check_head(space, head)?;
             self.collect_reachable(space, &head.body.root, lenient, &mut seen, &mut out)?;
         }
         Ok(out)
@@ -505,11 +520,56 @@ impl Library {
         Ok(())
     }
 
+    /// Brings `index` up to date with `heads`: only the versions it has not seen are read, so
+    /// asking again after one more version costs that version, not the whole history.
+    ///
+    /// An index that has seen a version no longer in `heads` (retention pruned it) is rebuilt,
+    /// since a set cannot give chunks back. Strict: a missing chunk is an error, and leaves the
+    /// index empty rather than half-filled.
+    pub fn extend_reachable(
+        &self,
+        space: &Space,
+        heads: &[Head],
+        index: &mut ReachableIndex,
+    ) -> Result<(), LibraryError> {
+        let kept: HashSet<Hash> = heads.iter().map(Head::hash).collect();
+        if !index.versions.is_subset(&kept) {
+            *index = ReachableIndex::default();
+        }
+        let mut discarded = Vec::new();
+        for head in heads {
+            if index.versions.contains(&head.hash()) {
+                continue;
+            }
+            let step = self.check_head(space, head).and_then(|()| {
+                self.collect_reachable(
+                    space,
+                    &head.body.root,
+                    false,
+                    &mut index.seen,
+                    &mut discarded,
+                )
+            });
+            if let Err(e) = step {
+                *index = ReachableIndex::default();
+                return Err(e);
+            }
+            index.versions.insert(head.hash());
+            discarded.clear();
+        }
+        Ok(())
+    }
+
+    /// Number of the newest version, `None` if the space has none.
+    pub fn latest_seq(&self, space: &Space) -> Result<Option<u64>, LibraryError> {
+        Ok(self.latest_verified(space)?.map(|head| head.body.seq))
+    }
+
     /// Version history, from oldest to newest.
     pub fn history(&self, space: &Space) -> Result<Vec<HeadInfo>, LibraryError> {
         let mut out = Vec::new();
         for head in self.heads.history(&space.id())? {
-            self.verify_head(space, &head)?;
+            self.check_head(space, &head)?;
             out.push(HeadInfo {
                 version: head.hash(),
                 seq: head.body.seq,
@@ -829,10 +889,19 @@ impl Library {
     // ----- Details: heads -------------------------------------------------------------
 
     fn verify_head(&self, space: &Space, head: &Head) -> Result<(), LibraryError> {
+        self.check_head(space, head)?;
+        head.verify()?;
+        Ok(())
+    }
+
+    /// The version belongs to this space and was written by its owner. The signature is not
+    /// checked again: a head store only holds versions whose signature it checked when it took
+    /// them in (and, for a disk, when it read them back), and checking tens of thousands of
+    /// them at each walk of a history costs seconds.
+    fn check_head(&self, space: &Space, head: &Head) -> Result<(), LibraryError> {
         if head.body.space != space.id() {
             return Err(LibraryError::WrongSpace);
         }
-        head.verify()?;
         if head.body.author != space.owner() {
             return Err(LibraryError::InvalidHead);
         }

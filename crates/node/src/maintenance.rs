@@ -406,7 +406,7 @@ impl Node {
         let mut unrepaired = Vec::new();
         let mut error = None;
         for space in &owned {
-            match self.retained_chunks(&self.library, space, false) {
+            match self.retained_chunks(space) {
                 Ok(ids) => {
                     for id in ids {
                         if self.local_chunks.has(&id).unwrap_or(true) {
@@ -869,6 +869,7 @@ impl Node {
             self.heads
                 .remove_space(&space.id())
                 .map_err(|e| NodeError::Corrupted(format!("versions of {name}: {e}")))?;
+            self.reachable.locked().remove(&space.id());
             let mut deleted = 0;
             for id in &doomed {
                 if self.local_chunks.delete(id).is_ok() {
@@ -942,7 +943,7 @@ impl Node {
         );
         let references = |space: &Space| {
             if space.is_owned_by(&me) {
-                self.retained_chunks(&local_library, space, false)
+                local_library.reachable_chunks_of(space, &self.retained_heads(space)?, false)
             } else {
                 // A space read on demand has an incomplete cache by nature.
                 local_library.reachable_chunks_lenient(space, true)
