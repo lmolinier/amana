@@ -153,8 +153,8 @@ pub struct Node {
     /// Rate limits and time windows.
     pub(crate) policy: Mutex<crate::schedule::BandwidthPolicy>,
     pub(crate) time_source: Mutex<crate::limits::TimeSource>,
-    /// Latest version fully replicated to each host (avoids re-scanning everything).
-    pub(crate) replicated: Mutex<HashMap<(DeviceId, SpaceId), amana_crypto::Hash>>,
+    /// What each host is known to have of each of our spaces (avoids re-scanning everything).
+    pub(crate) replicated: Mutex<HashMap<(DeviceId, SpaceId), crate::netnode::Replicated>>,
     _lock: File,
 }
 
@@ -433,6 +433,52 @@ impl Node {
             path: path.to_string(),
         });
         Ok(summary)
+    }
+
+    /// Adds or replaces several files in **one** version of the space: files that belong together
+    /// (a sheet and its header) would otherwise make a version each, and every version is a file
+    /// to read, replicate and keep for ever.
+    pub fn add_files(
+        &self,
+        space: &str,
+        files: Vec<(String, Vec<u8>)>,
+    ) -> Result<Vec<FileSummary>, NodeError> {
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let space_name = space;
+        let space = self.space(space)?;
+        let mut stored = 0;
+        let summaries = {
+            let _gate = self.ingest_gate.reading();
+            let mut records = Vec::with_capacity(files.len());
+            for (path, bytes) in &files {
+                let (reader, meter) = self.storage_meter(bytes.as_slice());
+                match self
+                    .library
+                    .ingest_file(&space, &self.identity, path, reader)
+                {
+                    Ok(record) => records.push((path.clone(), record)),
+                    Err(error) => return Err(meter.explain(error)),
+                }
+                stored += meter.bytes();
+            }
+            let _guard = self.write_guard();
+            self.library
+                .publish_files(&space, &self.identity, records)?
+                .into_iter()
+                .map(file_summary)
+                .collect::<Vec<_>>()
+        };
+        self.note_stored(stored);
+        self.kick_sync();
+        for (path, _) in files {
+            self.emit(FileEvent::Added {
+                space: space_name.to_string(),
+                path,
+            });
+        }
+        Ok(summaries)
     }
 
     pub fn read_file(

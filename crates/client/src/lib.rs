@@ -443,6 +443,25 @@ impl Client {
         self.pictures_in_pages(space, 3000)
     }
 
+    /// The `count` pictures modified last, newest first: the node picks them, instead of sending
+    /// the whole list for a screen that shows a few.
+    pub fn pictures_recent(
+        &self,
+        space: &str,
+        count: u32,
+    ) -> Result<Vec<TreeEntryDto>, ClientError> {
+        match self.call(
+            &RemoteRequest::FilesPicturesRecent {
+                space: space.into(),
+                count,
+            },
+            None,
+        )? {
+            RemoteReply::Pictures { entries, .. } => Ok(entries),
+            other => unexpected(other),
+        }
+    }
+
     /// [`Client::pictures`] with the size of a page given (for tests).
     #[doc(hidden)]
     pub fn pictures_in_pages(

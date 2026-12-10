@@ -817,7 +817,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         val victims = photos.filter { it.hash in selected }
         ctx.confirm(ctx.resources.getQuantityString(R.plurals.photos_delete_title, victims.size, victims.size), ctx.s(R.string.photos_delete_message), ctx.s(R.string.photos_delete)) {
             selected.clear(); selecting = false
-            change { c -> victims.forEach { c.delete(s, it.path) } }
+            change { c -> Library.deleteAll(c, s, victims.map { it.path }) }
         }
     }
 }

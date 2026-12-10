@@ -177,9 +177,49 @@ static INDEXES: LazyLock<Mutex<HashMap<Key, Arc<Index>>>> = LazyLock::new(Defaul
 /// Opened sheets, by (account, space, hash of the file): a sheet that is rewritten has a new
 /// hash, so what is kept is never stale.
 type OpenKey = (String, String, String);
-#[allow(clippy::type_complexity)]
-static OPENED: LazyLock<Mutex<(HashMap<OpenKey, Arc<Vec<Entry>>>, usize)>> =
-    LazyLock::new(Default::default);
+
+/// The opened sheets, the least recently used going first when there is no room.
+#[derive(Default)]
+struct Opened {
+    sheets: HashMap<OpenKey, (Arc<Vec<Entry>>, usize)>,
+    /// Oldest use first.
+    order: std::collections::VecDeque<OpenKey>,
+    bytes: usize,
+}
+
+impl Opened {
+    fn get(&mut self, id: &OpenKey) -> Option<Arc<Vec<Entry>>> {
+        let (entries, _) = self.sheets.get(id)?;
+        let entries = entries.clone();
+        if let Some(at) = self.order.iter().position(|k| k == id) {
+            let used = self.order.remove(at).expect("position is in range");
+            self.order.push_back(used);
+        }
+        Some(entries)
+    }
+
+    fn insert(&mut self, id: OpenKey, entries: Arc<Vec<Entry>>, size: usize) {
+        if self.sheets.contains_key(&id) {
+            return;
+        }
+        while self.bytes + size > OPENED_BYTES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if let Some((_, freed)) = self.sheets.remove(&oldest) {
+                self.bytes -= freed;
+            }
+        }
+        self.bytes += size;
+        self.order.push_back(id.clone());
+        self.sheets.insert(id, (entries, size));
+    }
+}
+
+static OPENED: LazyLock<Mutex<Opened>> = LazyLock::new(Default::default);
+/// The sheets being read: whoever comes for one that is being read waits for it, rather than read
+/// and decode (a few megabytes, from the disk) the same file once more.
+static LOADING: LazyLock<Mutex<HashMap<OpenKey, Arc<Mutex<()>>>>> = LazyLock::new(Default::default);
 /// One writer at a time: a sheet is read, changed and written back.
 static WRITING: Mutex<()> = Mutex::new(());
 
@@ -259,24 +299,26 @@ fn open(node: &Node, space: &str, key: &str, hash: &str) -> Option<Arc<Vec<Entry
         space.to_string(),
         hash.to_string(),
     );
-    if let Some(hit) = lock(&OPENED).0.get(&id) {
-        return Some(hit.clone());
+    if let Some(hit) = lock(&OPENED).get(&id) {
+        return Some(hit);
     }
-    let mut bytes = Vec::new();
-    node.read_file(space, &path_of(key, "sheet"), &mut bytes)
-        .ok()?;
-    let size = bytes.len();
-    let entries = Arc::new(decode(&bytes)?);
-    drop(bytes);
+    let turn = lock(&LOADING).entry(id.clone()).or_default().clone();
+    let _reading = lock(&turn);
+    // Read by whoever had the turn before.
+    if let Some(hit) = lock(&OPENED).get(&id) {
+        return Some(hit);
+    }
+    let loaded = (|| {
+        let mut bytes = Vec::new();
+        node.read_file(space, &path_of(key, "sheet"), &mut bytes)
+            .ok()?;
+        let size = bytes.len();
+        Some((Arc::new(decode(&bytes)?), size))
+    })();
+    lock(&LOADING).remove(&id);
+    let (entries, size) = loaded?;
     if size <= OPENED_BYTES {
-        let mut opened = lock(&OPENED);
-        if opened.1 + size > OPENED_BYTES {
-            opened.0.clear();
-            opened.1 = 0;
-        }
-        if opened.0.insert(id, entries.clone()).is_none() {
-            opened.1 += size;
-        }
+        lock(&OPENED).insert(id, entries.clone(), size);
     }
     Some(entries)
 }
@@ -323,17 +365,55 @@ pub fn each_meta_in(node: &Node, space: &str, mut each: impl FnMut(&str, &str, &
 
 // ----- Writing -----------------------------------------------------------------------------
 
-fn flush(node: &Node, space: &str, key: &str, entries: &[Entry]) -> Result<(), NodeError> {
-    node.add_file(space, &path_of(key, "sheet"), encode(entries).as_slice())?;
-    // The header last: a sheet without it is still found (see [`build`]).
-    node.add_file(space, &path_of(key, "idx"), header(entries).as_slice())?;
+/// Writes sheets, each with its header, in one version of the space; the index kept of the
+/// space is brought up to date with them instead of being thrown away and read again.
+fn write(
+    node: &Node,
+    space: &str,
+    known: &Index,
+    sheets: Vec<(String, Vec<Entry>)>,
+) -> Result<(), NodeError> {
+    if sheets.is_empty() {
+        return Ok(());
+    }
+    // The header with its sheet: a sheet without it is still found (see [`build`]), and with both
+    // in the same version it never happens.
+    let mut files = Vec::with_capacity(sheets.len() * 2);
+    for (key, entries) in &sheets {
+        files.push((path_of(key, "sheet"), encode(entries)));
+        files.push((path_of(key, "idx"), header(entries)));
+    }
+    let written = node.add_files(space, files)?;
+    let mut next = Index {
+        at: Instant::now(),
+        sheets: known.sheets.clone(),
+        by_stem: known.by_stem.clone(),
+    };
+    for ((key, entries), file) in sheets.into_iter().zip(written.chunks(2)) {
+        for old in next
+            .sheets
+            .get(&key)
+            .map(|(_, s)| s.clone())
+            .unwrap_or_default()
+        {
+            next.by_stem.remove(&old);
+        }
+        let stems: Vec<String> = entries.into_iter().map(|e| e.stem).collect();
+        for stem in &stems {
+            next.by_stem.insert(stem.clone(), key.clone());
+        }
+        next.sheets
+            .insert(key, (file[0].content_hash.clone(), stems));
+    }
+    lock(&INDEXES).insert(whose(node, space), Arc::new(next));
     Ok(())
 }
 
 /// Puts thumbnails in the sheets of their months. Those already there are left as they are.
 pub fn store(node: &Node, space: &str, items: Vec<New>) -> Result<(), NodeError> {
     let _one = lock(&WRITING);
-    invalidate(node, space);
+    // Not read again from the disk: this node is the only one to write the sheets of its space, and
+    // each write brings the index up to date.
     let idx = index(node, space);
     let mut months: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
     for item in items {
@@ -341,6 +421,7 @@ pub fn store(node: &Node, space: &str, items: Vec<New>) -> Result<(), NodeError>
             months.entry(item.month).or_default().push(item.entry);
         }
     }
+    let mut staged: Vec<(String, Vec<Entry>)> = Vec::new();
     for (month, mut pending) in months {
         let (year, mm) = month.split_once('-').unwrap_or(("1970", "01"));
         let base = format!("{year}/{mm}");
@@ -365,17 +446,20 @@ pub fn store(node: &Node, space: &str, items: Vec<New>) -> Result<(), NodeError>
         pending.dedup_by(|a, b| a.stem == b.stem);
         for entry in pending {
             if current.len() >= MAX_PER_SHEET {
-                flush(node, space, &part(n), &current)?;
+                staged.push((part(n), std::mem::take(&mut current)));
                 n += 1;
-                current = Vec::new();
             }
             current.push(entry);
         }
         if !current.is_empty() {
-            flush(node, space, &part(n), &current)?;
+            staged.push((part(n), current));
         }
     }
-    invalidate(node, space);
+    if let Err(e) = write(node, space, &idx, staged) {
+        // What was learnt of the space may no longer be true.
+        invalidate(node, space);
+        return Err(e);
+    }
     Ok(())
 }
 
@@ -385,8 +469,9 @@ pub fn remove(node: &Node, space: &str, stems: &BTreeSet<String>) {
         return;
     }
     let _one = lock(&WRITING);
-    invalidate(node, space);
     let idx = index(node, space);
+    let mut kept_sheets: Vec<(String, Vec<Entry>)> = Vec::new();
+    let mut emptied = false;
     for (key, (hash, inside)) in &idx.sheets {
         if !inside.iter().any(|s| stems.contains(s)) {
             continue;
@@ -402,11 +487,19 @@ pub fn remove(node: &Node, space: &str, stems: &BTreeSet<String>) {
         if kept.is_empty() {
             let _ = node.remove(space, &path_of(key, "idx"));
             let _ = node.remove(space, &path_of(key, "sheet"));
-        } else if let Err(e) = flush(node, space, key, &kept) {
-            tracing::warn!("sheet {key}: {e}");
+            emptied = true;
+        } else {
+            kept_sheets.push((key.clone(), kept));
         }
     }
-    invalidate(node, space);
+    if let Err(e) = write(node, space, &idx, kept_sheets) {
+        tracing::warn!("sheets of {space}: {e}");
+        invalidate(node, space);
+    }
+    // A sheet taken away is not in the index kept any more: read again at the next use.
+    if emptied {
+        invalidate(node, space);
+    }
 }
 
 #[cfg(test)]

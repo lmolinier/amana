@@ -2,6 +2,20 @@
 use super::*;
 use amana_shared_kernel::LockExt;
 
+/// How often every chunk of a space is checked at a host, not only the new ones.
+const FULL_CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+
+/// What a host is known to have of one of our spaces.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Replicated {
+    /// The newest version it has.
+    pub(crate) tip: Hash,
+    /// How much of what retention keeps was checked, in which index.
+    pub(crate) checkpoint: crate::retention::Checkpoint,
+    /// When every chunk was last checked, as opposed to only the new ones.
+    pub(crate) checked_at: Instant,
+}
+
 impl Node {
     // ----- Synchronization and replication -------------------------------------------
 
@@ -53,11 +67,9 @@ impl Node {
         // 3. Replication of our spaces to hosts.
         let factor = self.replication_factor.load(Ordering::SeqCst);
         for space in &owned {
-            // The chunks to replicate are computed once per space (at most), not per host.
-            let ids = tokio::sync::OnceCell::new();
             for host in choose_hosts(&space.id(), &peers, factor, &self.unreliable_hosts()) {
                 let label = host.access().member.short();
-                let outcome = self.replicate_async(net, space, host.clone(), &ids).await;
+                let outcome = self.replicate_async(net, space, host.clone()).await;
                 report.replications.push(match outcome {
                     Ok(mut done) => {
                         done.host = label;
@@ -180,9 +192,8 @@ impl Node {
         net: &Arc<NetState>,
         space: &Space,
         host: Peer,
-        ids: &tokio::sync::OnceCell<Vec<ChunkId>>,
     ) -> Result<HostReport, NetError> {
-        self.replicate_async(net, space, host, ids).await
+        self.replicate_async(net, space, host).await
     }
 
     pub(crate) async fn connect_known_pub(&self, net: &Arc<NetState>) -> (Vec<Peer>, Vec<String>) {
@@ -194,7 +205,6 @@ impl Node {
         net: &Arc<NetState>,
         space: &Space,
         host: Peer,
-        ids: &tokio::sync::OnceCell<Vec<ChunkId>>,
     ) -> Result<HostReport, NetError> {
         let mut host = host;
         let mut report = HostReport {
@@ -219,18 +229,23 @@ impl Node {
         let device = host.device();
         let cache_key = (device, space.id());
         let tip_hash = tip.hash();
-        if self.replicated.locked().get(&cache_key) == Some(&tip_hash) {
+        let before = self.replicated.locked().get(&cache_key).copied();
+        if before.is_some_and(|r| r.tip == tip_hash) {
             report.skipped = true;
             return Ok(report);
         }
 
-        // Chunks missing at the host.
-        let ids = ids
-            .get_or_try_init(|| async {
-                tokio::task::block_in_place(|| self.retained_chunks(space))
-            })
-            .await
-            .map_err(|e| NetError::Protocol(e.to_string()))?;
+        // Chunks missing at the host. Those it was found to have at the last check are not asked
+        // about again, only the ones found since: asking about every chunk of a library of
+        // hundreds of thousands, after each write, is a round trip per thousand each time. A full
+        // check is made now and then (the host may have lost some), and again after a restart.
+        let after = before
+            .filter(|r| r.checked_at.elapsed() < FULL_CHECK_EVERY)
+            .map(|r| r.checkpoint);
+        let snapshot =
+            tokio::task::block_in_place(|| self.retained_snapshot(&self.library, space, after))
+                .map_err(|e| NetError::Protocol(e.to_string()))?;
+        let ids = &snapshot.chunks;
         let mut pending: Vec<ChunkId> = Vec::new();
         for batch in ids.chunks(HAVE_BATCH) {
             let have = host.have_chunks(batch).await?;
@@ -323,7 +338,18 @@ impl Node {
                 Err(e) => return Err(e),
             }
         }
-        self.replicated.locked().insert(cache_key, tip_hash);
+        let checked_at = match (snapshot.complete, before) {
+            (false, Some(r)) => r.checked_at,
+            _ => Instant::now(),
+        };
+        self.replicated.locked().insert(
+            cache_key,
+            Replicated {
+                tip: tip_hash,
+                checkpoint: snapshot.checkpoint,
+                checked_at,
+            },
+        );
         Ok(report)
     }
 

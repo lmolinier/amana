@@ -457,6 +457,13 @@ pub enum RemoteRequest {
     FilesLatest {
         space: String,
     },
+    /// The pictures of a space that were modified last (at most `count`, newest first), from a
+    /// fresh walk of the space: what a screen that shows the last few does not need the whole list
+    /// for. The reply is `Pictures` (without a next page). Added after the others.
+    FilesPicturesRecent {
+        space: String,
+        count: u32,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

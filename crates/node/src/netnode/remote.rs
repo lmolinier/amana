@@ -267,6 +267,19 @@ impl Node {
                 let (entries, next) = self.pictures_page(&space, &after, limit)?;
                 RemoteReply::Pictures { entries, next }
             }
+            RemoteRequest::FilesPicturesRecent { space, count } => {
+                let mut all = self.picture_list(&space, false)?.as_ref().clone();
+                all.sort_by(|a, b| {
+                    b.modified
+                        .cmp(&a.modified)
+                        .then_with(|| b.path.cmp(&a.path))
+                });
+                all.truncate((count as usize).clamp(1, 100));
+                RemoteReply::Pictures {
+                    entries: all,
+                    next: None,
+                }
+            }
             RemoteRequest::FilesThumbnails {
                 space,
                 hashes,

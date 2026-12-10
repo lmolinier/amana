@@ -210,7 +210,7 @@ mod sync;
 
 use backend::NodeBackend;
 pub(crate) use remote::parse_device;
-pub(crate) use sync::choose_hosts;
+pub(crate) use sync::{choose_hosts, Replicated};
 
 impl Node {
     // ----- Network lifecycle ----------------------------------------------------------

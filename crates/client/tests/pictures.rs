@@ -60,6 +60,12 @@ fn pictures_come_in_pages_and_leave_the_nodes_own_files_out() {
     // One page or many: the same list.
     assert_eq!(client.pictures("photos").unwrap(), all);
 
+    // The newest few, picked by the node: the same pictures, newest first, not more than asked.
+    let recent = client.pictures_recent("photos", 3).unwrap();
+    assert_eq!(recent.len(), 3);
+    assert!(recent.windows(2).all(|w| w[0].modified >= w[1].modified));
+    assert!(recent.iter().all(|r| paths.contains(&r.path.as_str())));
+
     node.stop_network();
 }
 

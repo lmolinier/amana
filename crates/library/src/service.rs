@@ -118,16 +118,50 @@ const OPENED_ENTRIES: usize = 40_000;
 
 /// The chunks reachable from a set of versions, kept between calls: see
 /// [`Library::extend_reachable`].
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ReachableIndex {
     versions: HashSet<Hash>,
     seen: HashSet<ChunkId>,
+    /// The chunks in the order they were found: what came after a given point is what is new.
+    order: Vec<ChunkId>,
+    epoch: u64,
+}
+
+impl Default for ReachableIndex {
+    fn default() -> Self {
+        static EPOCHS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        Self {
+            versions: HashSet::new(),
+            seen: HashSet::new(),
+            order: Vec::new(),
+            epoch: EPOCHS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        }
+    }
 }
 
 impl ReachableIndex {
-    /// The chunks, in no particular order.
+    /// All the chunks, oldest finding first.
     pub fn chunks(&self) -> Vec<ChunkId> {
-        self.seen.iter().copied().collect()
+        self.order.clone()
+    }
+
+    /// The chunks found after the first `offset`.
+    pub fn chunks_from(&self, offset: usize) -> Vec<ChunkId> {
+        self.order.get(offset..).unwrap_or_default().to_vec()
+    }
+
+    pub fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    /// Changes whenever the index starts again from nothing (a version it knew was dropped, or a
+    /// read failed): positions given before are then meaningless.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
     }
 }
 
@@ -210,6 +244,32 @@ impl Library {
         let new_root = self.set_node(space, root, parsed.components(), Some(Node::File(record)))?;
         self.commit(space, author, latest.as_ref(), new_root)?;
         Ok(info)
+    }
+
+    /// Puts several records in **one** new version of the space: what [`Library::publish_file`]
+    /// does for a file, for files that belong together (a sheet and its header), without a
+    /// version for each. The caller holds its write lock.
+    pub fn publish_files(
+        &self,
+        space: &Space,
+        author: &MemberIdentity,
+        records: Vec<(String, FileRecord)>,
+    ) -> Result<Vec<FileInfo>, LibraryError> {
+        ensure_owner(space, author)?;
+        let latest = self.latest_verified(space)?;
+        let mut root = latest.as_ref().map(|h| h.body.root);
+        let mut infos = Vec::with_capacity(records.len());
+        for (path, record) in records {
+            let parsed = SpacePath::parse(&path)?;
+            parsed.require_entry(&path)?;
+            infos.push(file_info(&record));
+            root =
+                Some(self.set_node(space, root, parsed.components(), Some(Node::File(record)))?);
+        }
+        if let Some(root) = root.filter(|_| !infos.is_empty()) {
+            self.commit(space, author, latest.as_ref(), root)?;
+        }
+        Ok(infos)
     }
 
     /// Removes a file or a folder (with its contents). The old version remains readable
@@ -532,13 +592,14 @@ impl Library {
         heads: &[Head],
         index: &mut ReachableIndex,
     ) -> Result<(), LibraryError> {
-        let kept: HashSet<Hash> = heads.iter().map(Head::hash).collect();
-        if !index.versions.is_subset(&kept) {
+        // A version's hash is an encoding and a digest: worked out once for each, not twice.
+        let hashes: Vec<Hash> = heads.iter().map(Head::hash).collect();
+        let kept: HashSet<&Hash> = hashes.iter().collect();
+        if !index.versions.iter().all(|known| kept.contains(known)) {
             *index = ReachableIndex::default();
         }
-        let mut discarded = Vec::new();
-        for head in heads {
-            if index.versions.contains(&head.hash()) {
+        for (head, hash) in heads.iter().zip(hashes) {
+            if index.versions.contains(&hash) {
                 continue;
             }
             let step = self.check_head(space, head).and_then(|()| {
@@ -547,15 +608,14 @@ impl Library {
                     &head.body.root,
                     false,
                     &mut index.seen,
-                    &mut discarded,
+                    &mut index.order,
                 )
             });
             if let Err(e) = step {
                 *index = ReachableIndex::default();
                 return Err(e);
             }
-            index.versions.insert(head.hash());
-            discarded.clear();
+            index.versions.insert(hash);
         }
         Ok(())
     }

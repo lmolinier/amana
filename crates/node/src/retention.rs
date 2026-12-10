@@ -221,6 +221,18 @@ impl Node {
         library: &amana_library::Library,
         space: &Space,
     ) -> Result<Vec<ChunkId>, LibraryError> {
+        Ok(self.retained_snapshot(library, space, None)?.chunks)
+    }
+
+    /// The chunks retention keeps, or only those found since `after` when it is still valid (the
+    /// same index, not started again since): what a host that was checked at that point is
+    /// missing can only be among them.
+    pub(crate) fn retained_snapshot(
+        &self,
+        library: &amana_library::Library,
+        space: &Space,
+        after: Option<Checkpoint>,
+    ) -> Result<Snapshot, LibraryError> {
         let kept = self.retained_heads(space)?;
         // One lock per space, not one for all of them: a slow read of one space's folders must
         // not hold up the others.
@@ -232,8 +244,37 @@ impl Node {
             .clone();
         let mut index = index.locked();
         library.extend_reachable(space, &kept, &mut index)?;
-        Ok(index.chunks())
+        let checkpoint = Checkpoint {
+            epoch: index.epoch(),
+            len: index.len(),
+        };
+        let (chunks, complete) = match after {
+            Some(from) if from.epoch == checkpoint.epoch && from.len <= checkpoint.len => {
+                (index.chunks_from(from.len), false)
+            }
+            _ => (index.chunks(), true),
+        };
+        Ok(Snapshot {
+            chunks,
+            complete,
+            checkpoint,
+        })
     }
+}
+
+/// A point in what retention keeps of a space: how many chunks were known, in which index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Checkpoint {
+    pub(crate) epoch: u64,
+    pub(crate) len: usize,
+}
+
+/// The chunks retention keeps of a space: all of them, or those since a checkpoint.
+pub(crate) struct Snapshot {
+    pub(crate) chunks: Vec<ChunkId>,
+    /// Whether `chunks` is everything (and not only what came after the checkpoint asked for).
+    pub(crate) complete: bool,
+    pub(crate) checkpoint: Checkpoint,
 }
 
 #[cfg(test)]

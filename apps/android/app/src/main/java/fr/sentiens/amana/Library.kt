@@ -72,6 +72,30 @@ object Library {
             .map { Photo(it.path, it.size.toLong(), it.modified.toLong(), it.contentHash) }
             .sortedWith(compareByDescending<Photo> { it.month }.thenByDescending { it.modified }.thenByDescending { it.path })
 
+    /**
+     * Deletes pictures, four at a time (each is a round trip to the node). A picture that cannot be
+     * deleted does not stop the others: the first error is raised once all have been tried.
+     */
+    fun deleteAll(c: AmanaClient, space: String, paths: List<String>) {
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val results = paths.map { p -> pool.submit { c.delete(space, p) } }
+            var first: Throwable? = null
+            for (r in results) try { r.get() } catch (e: java.util.concurrent.ExecutionException) { if (first == null) first = e.cause ?: e }
+            first?.let { throw it }
+        } finally { pool.shutdown() }
+    }
+
+    /**
+     * The `count` pictures modified last, newest first. The node picks them; a node that does not
+     * know the request (an older one) sends its whole list, from which they are taken.
+     */
+    fun recent(c: AmanaClient, space: String, count: Int): List<Photo> = try {
+        c.picturesRecent(space, count.toUInt()).map { Photo(it.path, it.size.toLong(), it.modified.toLong(), it.contentHash) }
+    } catch (e: AmanaException.Other) {
+        photos(c, space).sortedByDescending { it.modified }.take(count)
+    }
+
     /** Where the pictures were taken, as the node worked it out (the `places` index): those with a position. */
     fun places(c: AmanaClient, space: String): List<Spot> =
         c.indexRecords(space, "places").mapNotNull { r ->

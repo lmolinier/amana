@@ -233,8 +233,7 @@ impl Node {
         self.replicated
             .locked()
             .remove(&(host.device(), space.id()));
-        let known = tokio::sync::OnceCell::new_with(Some(ids.to_vec()));
-        if let Err(e) = self.replicate_pub(net, space, host.clone(), &known).await {
+        if let Err(e) = self.replicate_pub(net, space, host.clone()).await {
             audit.error = Some(format!("repair: {e}"));
             return audit;
         }

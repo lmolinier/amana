@@ -332,17 +332,14 @@ object PhotoSync {
 
     /** The photos and videos of the phone, past the progress mark: those a pass has yet to look at. */
     internal fun query(c: Context, settings: PhotoSettings, collection: String, base: Uri): List<PhotoWorker.Item> {
-        val (markAdded, markId) = settings.mark(collection)
         val projection = arrayOf(
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.BUCKET_DISPLAY_NAME,
         )
         val items = ArrayList<PhotoWorker.Item>()
-        val (inFolders, folderArgs) = folderClause(settings)
+        val (selection, args) = pendingClause(settings, collection)
         c.contentResolver.query(
-            base, projection,
-            "(${MediaStore.MediaColumns.DATE_ADDED} > ? OR (${MediaStore.MediaColumns.DATE_ADDED} = ? AND ${MediaStore.MediaColumns._ID} > ?))$inFolders",
-            arrayOf("$markAdded", "$markAdded", "$markId") + folderArgs,
+            base, projection, selection, args,
             "${MediaStore.MediaColumns.DATE_ADDED} ASC, ${MediaStore.MediaColumns._ID} ASC",
         )?.use { cursor ->
             while (cursor.moveToNext()) {
@@ -356,6 +353,14 @@ object PhotoSync {
             }
         }
         return items
+    }
+
+    /** What selects the files after the progress mark of a collection, in the folders chosen. */
+    private fun pendingClause(settings: PhotoSettings, collection: String): Pair<String, Array<String>> {
+        val (markAdded, markId) = settings.mark(collection)
+        val (inFolders, folderArgs) = folderClause(settings)
+        return "(${MediaStore.MediaColumns.DATE_ADDED} > ? OR (${MediaStore.MediaColumns.DATE_ADDED} = ? AND ${MediaStore.MediaColumns._ID} > ?))$inFolders" to
+            (arrayOf("$markAdded", "$markAdded", "$markId") + folderArgs)
     }
 
     /** How many files wait for the next pass; -1 when the phone's photos cannot be read (no permission). */
@@ -372,7 +377,10 @@ object PhotoSync {
             for ((name, base) in collections) {
                 val (inFolders, folderArgs) = folderClause(s)
                 c.contentResolver.query(base, arrayOf(MediaStore.MediaColumns._ID), inFolders.removePrefix(" AND ").ifEmpty { null }, folderArgs.ifEmpty { null }, null)?.use { total += it.count }
-                waiting += query(c, s, name, base).size
+                // Counted by the provider: building the list of every file that waits (with its name,
+                // its date, its folder) to take its size is for a first backup of tens of thousands.
+                val (selection, args) = pendingClause(s, name)
+                c.contentResolver.query(base, arrayOf(MediaStore.MediaColumns._ID), selection, args, null)?.use { waiting += it.count }
             }
             total to waiting
         } catch (_: SecurityException) { null }

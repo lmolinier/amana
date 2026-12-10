@@ -267,7 +267,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         if (Config.loadTicket(ctx) == null) return
         val space = settings.space
         val mine = ++recentGeneration
-        Node.async(ctx, { c -> Library.photos(c, space).sortedByDescending { it.modified }.take(6) }) { r ->
+        Node.async(ctx, { c -> Library.recent(c, space, 6) }) { r ->
             if (mine != recentGeneration) return@async
             r.onSuccess { list ->
                 recent.removeAllViews()

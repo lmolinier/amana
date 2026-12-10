@@ -613,6 +613,22 @@ impl AmanaClient {
             .collect())
     }
 
+    /// The `count` pictures of the space modified last, newest first: for a screen that shows a
+    /// few, without the whole list.
+    pub fn pictures_recent(&self, space: String, count: u32) -> Result<Vec<TreeEntry>, AmanaError> {
+        Ok(self
+            .inner
+            .pictures_recent(&space, count)?
+            .into_iter()
+            .map(|e| TreeEntry {
+                path: e.path,
+                size: e.size,
+                modified: e.modified,
+                content_hash: e.content_hash,
+            })
+            .collect())
+    }
+
     /// Every record of one kind of index of the space (`places`…): what the node computed.
     pub fn index_records(
         &self,

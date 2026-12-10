@@ -36,16 +36,27 @@ const MAX_PARTIALS: usize = 32;
 /// An upload abandoned for longer than this is deleted.
 const PARTIAL_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
+/// A chunk being received: its size, how much of it is on disk, and whether a piece is being
+/// written (a second piece for the same chunk meanwhile is told where the upload stands).
+struct Upload {
+    total: u64,
+    have: u64,
+    writing: bool,
+}
+
 pub(crate) struct Hosted {
     pub chunks: FsChunkStore,
     pub heads: FsHeadStore,
     /// In-progress uploads: `<id>.<total size>.part`, the next byte being the file size.
     partial_dir: PathBuf,
-    /// Bytes used. Held during any upload of this member, disk writes included, on purpose: the quota
-    /// check, the reservation of the partial file, the offset test + append and the accounting must
-    /// not interleave. The cost is bounded (one member's uploads queue up, chunks are small, other
-    /// members are not affected); releasing it would need a lock per chunk.
+    /// Bytes used by the chunks hosted. Held only to read or change the figure, never during disk
+    /// work: on a network disk the uploads of one member would otherwise queue behind each
+    /// other's file operations.
     used: Mutex<u64>,
+    /// The uploads in progress. The quota check and the reservation of a new upload are made
+    /// under this lock, together, so that two uploads cannot both find room for what only one
+    /// fits; the writing itself is not.
+    uploads: Mutex<HashMap<ChunkId, Upload>>,
     /// Sum of the bytes used by every hosted member of this node (shared counter).
     total: Arc<AtomicU64>,
 }
@@ -60,12 +71,14 @@ impl Hosted {
         let partial_dir = dir.join("partial");
         create_private_dir(&partial_dir).map_err(|e| internal(&e))?;
         remove_stale_partials(&partial_dir);
+        let uploads = partials_on_disk(&partial_dir);
         total.fetch_add(used, Ordering::SeqCst);
         Ok(Self {
             chunks,
             heads,
             partial_dir,
             used: Mutex::new(used),
+            uploads: Mutex::new(uploads),
             total,
         })
     }
@@ -84,38 +97,19 @@ impl Hosted {
         self.partial_dir.join(format!("{id}.{total}.part"))
     }
 
-    /// In-progress uploads: (path, identifier in hexadecimal, announced total size).
-    fn partials(&self) -> Vec<(PathBuf, String, u64)> {
-        let Ok(entries) = fs::read_dir(&self.partial_dir) else {
-            return Vec::new();
-        };
-        entries
-            .filter_map(Result::ok)
-            .filter_map(|entry| {
-                let name = entry.file_name().into_string().ok()?;
-                let stem = name.strip_suffix(".part")?;
-                let (id, total) = stem.split_once('.')?;
-                Some((entry.path(), id.to_string(), total.parse().ok()?))
-            })
-            .collect()
-    }
-
-    /// Recomputes the quota from disk (after deletions).
-    fn recount(&self) -> Result<(), BackendError> {
-        let total = self
-            .chunks
-            .total_bytes()
-            .map_err(|e| BackendError::Internal(e.to_string()))?;
+    /// Takes freed bytes off the figure of used ones.
+    fn release(&self, freed: u64) {
         let mut used = self.used.locked();
-        self.set_used(&mut used, total);
-        Ok(())
+        let new = used.saturating_sub(freed);
+        self.set_used(&mut used, new);
     }
 
     /// Deletes a tampered chunk (the owner will send it again at their next audit).
     pub(crate) fn drop_corrupt(&self, id: &ChunkId) -> Result<(), BackendError> {
-        let _ = self.chunks.delete(id);
+        let freed = self.chunks.delete_sized(id).unwrap_or(None).unwrap_or(0);
         self.chunks.flush();
-        self.recount()
+        self.release(freed);
+        Ok(())
     }
 
     /// Sorted page of hosted chunks, after `after` (exclusive).
@@ -131,14 +125,15 @@ impl Hosted {
 
     /// Deletes these chunks. Returns how many existed.
     pub(crate) fn drop_chunks(&self, ids: &[ChunkId]) -> Result<usize, BackendError> {
-        let mut dropped = 0;
+        let (mut dropped, mut freed) = (0, 0);
         for id in ids {
-            if self.chunks.delete(id).unwrap_or(false) {
+            if let Ok(Some(bytes)) = self.chunks.delete_sized(id) {
                 dropped += 1;
+                freed += bytes;
             }
         }
         self.chunks.flush();
-        self.recount()?;
+        self.release(freed);
         Ok(dropped)
     }
 
@@ -240,6 +235,28 @@ pub(crate) struct HostingRegistry {
     /// Uploads refused because a limit was reached (since the daemon started).
     refused: AtomicU64,
     owners: Mutex<HashMap<String, Arc<Hosted>>>,
+}
+
+/// The uploads left on disk (`<id>.<total size>.part`), with how much of each there is.
+fn partials_on_disk(dir: &std::path::Path) -> HashMap<ChunkId, Upload> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return HashMap::new();
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let (id, total) = name.strip_suffix(".part")?.split_once('.')?;
+            Some((
+                id.parse::<ChunkId>().ok()?,
+                Upload {
+                    total: total.parse().ok()?,
+                    have: entry.metadata().ok()?.len(),
+                    writing: false,
+                },
+            ))
+        })
+        .collect()
 }
 
 /// Deletes uploads abandoned for a long time (the peer never came back).
@@ -385,50 +402,123 @@ impl HostingRegistry {
         offset: u64,
         bytes: &[u8],
     ) -> Result<PutProgress, BackendError> {
-        use std::io::Write;
         let internal = |e: &dyn std::fmt::Display| BackendError::Internal(e.to_string());
         let hosted = self.hosted(owner)?;
-        let mut used = hosted.used.locked();
-
-        if hosted.chunks.has(&id).map_err(|e| internal(&e))? {
-            return Ok(PutProgress {
-                next_offset: total,
-                complete: true,
-                newly: false,
-            });
-        }
         if total == 0 {
             return Err(BackendError::Invalid("empty chunk".into()));
         }
         let path = hosted.partial_path(&id, total);
-        let id_hex = id.to_string();
 
-        let have = match fs::metadata(&path) {
-            Ok(meta) => meta.len(),
-            Err(_) => {
-                // New upload: another upload of the same chunk with a different size is stale.
-                let partials = hosted.partials();
-                for (stale, _, _) in partials.iter().filter(|(_, i, _)| *i == id_hex) {
-                    let _ = fs::remove_file(stale);
+        // The upload this piece belongs to: found, or begun (quota and number of uploads checked,
+        // and the room reserved, all under the lock).
+        let mut begun = false;
+        let have = {
+            let mut uploads = hosted.uploads.locked();
+            match uploads.get_mut(&id) {
+                Some(up) if up.total == total => {
+                    if up.writing {
+                        // Another piece of this chunk is being written: ours is not the next one.
+                        return Ok(PutProgress {
+                            next_offset: up.have,
+                            complete: false,
+                            newly: false,
+                        });
+                    }
+                    up.writing = true;
+                    up.have
                 }
-                let others: Vec<_> = partials.iter().filter(|(_, i, _)| *i != id_hex).collect();
-                if others.len() >= MAX_PARTIALS {
-                    return Err(BackendError::Invalid("too many in-progress uploads".into()));
+                _ => {
+                    // A chunk already hosted is not received again. (Not asked for the pieces of an
+                    // upload in progress: the chunk is not there yet, and a lookup is a round trip
+                    // on a network disk.)
+                    if hosted.chunks.has(&id).map_err(|e| internal(&e))? {
+                        return Ok(PutProgress {
+                            next_offset: total,
+                            complete: true,
+                            newly: false,
+                        });
+                    }
+                    // New upload: another upload of the same chunk with a different size is stale.
+                    if let Some(stale) = uploads.remove(&id) {
+                        let _ = fs::remove_file(hosted.partial_path(&id, stale.total));
+                    }
+                    if uploads.len() >= MAX_PARTIALS {
+                        return Err(BackendError::Invalid("too many in-progress uploads".into()));
+                    }
+                    let reserved: u64 = uploads.values().map(|u| u.total).sum();
+                    let used = *hosted.used.locked();
+                    let quota = self.quota_for(owner);
+                    let refuse = if used + reserved + total > quota {
+                        Some(BackendError::QuotaExceeded { used, quota })
+                    } else {
+                        self.check_shared_limits(reserved + total).err()
+                    };
+                    if let Some(error) = refuse {
+                        self.refused.fetch_add(1, Ordering::SeqCst);
+                        return Err(error);
+                    }
+                    uploads.insert(
+                        id,
+                        Upload {
+                            total,
+                            have: 0,
+                            writing: true,
+                        },
+                    );
+                    begun = true;
+                    0
                 }
-                let reserved: u64 = others.iter().map(|(_, _, t)| *t).sum();
-                let quota = self.quota_for(owner);
-                let refuse = if *used + reserved + total > quota {
-                    Some(BackendError::QuotaExceeded { used: *used, quota })
-                } else {
-                    self.check_shared_limits(reserved + total).err()
-                };
-                if let Some(error) = refuse {
-                    self.refused.fetch_add(1, Ordering::SeqCst);
-                    return Err(error);
-                }
-                0
             }
         };
+
+        // From here the upload is marked as being written: whatever happens, that mark is lifted
+        // (or the upload given up) before leaving.
+        let outcome = self.write_part(&hosted, &id, &path, total, have, offset, bytes, begun);
+        let mut uploads = hosted.uploads.locked();
+        match &outcome {
+            Ok(PutProgress {
+                complete: true,
+                newly: true,
+                ..
+            }) => {
+                // Counted as used before it stops being counted as reserved: never both missing.
+                let mut used = hosted.used.locked();
+                let new = *used + total;
+                hosted.set_used(&mut used, new);
+                drop(used);
+                uploads.remove(&id);
+            }
+            Ok(progress) => {
+                if let Some(up) = uploads.get_mut(&id) {
+                    up.have = progress.next_offset.min(up.total);
+                    up.writing = false;
+                }
+            }
+            Err(_) => {
+                // The file may hold part of a piece: start the upload again rather than guess.
+                uploads.remove(&id);
+                let _ = fs::remove_file(&path);
+            }
+        }
+        outcome
+    }
+
+    /// The disk part of [`Self::put_chunk_part`]: the piece is appended if it is the next one, and
+    /// a complete chunk is checked and hosted.
+    #[allow(clippy::too_many_arguments)]
+    fn write_part(
+        &self,
+        hosted: &Hosted,
+        id: &ChunkId,
+        path: &std::path::Path,
+        total: u64,
+        have: u64,
+        offset: u64,
+        bytes: &[u8],
+        begun: bool,
+    ) -> Result<PutProgress, BackendError> {
+        use std::io::Write;
+        let internal = |e: &dyn std::fmt::Display| BackendError::Internal(e.to_string());
         if offset != have {
             return Ok(PutProgress {
                 next_offset: have,
@@ -437,7 +527,6 @@ impl HostingRegistry {
             });
         }
         if have + bytes.len() as u64 > total {
-            let _ = fs::remove_file(&path);
             return Err(BackendError::Invalid("upload larger than announced".into()));
         }
         if !bytes.is_empty() {
@@ -449,12 +538,12 @@ impl HostingRegistry {
                 options.mode(0o600);
             }
             options
-                .open(&path)
+                .open(path)
                 .and_then(|mut f| f.write_all(bytes))
                 .map_err(|e| internal(&e))?;
-        } else if !path.exists() {
-            // Probe of a new upload: we reserve the space (empty file).
-            fs::File::create(&path).map_err(|e| internal(&e))?;
+        } else if begun {
+            // Probe of a new upload: the room is reserved, and the file marks it.
+            fs::File::create(path).map_err(|e| internal(&e))?;
         }
         let now = have + bytes.len() as u64;
         if now < total {
@@ -466,9 +555,9 @@ impl HostingRegistry {
         }
 
         // Complete: hash verification, then hosting.
-        let content = fs::read(&path).map_err(|e| internal(&e))?;
-        let _ = fs::remove_file(&path);
-        match hosted.chunks.put(id, &content) {
+        let content = fs::read(path).map_err(|e| internal(&e))?;
+        let _ = fs::remove_file(path);
+        match hosted.chunks.put(*id, &content) {
             Ok(_) => {}
             Err(StorageError::HashMismatch(_)) => {
                 return Err(BackendError::Invalid(
@@ -477,8 +566,6 @@ impl HostingRegistry {
             }
             Err(e) => return Err(internal(&e)),
         }
-        let new = *used + total;
-        hosted.set_used(&mut used, new);
         Ok(PutProgress {
             next_offset: total,
             complete: true,
@@ -707,7 +794,6 @@ mod tests {
         assert_eq!(hosting.total_used(), 500);
         // Deleting frees room for others.
         let id = ChunkId::of(&[1u8; 300]);
-        hosting.hosted(OWNER).unwrap().chunks.delete(&id).unwrap();
         hosting.hosted(OWNER).unwrap().drop_corrupt(&id).unwrap();
         assert_eq!(hosting.total_used(), 200);
         assert!(put(&hosting, OTHER, &[4u8; 300]).unwrap());

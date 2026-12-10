@@ -298,6 +298,28 @@ fn pictures_are_listed_with_their_thumbnail_state_and_albums_are_plain_files() {
     );
     assert_eq!(status, 404);
     assert_eq!(client.call("GET", "/api/photos?space=nope", None).0, 404);
+
+    // The list is remembered between versions, and a new picture is a new version.
+    let again = client.call("GET", "/api/photos?space=pics", None).1;
+    assert_eq!(again, list);
+    let url = "/api/files/upload?space=pics&path=c.png";
+    assert_eq!(
+        client.send("PUT", url, Some(b"c".to_vec()), false, true).0,
+        200
+    );
+    let (_, grown) = client.call("GET", "/api/photos?space=pics", None);
+    assert_eq!(grown.as_array().unwrap().len(), 3);
+
+    // The history is the newest versions, oldest first.
+    let (status, all) = client.call("GET", "/api/files/history?space=pics", None);
+    assert_eq!(status, 200);
+    let total = all.as_array().unwrap().len();
+    assert!(total >= 5);
+    let (_, last) = client.call("GET", "/api/files/history?space=pics&limit=2", None);
+    assert_eq!(
+        last.as_array().unwrap(),
+        &all.as_array().unwrap()[total - 2..]
+    );
 }
 
 #[test]

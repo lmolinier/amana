@@ -36,12 +36,37 @@ pub(crate) async fn list_files(
     node_call(move || node.list(&t.space, &t.path)).await
 }
 
+/// The last list of pictures made for each space, with the number of the version it was made at:
+/// a walk of the whole tree and of every sheet is seconds on a big library, and the list cannot
+/// change without a new version (the thumbnails and their descriptions are versions too).
+type PhotoLists =
+    std::collections::HashMap<(String, String), (Option<u64>, Vec<amana_photos::Photo>)>;
+static PHOTO_LISTS: std::sync::LazyLock<std::sync::Mutex<PhotoLists>> =
+    std::sync::LazyLock::new(Default::default);
+
+fn photo_list(
+    node: &amana_node::Node,
+    space: &str,
+) -> Result<Vec<amana_photos::Photo>, amana_node::NodeError> {
+    let key = (node.identity_id_string(), space.to_string());
+    let seq = node.latest_seq(space)?;
+    let lock = || PHOTO_LISTS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, list)) = lock().get(&key) {
+        if *at == seq {
+            return Ok(list.clone());
+        }
+    }
+    let list = amana_photos::list_photos(node, space)?;
+    lock().insert(key, (seq, list.clone()));
+    Ok(list)
+}
+
 pub(crate) async fn photos(
     ctx: Ctx,
     Query(t): Query<Target>,
 ) -> ApiResult<Vec<amana_photos::Photo>> {
     let node = ctx.node.clone();
-    node_call(move || amana_photos::list_photos(&node, &t.space)).await
+    node_call(move || photo_list(&node, &t.space)).await
 }
 
 #[derive(Deserialize)]
@@ -73,12 +98,31 @@ pub(crate) async fn photo_thumbnail(
         .into_response())
 }
 
+/// How many versions the history of a space gives when not asked for more or fewer.
+const HISTORY_DEFAULT: usize = 500;
+
+#[derive(Deserialize)]
+pub(crate) struct HistoryQuery {
+    space: String,
+    /// How many of the newest versions (the answer is oldest first, as the whole history is).
+    limit: Option<usize>,
+}
+
+/// The newest versions of a space: a photo backup has tens of thousands of them, which are not
+/// all wanted at once.
 pub(crate) async fn history(
     ctx: Ctx,
-    Query(t): Query<Target>,
+    Query(q): Query<HistoryQuery>,
 ) -> ApiResult<Vec<amana_node::VersionDto>> {
     let node = ctx.node.clone();
-    node_call(move || node.history(&t.space)).await
+    let limit = q.limit.unwrap_or(HISTORY_DEFAULT);
+    node_call(move || {
+        let mut versions = node.history(&q.space)?;
+        let skip = versions.len().saturating_sub(limit);
+        versions.drain(..skip);
+        Ok(versions)
+    })
+    .await
 }
 
 pub(crate) async fn remove_file(ctx: Ctx, Query(t): Query<Target>) -> ApiResult<serde_json::Value> {

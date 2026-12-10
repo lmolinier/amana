@@ -240,6 +240,29 @@ impl FsChunkStore {
         Ok(Some((total, bytes)))
     }
 
+    /// Deletes a chunk and says how many bytes that freed (as [`FsChunkStore::total_bytes`]
+    /// counts them), `None` if it was not there: a figure kept up to date by subtracting is
+    /// worth one more file lookup, where measuring it again is a walk of every chunk.
+    pub fn delete_sized(&self, id: &ChunkId) -> Result<Option<u64>, StorageError> {
+        let mut packs = self.packs_mut();
+        let path = self.path_of(id);
+        let loose = match fs::metadata(&path) {
+            Ok(meta) => match fs::remove_file(&path) {
+                Ok(()) => Some(meta.len()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+                Err(e) => return Err(e.into()),
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        let packed = packs.entries.get(id).map(|loc| loc.len as u64);
+        packs.remove(id);
+        Ok(match (loose, packed) {
+            (None, None) => None,
+            (loose, packed) => Some(loose.unwrap_or(0) + packed.unwrap_or(0)),
+        })
+    }
+
     /// Cumulative size of the stored chunks (bytes), for hosting quotas. Counts the chunks'
     /// bytes, not the packs' (a pack's dead records are not counted).
     pub fn total_bytes(&self) -> Result<u64, StorageError> {
@@ -828,6 +851,19 @@ mod tests {
         store.put_bytes(&[2u8; 250]).unwrap();
         store.put_bytes(&[2u8; 250]).unwrap(); // duplicate
         assert_eq!(store.total_bytes().unwrap(), 350);
+    }
+
+    #[test]
+    fn deleting_says_how_many_bytes_it_freed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FsChunkStore::open(dir.path()).unwrap();
+        let a = store.put_bytes(&[1u8; 100]).unwrap();
+        let b = store.put_bytes(&[2u8; 250]).unwrap();
+        assert_eq!(store.delete_sized(&a).unwrap(), Some(100));
+        assert_eq!(store.delete_sized(&a).unwrap(), None);
+        assert_eq!(store.total_bytes().unwrap(), 250);
+        assert_eq!(store.delete_sized(&b).unwrap(), Some(250));
+        assert_eq!(store.total_bytes().unwrap(), 0);
     }
 
     #[test]

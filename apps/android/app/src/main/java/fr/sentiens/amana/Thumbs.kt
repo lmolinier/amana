@@ -168,18 +168,35 @@ object Thumbs {
         @Volatile private var loaded = false
         private val decoded = LruCache<String, Drawable.ConstantState>(3000)
 
+        /** Counts what is read through it: where the last whole record ends. */
+        private class Counting(input: java.io.InputStream) : java.io.FilterInputStream(input) {
+            var count = 0L
+            override fun read(): Int = super.read().also { if (it >= 0) count++ }
+            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) count += it }
+        }
+
         init {
-            Executors.newSingleThreadExecutor { r -> Thread(r, "micro-load").apply { isDaemon = true } }.execute {
+            val loader = Executors.newSingleThreadExecutor { r -> Thread(r, "micro-load").apply { isDaemon = true } }
+            loader.execute {
                 runCatching {
-                    if (file.exists()) DataInputStream(file.inputStream().buffered()).use { i ->
-                        while (true) {
-                            val stem = runCatching { i.readUTF() }.getOrNull() ?: break
-                            val data = ByteArray(i.readInt()).also { i.readFully(it) }
-                            bytes[stem] = data
+                    if (file.exists()) {
+                        var whole = 0L
+                        Counting(file.inputStream().buffered()).use { counted ->
+                            val i = DataInputStream(counted)
+                            while (true) {
+                                val stem = runCatching { i.readUTF() }.getOrNull() ?: break
+                                val data = runCatching { ByteArray(i.readInt()).also { i.readFully(it) } }.getOrNull() ?: break
+                                bytes[stem] = data
+                                whole = counted.count
+                            }
                         }
+                        // A record cut short (the app was killed while writing): what is appended
+                        // after it would be read as part of it, and nothing after it would come back.
+                        if (whole < file.length()) java.io.RandomAccessFile(file, "rw").use { it.setLength(whole) }
                     }
                 }
                 loaded = true
+                loader.shutdown() // not a thread kept for the life of the process, for each space
             }
         }
 

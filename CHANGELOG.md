@@ -18,6 +18,25 @@
   known instead of walking every version again, each space has its own lock for them, and the
   presence of a chunk is looked up in memory (packs) before the disk. The thumbnails of the web
   interface go through the same bounded threads as the other calls.
+- **A host is no longer asked about every chunk of a space after each write.** Only the chunks
+  found since the last check are asked about; every chunk is checked again every six hours and
+  after a restart (a host may have lost some). The uploads of one member no longer wait for each
+  other's disk operations: the quota is checked and the room reserved under a short lock, and
+  the writing is done outside it. The bytes a hosted chunk frees are subtracted when it is
+  deleted, instead of measuring the whole store again after each batch.
+- **Thumbnail sheets are published in one version** (the sheets and their headers of a batch
+  together) instead of two versions for each sheet, which is what made a photo library reach
+  tens of thousands of versions. The index of the sheets is brought up to date by the write
+  rather than read again from the disk, opened sheets are dropped least recently used first,
+  and a sheet wanted by several requests is read once.
+- The web interface remembers the list of pictures of a space until it has a new version, and the
+  history it gives is the newest 500 versions unless `limit` says otherwise.
+- **Android**: the Backup screen asks the node for the six pictures it shows instead of for the
+  whole library (a new `FilesPicturesRecent` request; an older node still answers with its whole
+  list), the files waiting for a backup are counted by the phone's media provider instead of
+  listed, deleting a selection runs four at a time and goes on past a picture that cannot be
+  deleted, and a micro-preview file cut short by a crash is repaired instead of making what is
+  appended after it unreadable.
 - **Android**: the gallery no longer compiles a regular expression and a calendar for each photo
   at each redraw (the month and the stem of a photo are worked out once), albums no longer
   rebuild a map of the whole library for each cell, the library is read again only if the space

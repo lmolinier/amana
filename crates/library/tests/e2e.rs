@@ -979,6 +979,8 @@ fn an_index_kept_up_to_date_gives_what_the_whole_history_gives() {
     let alice = person();
     let space = Space::create(&alice);
     let mut index = amana_library::ReachableIndex::default();
+    let epoch = index.epoch();
+    let mut before: Vec<ChunkId> = Vec::new();
     let sorted = |mut ids: Vec<ChunkId>| {
         ids.sort_by_key(|id| id.to_string());
         ids
@@ -1003,6 +1005,14 @@ fn an_index_kept_up_to_date_gives_what_the_whole_history_gives() {
             sorted(w.library.reachable_chunks(&space, true).unwrap()),
             "round {round}"
         );
+        // What came after a point is what the next version added, in the same index.
+        assert_eq!(index.epoch(), epoch);
+        assert_eq!(
+            [&before[..], &index.chunks_from(before.len())[..]].concat(),
+            index.chunks()
+        );
+        assert!(index.len() > before.len());
+        before = index.chunks();
     }
     // Retention pruned the oldest versions: the index forgets what only they reached.
     let history = w.heads.history(&space.id()).unwrap();
