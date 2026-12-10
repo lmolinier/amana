@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.9 — 2026-12-10
+
 #### Added
 
 - **The indexes can be started and followed.** The Maintenance page and the Android background
