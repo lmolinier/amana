@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+#### Added
+
+- **`amana memory` shows what the daemon keeps in memory**, cache by cache (chunks known to be
+  reachable, versions read, tables of the packs, opened sheets), next to the memory the process
+  uses, to find what makes a large node grow.
+
+#### Fixed
+
+- **The garbage collection no longer holds four copies of the chunks of every version.** The
+  lists were copied (once for the writers' guard, once for the owned chunks, once for the
+  referenced ones); they are moved now, and the owned ones are only told apart when a cache cap
+  or the hosts need them.
+
 ## 0.9.10 — 2026-12-10
 
 The 0.9.9 release failed to build the Android app and published no APK; this one carries the same changes.

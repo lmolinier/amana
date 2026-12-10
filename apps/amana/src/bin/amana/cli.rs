@@ -209,6 +209,8 @@ pub(crate) enum Command {
     /// Background work (thumbnails, indexes): what it is doing, pause and resume.
     #[command(subcommand)]
     Jobs(JobsCommand),
+    /// What the daemon keeps in memory, cache by cache.
+    Memory,
     /// Delete orphan chunks (no longer referenced by any version of your spaces).
     Gc {
         /// Count what would be deleted, without deleting anything.

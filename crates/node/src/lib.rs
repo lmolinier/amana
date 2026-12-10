@@ -26,6 +26,7 @@ pub mod index_store;
 pub mod jobs;
 mod limits;
 mod maintenance;
+mod memory;
 mod netnode;
 mod netstore;
 mod node;
@@ -63,6 +64,7 @@ pub use maintenance::{
     DeleteSpaceReport, GcOptions, GcReport, HostGc, MaintenanceOptions, MaintenanceStatus,
     PackInfo, PackSummary, ScrubStatus, StorageSummary, DEFAULT_GC_GRACE,
 };
+pub use memory::{MemoryItem, MemoryReport};
 pub use netnode::NetOptions;
 pub use node::Node;
 pub use quota::{QuotaPolicy, QuotaUpdate};

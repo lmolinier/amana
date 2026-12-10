@@ -223,6 +223,8 @@ pub enum Request {
     },
     /// Where each index stands in each space: pictures, records made, records that say something.
     IndexStatus,
+    /// What the node keeps in memory.
+    Memory,
     /// Forgets the records of a kind of index and makes them again.
     JobsRebuild {
         kind: String,
@@ -339,6 +341,9 @@ pub enum Reply {
     /// Where each index stands.
     IndexStatus {
         stats: Vec<crate::IndexStat>,
+    },
+    Memory {
+        report: crate::MemoryReport,
     },
     Gc(crate::maintenance::GcReport),
     SpaceDeleted(crate::maintenance::DeleteSpaceReport),
@@ -584,6 +589,9 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
         Request::JobsResume { kind } => Reply::Jobs(node.jobs_resume(kind.as_deref())),
         Request::IndexStatus => Reply::IndexStatus {
             stats: node.index_status(true),
+        },
+        Request::Memory => Reply::Memory {
+            report: node.memory(),
         },
         Request::JobsRebuild { kind } => {
             node.index_rebuild(&kind)?;
@@ -1208,6 +1216,7 @@ mod tests {
             (Request::Rescan, "rescan"),
             (Request::Jobs, "jobs"),
             (Request::IndexStatus, "index_status"),
+            (Request::Memory, "memory"),
         ] {
             let json = serde_json::to_value(&request).unwrap();
             assert_eq!(json["cmd"], name);
@@ -1227,6 +1236,23 @@ mod tests {
                 path: String::new()
             }
         );
+    }
+
+    #[test]
+    fn the_memory_report_can_be_written_and_read_back() {
+        let reply = Reply::Memory {
+            report: crate::MemoryReport {
+                resident: Some(1 << 20),
+                items: vec![crate::MemoryItem {
+                    what: "reachable chunks".into(),
+                    count: 3,
+                    bytes: 96,
+                }],
+            },
+        };
+        let json = serde_json::to_value(&reply).unwrap();
+        assert_eq!(json["type"], "memory");
+        assert_eq!(serde_json::from_value::<Reply>(json).unwrap(), reply);
     }
 
     #[test]

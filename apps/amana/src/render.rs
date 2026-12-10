@@ -482,6 +482,24 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                 );
             }
         }
+        Reply::Memory { report } => {
+            match report.resident {
+                Some(bytes) => o!(out, "Process (anonymous memory): {}", human_size(bytes)),
+                None => o!(out, "Process memory: not available on this system."),
+            }
+            let mut total = 0;
+            for item in &report.items {
+                total += item.bytes;
+                o!(
+                    out,
+                    "{:<44} {:>10} entries  {:>10}",
+                    item.what,
+                    item.count,
+                    human_size(item.bytes)
+                );
+            }
+            o!(out, "Accounted for by the caches: {}", human_size(total));
+        }
         Reply::IndexStatus { stats } => {
             if stats.is_empty() {
                 o!(out, "No space has an index to show.");

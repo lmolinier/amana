@@ -37,6 +37,15 @@ pub struct FsHeadStore {
 }
 
 impl FsHeadStore {
+    /// The versions kept in memory, per space.
+    pub(crate) fn cached(&self) -> Vec<(SpaceId, usize)> {
+        self.history
+            .locked()
+            .iter()
+            .map(|(space, heads)| (*space, heads.len()))
+            .collect()
+    }
+
     pub fn open(root: impl Into<PathBuf>) -> io::Result<Self> {
         let root = root.into();
         create_private_dir(&root)?;

@@ -270,6 +270,11 @@ impl FsChunkStore {
         Ok(stats.loose_bytes + stats.packed_bytes)
     }
 
+    /// The chunks of the packs, whose table is kept in memory.
+    pub fn packed_entries(&self) -> usize {
+        self.packs().entries.len()
+    }
+
     /// Storage usage.
     pub fn stats(&self) -> Result<StoreStats, StorageError> {
         let mut stats = StoreStats::default();

@@ -1,0 +1,93 @@
+//! What the daemon keeps in memory, by cache: the answer to "why is it so big".
+
+use amana_shared_kernel::LockExt;
+use serde::{Deserialize, Serialize};
+
+use crate::{sheets, Node};
+
+/// One thing the node keeps in memory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryItem {
+    pub what: String,
+    /// How many entries it holds.
+    pub count: u64,
+    /// What they take, at least (the room allocated for the entries, not the overhead of the
+    /// tables).
+    pub bytes: u64,
+}
+
+/// What the process takes, and what the caches account for.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryReport {
+    /// The resident memory of the process that the system reports, when it can be read.
+    pub resident: Option<u64>,
+    pub items: Vec<MemoryItem>,
+}
+
+/// The resident memory of this process, in bytes (Linux: the anonymous part, which is what a
+/// memory limit of a service counts besides the files).
+fn resident() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let kb = status
+        .lines()
+        .find_map(|l| l.strip_prefix("RssAnon:"))?
+        .split_whitespace()
+        .next()?
+        .parse::<u64>()
+        .ok()?;
+    Some(kb * 1024)
+}
+
+impl Node {
+    /// The size of what the node keeps in memory, cache by cache.
+    pub fn memory(&self) -> MemoryReport {
+        let mut items = Vec::new();
+        let mut add = |what: String, count: usize, bytes: usize| {
+            items.push(MemoryItem {
+                what,
+                count: count as u64,
+                bytes: bytes as u64,
+            });
+        };
+
+        let indexes: Vec<_> = self
+            .reachable
+            .locked()
+            .iter()
+            .map(|(s, i)| (*s, i.clone()))
+            .collect();
+        for (space, index) in indexes {
+            let (chunks, bytes) = index.locked().memory();
+            add(
+                format!("reachable chunks {}", &space.to_string()[..8]),
+                chunks,
+                bytes,
+            );
+        }
+        for (space, versions) in self.heads.cached() {
+            add(
+                format!("versions read {}", &space.to_string()[..8]),
+                versions,
+                versions * std::mem::size_of::<amana_library::Head>(),
+            );
+        }
+        let packed = self.local_chunks.packed_entries();
+        add(
+            "chunks of the packs (table)".into(),
+            packed,
+            packed * (std::mem::size_of::<amana_storage::ChunkId>() + 24),
+        );
+        let (indexes, opened, bytes) = sheets::memory();
+        add("sheet indexes (spaces)".into(), indexes, 0);
+        add("sheets opened".into(), opened, bytes);
+        add(
+            "hosts checked (replication)".into(),
+            self.replicated.locked().len(),
+            0,
+        );
+        MemoryReport {
+            resident: resident(),
+            items,
+        }
+    }
+}

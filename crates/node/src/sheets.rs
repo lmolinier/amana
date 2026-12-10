@@ -502,6 +502,13 @@ pub fn remove(node: &Node, space: &str, stems: &BTreeSet<String>) {
     }
 }
 
+/// What the sheets keep in memory: the indexes of the spaces, and the opened sheets with their size.
+pub(crate) fn memory() -> (usize, usize, usize) {
+    let indexes = lock(&INDEXES).len();
+    let opened = lock(&OPENED);
+    (indexes, opened.sheets.len(), opened.bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

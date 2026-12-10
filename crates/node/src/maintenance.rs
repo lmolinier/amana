@@ -961,7 +961,7 @@ impl Node {
         // writers still work; once they are held back, only the spaces that changed since are
         // walked again. A space that cannot be walked is left for the pass under the guard, which
         // is the one to report it.
-        let early: HashMap<_, _> = self
+        let mut early: HashMap<_, _> = self
             .state()
             .spaces
             .values()
@@ -975,12 +975,15 @@ impl Node {
 
         let writers = self.exclusive_guard();
         let spaces: Vec<_> = self.state().spaces.values().cloned().collect();
+        // The sets are large (every chunk of every version kept): they are moved, never copied,
+        // and the owned ones are only told apart when a cache cap or the hosts need them.
+        let cap = self.retention_policy().cache_max_bytes;
         let mut referenced: HashSet<ChunkId> = HashSet::new();
         let mut owned_referenced: HashSet<ChunkId> = HashSet::new();
         for space in &spaces {
             let owned = space.is_owned_by(&me);
-            let ids = match (early.get(&space.id()), fingerprint(space)) {
-                (Some((print, ids)), Some(now)) if *print == now => Ok(ids.clone()),
+            let ids = match (early.remove(&space.id()), fingerprint(space)) {
+                (Some((print, ids)), Some(now)) if print == now => Ok(ids),
                 _ => references(space),
             }
             .map_err(|e| {
@@ -990,7 +993,7 @@ impl Node {
                     space.id().to_string()[..8].to_owned()
                 ))
             })?;
-            if owned {
+            if owned && (cap.is_some() || options.hosted) {
                 owned_referenced.extend(ids.iter().copied());
             }
             referenced.extend(ids);
@@ -1026,7 +1029,7 @@ impl Node {
         // the maximum size, the least recently used chunks are evicted (modification
         // date, refreshed at each read or send to a peer); they are fetched again from the
         // owner or a host, verified by their hash.
-        if let Some(cap) = self.retention_policy().cache_max_bytes {
+        if let Some(cap) = cap {
             let mut cache: Vec<&ChunkInfo> = all_local
                 .iter()
                 .filter(|i| referenced.contains(&i.id) && !owned_referenced.contains(&i.id))

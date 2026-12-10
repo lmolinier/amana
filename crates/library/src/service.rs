@@ -158,6 +158,17 @@ impl ReachableIndex {
         self.order.is_empty()
     }
 
+    /// What the index holds in memory: the chunks it knows, and the bytes the tables take (at
+    /// least: the allocated room, not the control bytes of the hash tables).
+    pub fn memory(&self) -> (usize, usize) {
+        let id = std::mem::size_of::<ChunkId>();
+        let hash = std::mem::size_of::<Hash>();
+        let bytes = self.order.capacity() * id
+            + self.seen.capacity() * id
+            + self.versions.capacity() * hash;
+        (self.order.len(), bytes)
+    }
+
     /// Changes whenever the index starts again from nothing (a version it knew was dropped, or a
     /// read failed): positions given before are then meaningless.
     pub fn epoch(&self) -> u64 {
