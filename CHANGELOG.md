@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.8 — 2026-12-10
+
 #### Fixed
 
 - **The daemon no longer spends its time re-reading the history of a large space.** A space with
