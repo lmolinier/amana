@@ -675,7 +675,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                     // The file is read where it is, through its descriptor: no copy of a long video in
                     // the cache first (it would write the whole file to the flash twice). A source
                     // that cannot be reopened by path (not a plain file) is copied, as before.
-                    opened = try { context.contentResolver.openFileDescriptor(original(context, item.uri), "r") } catch (_: java.io.FileNotFoundException) { null }
+                    opened = try { context.contentResolver.openFileDescriptor(PhotoSync.original(context, item.uri), "r") } catch (_: java.io.FileNotFoundException) { null }
                     if (opened == null) { synchronized(lock) { settle(item.size); publish() }; finish(i); return } // gone since the query
                     var source = "/proc/self/fd/${opened.fd}"
                     if (!File(source).canRead() || opened.statSize < 0) {

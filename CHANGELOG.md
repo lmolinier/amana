@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-## 0.9.9 — 2026-12-10
+## 0.9.10 — 2026-12-10
+
+The 0.9.9 release failed to build the Android app and published no APK; this one carries the same changes.
 
 #### Added
 
