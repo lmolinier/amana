@@ -541,7 +541,6 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         if (account.isEmpty()) { PhotoSync.migrate(context); return Result.success() }
         // The account left the phone: nothing to back up for it.
         val acct = Accounts.list(context).firstOrNull { it.id == account } ?: return Result.success()
-        foreground()
         val settings = PhotoSettings(context, account)
         if (!settings.enabled || !PhotoSync.hasPermission(context)) return Result.success()
         // One pass per account at a time. The clock, a new photo, the button and the end of a pause
@@ -552,6 +551,9 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         var message = ""
         return try {
             if (settings.paused) return Result.success() // the passes of the clock and of new photos wait
+            // Only now that there is a pass to run: the notification of a pass that ends at once
+            // (backup off, paused, another pass running) would only flash.
+            foreground()
             publish(force = true)
             val node = Config.connect(context, acct)
             this.node = node

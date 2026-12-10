@@ -344,6 +344,8 @@ object Thumbs {
         var cursorMicro = 0
         var cursorSmall = 0
         var passes = 0
+        /** A full look found every small thumbnail on the disk: no other is needed until the library changes. */
+        var settled = false
         /** What may still be written to the cache before it reaches its limit. */
         var budget = -1L
     }
@@ -441,8 +443,12 @@ object Thumbs {
             }
         }
         // What a full reply left out: another pass over the library, a few times at most.
-        if (all.budget > 0 && all.passes < 3 && all.stems.any { fileFor(ctx, all.account, all.space, it, 256) == null && !skip(it) }) {
-            all.passes++; all.cursorSmall = 0; return true
+        if (all.budget > 0 && all.passes < 3 && !all.settled) {
+            if (all.stems.any { fileFor(ctx, all.account, all.space, it, 256) == null && !skip(it) }) {
+                all.passes++; all.cursorSmall = 0; return true
+            }
+            // Nothing is missing: not looked for again (that is a file lookup per picture, every few seconds).
+            all.settled = true
         }
         return false
     }

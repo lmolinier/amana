@@ -692,7 +692,8 @@ impl ChunkStore for FsChunkStore {
     }
 
     fn has(&self, id: &ChunkId) -> Result<bool, StorageError> {
-        Ok(self.path_of(id).is_file() || self.is_packed(id))
+        // The packs are in memory: a lookup costs nothing, a file test is a round trip on a network disk.
+        Ok(self.is_packed(id) || self.path_of(id).is_file())
     }
 
     fn delete(&self, id: &ChunkId) -> Result<bool, StorageError> {

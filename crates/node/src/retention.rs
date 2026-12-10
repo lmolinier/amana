@@ -211,10 +211,27 @@ impl Node {
     /// Remembered from one call to the next: a space written all day (thumbnails, indexes) is
     /// asked about after each write, and must not have its whole history read again each time.
     pub(crate) fn retained_chunks(&self, space: &Space) -> Result<Vec<ChunkId>, LibraryError> {
+        self.retained_chunks_in(&self.library, space)
+    }
+
+    /// The same, reading what is not yet known through `library` (for example one that never
+    /// goes to the network). The index is shared: what it knows does not depend on who read it.
+    pub(crate) fn retained_chunks_in(
+        &self,
+        library: &amana_library::Library,
+        space: &Space,
+    ) -> Result<Vec<ChunkId>, LibraryError> {
         let kept = self.retained_heads(space)?;
-        let mut indexes = self.reachable.locked();
-        let index = indexes.entry(space.id()).or_default();
-        self.library.extend_reachable(space, &kept, index)?;
+        // One lock per space, not one for all of them: a slow read of one space's folders must
+        // not hold up the others.
+        let index = self
+            .reachable
+            .locked()
+            .entry(space.id())
+            .or_default()
+            .clone();
+        let mut index = index.locked();
+        library.extend_reachable(space, &kept, &mut index)?;
         Ok(index.chunks())
     }
 }

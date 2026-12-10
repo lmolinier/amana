@@ -33,12 +33,20 @@ class JobsCard(private val ctx: MainActivity) {
         buttons.apply { setPadding(0, ctx.dp(10), 0, 0) },
     )
 
-    fun start() { shown = true; poll() }
-    fun stop() { shown = false; handler.removeCallbacksAndMessages(null) }
+    /** Which showing of the card a call belongs to: the answer of an earlier one starts nothing. */
+    private var generation = 0
+
+    fun start() { shown = true; generation++; poll() }
+    fun stop() { shown = false; generation++; handler.removeCallbacksAndMessages(null) }
 
     private fun poll() {
         if (!shown) return
-        Node.async(ctx, { c -> c.jobs() }) { r -> r.onSuccess { draw(it) }.onFailure { status.text = Node.message(it) }; next() }
+        val mine = generation
+        Node.async(ctx, { c -> c.jobs() }) { r ->
+            if (mine != generation) return@async
+            r.onSuccess { draw(it) }.onFailure { status.text = Node.message(it) }
+            next()
+        }
     }
 
     private fun next() {

@@ -13,6 +13,19 @@
   retention keeps are brought up to date one new version at a time, and a version already
   checked by the store is not checked again at each walk. `retention show` now answers in half
   a second.
+- The history of a space is no longer listed on disk after each new version: the numbers after
+  the last one kept are looked for one by one. Garbage collection reuses the chunks already
+  known instead of walking every version again, each space has its own lock for them, and the
+  presence of a chunk is looked up in memory (packs) before the disk. The thumbnails of the web
+  interface go through the same bounded threads as the other calls.
+- **Android**: the gallery no longer compiles a regular expression and a calendar for each photo
+  at each redraw (the month and the stem of a photo are worked out once), albums no longer
+  rebuild a map of the whole library for each cell, the library is read again only if the space
+  has a newer version, the background thumbnail loop stops looking at every file of the library
+  every few seconds once it has them all, switching account or logging out no longer waits for a
+  connection in progress, the connection indicator and the background work card no longer get
+  stuck or poll twice after an account change or a quick return to the screen, and the backup
+  notification no longer appears for a pass that ends at once.
 - The Finder extension asks the node for the number of the newest version instead of for the
   whole history.
 

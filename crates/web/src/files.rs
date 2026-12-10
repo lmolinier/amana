@@ -57,12 +57,11 @@ pub(crate) async fn photo_thumbnail(
     Query(q): Query<ThumbnailQuery>,
 ) -> Result<Response, ApiError> {
     let node = ctx.node.clone();
-    let bytes =
-        tokio::task::spawn_blocking(move || amana_photos::read_thumbnail(&node, &q.space, &q.hash))
-            .await
-            .ok()
-            .flatten()
-            .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "no thumbnail"))?;
+    // Through the bounded threads like every other call: a grid asks for hundreds of thumbnails at
+    // once, each one a read of a sheet on the disk.
+    let bytes = on_thread(move || amana_photos::read_thumbnail(&node, &q.space, &q.hash))
+        .await?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "no thumbnail"))?;
     Ok((
         [
             (header::CONTENT_TYPE, "image/jpeg"),

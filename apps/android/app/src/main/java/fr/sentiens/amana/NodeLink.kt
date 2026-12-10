@@ -111,6 +111,9 @@ object NodeLink {
     fun reset(c: Context) {
         app = c.applicationContext
         set(Status(State.CHECKING, ""))
+        // A probe of the other account may still be waiting: its answer is dropped, so it never
+        // says it is over.
+        probing = false
         check()
     }
 

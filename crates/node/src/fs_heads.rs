@@ -233,25 +233,32 @@ impl FsHeadStore {
     ) -> Result<&'a Vec<Head>, HeadStoreError> {
         let dir = self.space_dir(space);
         let known = cache.entry(*space).or_default();
-        // Nothing to list while what is kept still holds: its first and last files are there and
-        // the next number is not. A folder of tens of thousands of files is a long listing on a
-        // network disk, and this is asked after every write.
-        let unchanged = match (known.first(), known.last()) {
+        // What is kept still holds while its first and last files are there: only the numbers
+        // after it are looked for, one file each. Listing a folder of tens of thousands of files
+        // is a long job on a network disk, and a version is added after nearly every write.
+        let intact = match (known.first(), known.last()) {
             (Some(first), Some(last)) => {
                 Self::head_path(&dir, first.body.seq).exists()
                     && Self::head_path(&dir, last.body.seq).exists()
-                    && !Self::head_path(&dir, last.body.seq + 1).exists()
             }
             _ => false,
         };
-        if !unchanged {
+        if intact {
+            while let Some(last) = known.last() {
+                let next = last.body.seq + 1;
+                if !Self::head_path(&dir, next).exists() {
+                    break;
+                }
+                known.push(Self::read_head(&dir, next)?);
+            }
+        } else {
             let seqs = Self::sequence_numbers(&dir)?;
             // What is kept must still be the beginning of what is on disk; if not, start again.
-            let intact = match known.last() {
+            let beginning = match known.last() {
                 None => true,
                 Some(last) => seqs.get(known.len() - 1) == Some(&last.body.seq),
             };
-            if !intact {
+            if !beginning {
                 known.clear();
             }
             known.extend(Self::read_heads(&dir, &seqs[known.len()..])?);

@@ -37,6 +37,8 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     private var spaces: List<String> = emptyList()
     private var space: String? = null
     private var photos: List<Photo> = emptyList()
+        set(value) { field = value; byHashCache = null }
+    private var byHashCache: Map<String, Photo>? = null
     private var albums: List<Album> = emptyList()
     /** Where the pictures were taken (`null`: not asked yet) and, when one place is open, its pictures. */
     private var spots: List<Spot>? = null
@@ -108,7 +110,8 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     override val root: View = column
 
     private val album get() = albums.find { it.id == view }
-    private val byHash get() = photos.associateBy { it.hash }
+    /** The pictures by hash, made once for each list of pictures: every album cell asks for it at each bind. */
+    private val byHash: Map<String, Photo> get() = byHashCache ?: photos.associateBy { it.hash }.also { byHashCache = it }
 
     init {
         grid.adapter = rows
@@ -242,25 +245,40 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             }
         }
         refreshing = true
+        val seenSeq = if (force) null else knownSeq?.takeIf { loaded && space == wanted }
         Node.async(ctx, { c ->
             val all = c.spaces().map { it.name }
             val use = wanted.takeIf { it in all } ?: all.firstOrNull()
+            // The list is read again only if the space has a newer version than the one it was read
+            // at: asking costs one small answer, the list tens of thousands of rows (and a rewrite
+            // of the copy kept on the phone).
+            val seq = use?.let { c.latestSeq(it) }
+            if (seenSeq != null && seq == seenSeq) return@async Fetched(all, use, seq, null)
             val pics = if (use != null) Library.photos(c, use) else emptyList()
             if (use != null) { Library.storePhotos(ctx, account, use, pics); Library.rememberSpace(ctx, account, use) }
-            Triple(all, use, pics)
+            Fetched(all, use, seq, pics)
         }) { r ->
             if (mine != generation) return@async
             refreshing = false
-            r.onSuccess { (all, use, pics) ->
-                spaces = all; space = use; photos = pics; error = null; loaded = true; lastRefresh = System.currentTimeMillis()
-                selected.retainAll(pics.map { it.hash }.toSet())
-                if (use != null) { Thumbs.prefetch(ctx, use, pics.take(96).map { it.stem }); Thumbs.preloadAll(ctx, use, pics.map { it.stem }) }
+            r.onSuccess { (all, use, seq, fetched) ->
+                spaces = all; space = use; error = null; loaded = true; lastRefresh = System.currentTimeMillis()
+                if (fetched != null) {
+                    photos = fetched; knownSeq = seq
+                    selected.retainAll(fetched.map { it.hash }.toSet())
+                    if (use != null) { Thumbs.prefetch(ctx, use, fetched.take(96).map { it.stem }); Thumbs.preloadAll(ctx, use, fetched.map { it.stem }) }
+                }
                 loadAlbums(mine, account, use)
             }.onFailure { if (!loaded) error = Node.message(it) else ctx.toast(Node.message(it)) }
             draw()
         }
         draw()
     }
+
+    /** What one visit to the node found: `pictures` is null when the space has not changed since it was last read. */
+    private data class Fetched(val spaces: List<String>, val space: String?, val seq: ULong?, val pictures: List<Photo>?)
+
+    /** The number of the version of the space the pictures on screen were read at. */
+    private var knownSeq: ULong? = null
 
     private fun loadAlbums(mine: Int, account: String, use: String?) {
         if (use == null) { albums = emptyList(); return }

@@ -943,7 +943,7 @@ impl Node {
         );
         let references = |space: &Space| {
             if space.is_owned_by(&me) {
-                local_library.reachable_chunks_of(space, &self.retained_heads(space)?, false)
+                self.retained_chunks_in(&local_library, space)
             } else {
                 // A space read on demand has an incomplete cache by nature.
                 local_library.reachable_chunks_lenient(space, true)

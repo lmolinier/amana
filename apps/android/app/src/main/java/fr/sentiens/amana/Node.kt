@@ -13,21 +13,30 @@ object Node {
     private val main = Handler(Looper.getMainLooper())
     private var client: AmanaClient? = null
     private var clientAccount = ""
+    /** Guards the two fields above, for an instant: never held while connecting. */
+    private val state = Any()
+    /** One connection is made at a time; the others wait for it rather than make their own. */
+    private val connecting = Any()
     /** For texts of the app's own words in an error: set at the first call. */
     @Volatile private var app: Context? = null
 
     /** The connection to the account in use; another account in use means another connection. */
-    @Synchronized
-    fun client(c: Context): AmanaClient {
+    fun client(c: Context): AmanaClient = synchronized(connecting) {
         app = c.applicationContext
         val account = Accounts.activeId(c)
-        if (account != clientAccount) { client = null; clientAccount = account }
-        return client ?: Config.connect(c).also { client = it }
+        synchronized(state) {
+            if (account != clientAccount) { client = null; clientAccount = account }
+            client
+        }?.let { return it }
+        // Outside `state`: connecting to a node that does not answer takes seconds, and `reset`
+        // (an account switch, a logout) is called from the main thread.
+        val fresh = Config.connect(c)
+        synchronized(state) { if (account == clientAccount) client = fresh }
+        fresh
     }
 
     /** Forgets the connection (the ticket changed, or the link broke): the next call reconnects. */
-    @Synchronized
-    fun reset() { client = null }
+    fun reset() = synchronized(state) { client = null }
 
     /** Thrown when the account in use changed while a call waited: it is not made on the other account. */
     class AccountChanged : Exception("The account in use changed")

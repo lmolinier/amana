@@ -122,7 +122,7 @@ pub struct Node {
     /// Disk I/O budget of background tasks, and their persistent state.
     pub(crate) retention: Mutex<crate::retention::RetentionPolicy>,
     /// What retention keeps of each of our spaces, brought up to date version by version.
-    pub(crate) reachable: Mutex<HashMap<SpaceId, amana_library::ReachableIndex>>,
+    pub(crate) reachable: Mutex<HashMap<SpaceId, Arc<Mutex<amana_library::ReachableIndex>>>>,
     pub(crate) budget: Arc<crate::budget::DiskBudget>,
     pub(crate) maint: Mutex<crate::maintenance::MaintenanceFile>,
     pub(crate) maint_tx: Mutex<Option<std::sync::mpsc::Sender<()>>>,

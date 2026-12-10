@@ -38,18 +38,20 @@ fun thumbPath(stem: String, ext: String) = "$THUMBNAILS/${stem.take(2).ifEmpty {
 
 fun isReserved(path: String) = path.substringBefore('/') in setOf(THUMBNAILS, ".sheets", ".index", ALBUMS)
 
+private val BACKUP_MONTH = Regex("(?:^|/)(\\d{4})/(\\d{2})/")
+
 data class Photo(val path: String, val size: Long, val modified: Long, val hash: String) {
     val name get() = path.substringAfterLast('/')
-    /** The hash as it is written in file names. */
-    val stem get() = hash.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+    /** The hash as it is written in file names. Worked out once: the grid asks for it at each bind. */
+    val stem: String = hash.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
 
-    /** Year and month it belongs to: the folders of the photo backup (`album/2026/05/…`), else the file date. */
-    val month: Int
-        get() {
-            Regex("(?:^|/)(\\d{4})/(\\d{2})/").find(path)?.let { return it.groupValues[1].toInt() * 100 + it.groupValues[2].toInt() }
-            val c = Calendar.getInstance().apply { timeInMillis = modified * 1000 }
-            return c.get(Calendar.YEAR) * 100 + c.get(Calendar.MONTH) + 1
-        }
+    /**
+     * Year and month it belongs to: the folders of the photo backup (`album/2026/05/…`), else the
+     * file date. Worked out once: a library of tens of thousands of pictures is sorted and grouped
+     * by it at each redraw.
+     */
+    val month: Int = BACKUP_MONTH.find(path)?.let { it.groupValues[1].toInt() * 100 + it.groupValues[2].toInt() }
+        ?: Calendar.getInstance().apply { timeInMillis = modified * 1000 }.let { it.get(Calendar.YEAR) * 100 + it.get(Calendar.MONTH) + 1 }
 }
 
 fun monthLabel(month: Int): String {
