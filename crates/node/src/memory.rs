@@ -57,19 +57,23 @@ impl Node {
             .map(|(s, i)| (*s, i.clone()))
             .collect();
         for (space, index) in indexes {
-            let (chunks, bytes) = index.locked().memory();
-            add(
-                format!("reachable chunks {}", &space.to_string()[..8]),
-                chunks,
-                bytes,
-            );
+            let name = format!("reachable chunks {}", &space.to_string()[..8]);
+            // Being read for a long time (the versions of a large space, from a slow disk): the
+            // report does not wait for it.
+            match index.try_lock() {
+                Ok(index) => {
+                    let (chunks, bytes) = index.memory();
+                    add(name, chunks, bytes);
+                }
+                Err(_) => add(format!("{name} (being built)"), 0, 0),
+            }
         }
         for (space, versions) in self.heads.cached() {
-            add(
-                format!("versions read {}", &space.to_string()[..8]),
-                versions,
-                versions * std::mem::size_of::<amana_library::Head>(),
-            );
+            let name = format!("versions read {}", &space.to_string()[..8]);
+            match versions {
+                Some(n) => add(name, n, n * std::mem::size_of::<amana_library::Head>()),
+                None => add(format!("{name} (being read)"), 0, 0),
+            }
         }
         let packed = self.local_chunks.packed_entries();
         add(

@@ -10,6 +10,11 @@
 
 #### Fixed
 
+- **Reading a large history no longer blocks everything, and no longer copies it at each lookup.**
+  The versions of a space were read from the disk under a lock shared by all the spaces, so a
+  question about any space waited minutes behind the first read of a large one; there is one
+  lock per space now. Finding one version by its hash copied the whole history (13 MB for a
+  space of 58 000 versions) each time; it looks in what is kept, from the newest.
 - **The garbage collection no longer holds four copies of the chunks of every version.** The
   lists were copied (once for the writers' guard, once for the owned chunks, once for the
   referenced ones); they are moved now, and the owned ones are only told apart when a cache cap

@@ -22,6 +22,9 @@ use amana_store_fs::private::{create_new_private, create_private_dir};
 /// file, then published through a hard link to its final name. If two writers
 /// target the same number, only one succeeds and the other gets `Conflict`.
 ///
+/// The versions of one space that are kept in memory.
+type Kept = Arc<Mutex<Vec<Head>>>;
+
 /// The newest head of each space is kept in memory (checked against the next number on disk
 /// at each read): finding the newest one by listing the folder cost a full listing (thousands of entries
 /// after a photo backup, each a round trip on a network disk) for every file added.
@@ -31,19 +34,33 @@ pub struct FsHeadStore {
     tips: Arc<Mutex<HashMap<SpaceId, Head>>>,
     /// The versions already read, oldest first: a version never changes once written, so a
     /// history is the ones kept plus the new numbers on disk, not a read of every file.
-    history: Arc<Mutex<HashMap<SpaceId, Vec<Head>>>>,
+    ///
+    /// One lock per space: reading a large history from a slow disk takes minutes, and must
+    /// not hold up the other spaces (or a question about what is kept).
+    history: Arc<Mutex<HashMap<SpaceId, Kept>>>,
     /// One append at a time: the check of the tip, the publication and the update of the tip.
     appending: Arc<Mutex<()>>,
 }
 
 impl FsHeadStore {
     /// The versions kept in memory, per space.
-    pub(crate) fn cached(&self) -> Vec<(SpaceId, usize)> {
-        self.history
+    pub(crate) fn cached(&self) -> Vec<(SpaceId, Option<usize>)> {
+        let spaces: Vec<_> = self
+            .history
             .locked()
             .iter()
-            .map(|(space, heads)| (*space, heads.len()))
+            .map(|(space, heads)| (*space, heads.clone()))
+            .collect();
+        spaces
+            .into_iter()
+            // A space being read is not waited for: it is `None`.
+            .map(|(space, heads)| (space, heads.try_lock().ok().map(|h| h.len())))
             .collect()
+    }
+
+    /// The versions of a space that are kept, to read or extend.
+    fn kept(&self, space: &SpaceId) -> Kept {
+        self.history.locked().entry(*space).or_default().clone()
     }
 
     pub fn open(root: impl Into<PathBuf>) -> io::Result<Self> {
@@ -186,15 +203,26 @@ impl HeadStore for FsHeadStore {
         after: Option<u64>,
         limit: usize,
     ) -> Result<Vec<Head>, HeadStoreError> {
-        let mut cache = self.history.locked();
+        let kept = self.kept(space);
+        let mut cache = kept.locked();
         let known = self.refreshed(&mut cache, space)?;
         let from = after.map_or(0, |a| known.partition_point(|h| h.body.seq <= a));
         Ok(known[from..].iter().take(limit).cloned().collect())
     }
 
     fn history(&self, space: &SpaceId) -> Result<Vec<Head>, HeadStoreError> {
-        let mut cache = self.history.locked();
+        let kept = self.kept(space);
+        let mut cache = kept.locked();
         Ok(self.refreshed(&mut cache, space)?.clone())
+    }
+
+    fn get(&self, space: &SpaceId, hash: &Hash) -> Result<Option<Head>, HeadStoreError> {
+        // Looked for from the newest, without copying the history: the version asked for is most
+        // often a recent one.
+        let kept = self.kept(space);
+        let mut cache = kept.locked();
+        let known = self.refreshed(&mut cache, space)?;
+        Ok(known.iter().rev().find(|h| h.hash() == *hash).cloned())
     }
 }
 
@@ -237,11 +265,10 @@ impl FsHeadStore {
     /// The versions of a space, read from disk only as far as they are not already kept.
     fn refreshed<'a>(
         &self,
-        cache: &'a mut HashMap<SpaceId, Vec<Head>>,
+        known: &'a mut Vec<Head>,
         space: &SpaceId,
     ) -> Result<&'a Vec<Head>, HeadStoreError> {
         let dir = self.space_dir(space);
-        let known = cache.entry(*space).or_default();
         // What is kept still holds while its first and last files are there: only the numbers
         // after it are looked for, one file each. Listing a folder of tens of thousands of files
         // is a long job on a network disk, and a version is added after nearly every write.
