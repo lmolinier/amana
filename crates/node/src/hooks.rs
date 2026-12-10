@@ -56,6 +56,15 @@ pub trait Hook: Send + Sync {
     /// what it does is slow. Writes made
     /// here produce events too, which the hook must recognise and ignore.
     fn handle(&self, node: &Arc<Node>, events: &[FileEvent]);
+
+    /// Where the work this hook does stands, for the pages that show it. Nothing by default.
+    fn index_status(&self, _node: &Node) -> Vec<amana_remote::IndexStat> {
+        Vec::new()
+    }
+
+    /// Forgets what the hook made of a kind (`places`…) in the node's spaces, so that it is made
+    /// again; the caller asks for a rescan. Nothing by default.
+    fn rebuild(&self, _node: &Node, _kind: &str) {}
 }
 
 impl Node {
@@ -72,6 +81,7 @@ impl Node {
         let (tx, rx) = mpsc::channel::<FileEvent>();
         let _ = tx.send(FileEvent::Changed);
         *self.hooks_tx.locked() = Some(tx);
+        *self.hooks.locked() = hooks.clone();
         let weak: Weak<Node> = Arc::downgrade(self);
         std::thread::Builder::new()
             .name("amana-hooks".into())
@@ -107,6 +117,50 @@ impl Node {
                     .into(),
             )),
         }
+    }
+
+    /// The nodes of this account and, with `all`, of every account of the daemon, once each.
+    fn account_nodes(&self, all: bool) -> Vec<Arc<Node>> {
+        let mut out: Vec<Arc<Node>> = Vec::new();
+        if all {
+            if let Some(accounts) = self.accounts() {
+                out = accounts.open_nodes().into_iter().map(|(_, n)| n).collect();
+            }
+        }
+        out
+    }
+
+    /// Where each index stands, for this account, or with `all` for every account of the daemon.
+    pub fn index_status(&self, all: bool) -> Vec<amana_remote::IndexStat> {
+        let mut out = self.own_index_status();
+        let mine = self.identity_id_string();
+        for node in self.account_nodes(all) {
+            if node.identity_id_string() != mine {
+                out.extend(node.own_index_status());
+            }
+        }
+        out
+    }
+
+    fn own_index_status(&self) -> Vec<amana_remote::IndexStat> {
+        let hooks = self.hooks.locked().clone();
+        hooks.iter().flat_map(|h| h.index_status(self)).collect()
+    }
+
+    /// Makes a kind of index again from nothing, in every account's spaces, and looks for work.
+    pub fn index_rebuild(&self, kind: &str) -> Result<(), crate::NodeError> {
+        let mine = self.identity_id_string();
+        let mut nodes = self.account_nodes(true);
+        nodes.retain(|n| n.identity_id_string() != mine);
+        for hook in self.hooks.locked().clone() {
+            hook.rebuild(self, kind);
+        }
+        for node in nodes {
+            for hook in node.hooks.locked().clone() {
+                hook.rebuild(&node, kind);
+            }
+        }
+        self.rescan()
     }
 
     /// Stops delivering events (the thread ends once its queue is empty).

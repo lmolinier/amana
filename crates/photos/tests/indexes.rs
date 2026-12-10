@@ -311,3 +311,28 @@ fn facts_and_geo_are_made_from_the_description_of_a_picture() {
     let (facts, geo) = input(&amana_photos::Meta::default());
     assert!(facts.is_empty() && geo.is_empty());
 }
+
+#[test]
+fn the_status_counts_the_pictures_and_what_they_say_and_a_rebuild_makes_the_records_again() {
+    let (node, _dir) = node(vec![Thumbnailer::hook(), IndexHook::hook()]);
+    node.create_space("pics").unwrap();
+    node.add_file("pics", "a.png", png(64, 64, 3).as_slice())
+        .unwrap();
+    let store = Store::new(&node, "pics", "places");
+    wait_for("the record", || store.versions().len() == 1);
+
+    let stats = node.index_status(true);
+    let places = stats
+        .iter()
+        .find(|s| s.kind == "places" && s.space == "pics")
+        .expect("places is reported");
+    assert!(places.enabled);
+    assert_eq!((places.pictures, places.done, places.with_data), (1, 1, 0));
+    assert!(stats.iter().any(|s| s.kind == "geo") && stats.iter().any(|s| s.kind == "facts"));
+
+    // Forgotten, then made again by the pass the rebuild asks for.
+    node.index_rebuild("places").unwrap();
+    wait_for("the record again", || store.versions().len() == 1);
+    // A kind nobody knows is left alone.
+    node.index_rebuild("nothing").unwrap();
+}

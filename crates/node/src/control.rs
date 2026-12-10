@@ -221,6 +221,12 @@ pub enum Request {
         #[serde(default)]
         kind: Option<String>,
     },
+    /// Where each index stands in each space: pictures, records made, records that say something.
+    IndexStatus,
+    /// Forgets the records of a kind of index and makes them again.
+    JobsRebuild {
+        kind: String,
+    },
     /// Deletes orphan chunks (local, and on hosts if `hosted`).
     Gc {
         #[serde(default)]
@@ -330,6 +336,10 @@ pub enum Reply {
     Retention(crate::retention::RetentionInfo),
     Maintenance(crate::maintenance::MaintenanceStatus),
     Jobs(crate::jobs::JobsView),
+    /// Where each index stands.
+    IndexStatus {
+        stats: Vec<crate::IndexStat>,
+    },
     Gc(crate::maintenance::GcReport),
     SpaceDeleted(crate::maintenance::DeleteSpaceReport),
     Audit(crate::audit::AuditReport),
@@ -572,6 +582,13 @@ fn execute(node: &Node, request: Request) -> Result<Reply, NodeError> {
         Request::Jobs => Reply::Jobs(node.jobs_status()),
         Request::JobsPause { kind } => Reply::Jobs(node.jobs_pause(kind.as_deref())),
         Request::JobsResume { kind } => Reply::Jobs(node.jobs_resume(kind.as_deref())),
+        Request::IndexStatus => Reply::IndexStatus {
+            stats: node.index_status(true),
+        },
+        Request::JobsRebuild { kind } => {
+            node.index_rebuild(&kind)?;
+            Reply::Jobs(node.jobs_status())
+        }
         Request::Gc {
             dry_run,
             hosted,
@@ -1190,6 +1207,7 @@ mod tests {
             ),
             (Request::Rescan, "rescan"),
             (Request::Jobs, "jobs"),
+            (Request::IndexStatus, "index_status"),
         ] {
             let json = serde_json::to_value(&request).unwrap();
             assert_eq!(json["cmd"], name);
@@ -1209,5 +1227,25 @@ mod tests {
                 path: String::new()
             }
         );
+    }
+
+    #[test]
+    fn a_reply_that_carries_a_list_can_be_written_and_read_back() {
+        // The replies are tagged: a variant must be a struct, not a bare list, or it cannot be
+        // written at all (and the daemon would close the connection without a word).
+        let reply = Reply::IndexStatus {
+            stats: vec![crate::IndexStat {
+                account: "46b6b901".into(),
+                kind: "places".into(),
+                space: "photos".into(),
+                enabled: true,
+                pictures: 10,
+                done: 7,
+                with_data: 2,
+            }],
+        };
+        let json = serde_json::to_value(&reply).unwrap();
+        assert_eq!(json["type"], "index_status");
+        assert_eq!(serde_json::from_value::<Reply>(json).unwrap(), reply);
     }
 }

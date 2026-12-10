@@ -129,6 +129,21 @@ pub struct JobDto {
     pub finished: u64,
 }
 
+/// Where one kind of index stands in one space.
+#[derive(uniffi::Record)]
+pub struct IndexDto {
+    pub account: String,
+    pub kind: String,
+    pub space: String,
+    pub enabled: bool,
+    /// Pictures that have a thumbnail.
+    pub pictures: u64,
+    /// Pictures that have their record.
+    pub done: u64,
+    /// Of those, the records that say something (a position, a place, a date…).
+    pub with_data: u64,
+}
+
 /// What the background work of the node is doing, and what is paused.
 #[derive(uniffi::Record)]
 pub struct JobsDto {
@@ -651,6 +666,34 @@ impl AmanaClient {
     /// Pauses a kind of background work, or all of it when `kind` is empty (administrator).
     pub fn jobs_pause(&self, kind: Option<String>) -> Result<JobsDto, AmanaError> {
         Ok(jobs_dto(self.inner.jobs_pause(kind.as_deref())?))
+    }
+
+    /// Looks for the work that is waiting and does it now (administrator).
+    pub fn jobs_run(&self) -> Result<JobsDto, AmanaError> {
+        Ok(jobs_dto(self.inner.jobs_run()?))
+    }
+
+    /// Forgets the records of a kind of index and makes them again (administrator).
+    pub fn jobs_rebuild(&self, kind: String) -> Result<JobsDto, AmanaError> {
+        Ok(jobs_dto(self.inner.jobs_rebuild(&kind)?))
+    }
+
+    /// Where each index stands in each space.
+    pub fn index_status(&self) -> Result<Vec<IndexDto>, AmanaError> {
+        Ok(self
+            .inner
+            .index_status()?
+            .into_iter()
+            .map(|s| IndexDto {
+                account: s.account,
+                kind: s.kind,
+                space: s.space,
+                enabled: s.enabled,
+                pictures: s.pictures,
+                done: s.done,
+                with_data: s.with_data,
+            })
+            .collect())
     }
 
     /// Lifts a pause, for a kind or for all of it (administrator).

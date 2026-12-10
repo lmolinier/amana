@@ -384,6 +384,15 @@ pub(crate) enum JobsCommand {
         /// The kind of work; all of it when omitted.
         kind: Option<String>,
     },
+    /// Look for the work that is waiting (thumbnails, indexes) and do it now.
+    Run,
+    /// Where each index stands, per space: pictures, records made, records that say something.
+    Index,
+    /// Forget the records of an index (`places`, `facts`, `geo`) and make them again.
+    Rebuild {
+        /// The kind of index.
+        kind: String,
+    },
 }
 
 #[derive(Subcommand)]

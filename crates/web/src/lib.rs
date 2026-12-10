@@ -219,6 +219,8 @@ fn router(app: Shared) -> Router {
         .route("/api/maintenance/pack", post(pack))
         .route("/api/maintenance/rescan", post(rescan))
         .route("/api/maintenance/jobs", get(jobs))
+        .route("/api/maintenance/jobs/index", get(jobs_index))
+        .route("/api/maintenance/jobs/rebuild", post(jobs_rebuild))
         .route("/api/maintenance/jobs/pause", post(jobs_pause))
         .route("/api/maintenance/jobs/resume", post(jobs_resume))
         .route("/api/maintenance/retention", post(set_retention))

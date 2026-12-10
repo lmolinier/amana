@@ -133,11 +133,22 @@ object PhotoSync {
     private fun resumeName(a: String) = "amana-photos-resume-$a"
     private fun tag(a: String) = "amana-photos-$a"
 
-    fun permissions(): Array<String> =
+    /** What the backup cannot work without. */
+    private fun required(): Array<String> =
         if (Build.VERSION.SDK_INT >= 33) arrayOf(android.Manifest.permission.READ_MEDIA_IMAGES, android.Manifest.permission.READ_MEDIA_VIDEO)
         else arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
 
-    fun hasPermission(c: Context) = permissions().all { c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+    /** Asked together with the access; without it Android removes the GPS position from the pictures it hands over. */
+    fun permissions(): Array<String> =
+        if (Build.VERSION.SDK_INT >= 29) required() + android.Manifest.permission.ACCESS_MEDIA_LOCATION else required()
+
+    fun hasPermission(c: Context) = required().all { c.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+
+    /** The picture as it was taken, position included, when the app may see it. */
+    fun original(c: Context, uri: android.net.Uri): android.net.Uri =
+        if (Build.VERSION.SDK_INT >= 29 && c.checkSelfPermission(android.Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED)
+            try { android.provider.MediaStore.setRequireOriginal(uri) } catch (_: Exception) { uri }
+        else uri
 
     /**
      * Before the accounts, the phone had one backup, in one set of preferences and one history:
@@ -664,7 +675,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                     // The file is read where it is, through its descriptor: no copy of a long video in
                     // the cache first (it would write the whole file to the flash twice). A source
                     // that cannot be reopened by path (not a plain file) is copied, as before.
-                    opened = try { context.contentResolver.openFileDescriptor(item.uri, "r") } catch (_: java.io.FileNotFoundException) { null }
+                    opened = try { context.contentResolver.openFileDescriptor(original(context, item.uri), "r") } catch (_: java.io.FileNotFoundException) { null }
                     if (opened == null) { synchronized(lock) { settle(item.size); publish() }; finish(i); return } // gone since the query
                     var source = "/proc/self/fd/${opened.fd}"
                     if (!File(source).canRead() || opened.statSize < 0) {

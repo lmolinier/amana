@@ -464,6 +464,17 @@ pub enum RemoteRequest {
         space: String,
         count: u32,
     },
+    /// Where each index stands in each space: how many pictures there are, how many have their
+    /// record, how many of those say something. The reply is `IndexStatus`. Added after the others.
+    IndexStatus,
+    /// Looks for the work that is waiting (thumbnails and indexes) and does it now, without waiting
+    /// for the next change (administrator only). The reply is `Jobs`.
+    JobsRun,
+    /// Forgets the records of a kind of index and makes them again (administrator only). The reply
+    /// is `Jobs`.
+    JobsRebuild {
+        kind: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -510,6 +521,7 @@ pub enum RemoteReply {
     Jobs(JobsView),
     /// The number of the newest version, `None` if the space has none.
     Latest(Option<u64>),
+    IndexStatus(Vec<IndexStat>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -540,6 +552,24 @@ pub struct JobInfo {
     /// Unix seconds: when the pass started, and when the job last ended or stopped.
     pub started: u64,
     pub finished: u64,
+}
+
+/// Where one kind of index stands in one space.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexStat {
+    /// Which account of the daemon (the start of its identity).
+    pub account: String,
+    pub kind: String,
+    pub space: String,
+    /// Whether it is on in this space.
+    pub enabled: bool,
+    /// Pictures that have a thumbnail: the ones an index is made for.
+    pub pictures: u64,
+    /// Pictures that have their record (of the current version of the indexer).
+    pub done: u64,
+    /// Of those, the records that say something (a position, a place, a date…): the others are
+    /// "looked at, nothing to note".
+    pub with_data: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

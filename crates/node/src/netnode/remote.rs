@@ -196,13 +196,27 @@ fn serve(
         RemoteRequest::Jobs => Ok(RemoteReply::Jobs(
             node.jobs_view(owner == crate::ADMIN_ACCOUNT),
         )),
-        RemoteRequest::JobsPause { kind } | RemoteRequest::JobsResume { kind }
+        RemoteRequest::IndexStatus => {
+            let all = owner == crate::ADMIN_ACCOUNT;
+            on_plain_thread(|| Ok(node.index_status(all))).map(RemoteReply::IndexStatus)
+        }
+        RemoteRequest::JobsPause { .. }
+        | RemoteRequest::JobsResume { .. }
+        | RemoteRequest::JobsRun
+        | RemoteRequest::JobsRebuild { .. }
             if owner != crate::ADMIN_ACCOUNT =>
         {
-            let _ = kind;
             Err(NodeError::Invalid(
                 "only the administrator controls the background work".into(),
             ))
+        }
+        RemoteRequest::JobsRun => {
+            node.rescan()?;
+            Ok(RemoteReply::Jobs(node.jobs_view(true)))
+        }
+        RemoteRequest::JobsRebuild { kind } => {
+            on_plain_thread(|| node.index_rebuild(&kind))?;
+            Ok(RemoteReply::Jobs(node.jobs_view(true)))
         }
         RemoteRequest::JobsPause { kind } => {
             node.jobs_pause(kind.as_deref());
@@ -321,6 +335,9 @@ impl Node {
             | RemoteRequest::SpaceReaders { .. }
             | RemoteRequest::SpaceManage { .. }
             | RemoteRequest::Jobs
+            | RemoteRequest::IndexStatus
+            | RemoteRequest::JobsRun
+            | RemoteRequest::JobsRebuild { .. }
             | RemoteRequest::JobsPause { .. }
             | RemoteRequest::JobsResume { .. } => {
                 return Err(NodeError::Invalid("internal routing error".into()))

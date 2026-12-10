@@ -7,12 +7,12 @@ use std::{
     panic::AssertUnwindSafe,
     sync::{
         mpsc::{self, RecvTimeoutError},
-        Arc, Weak,
+        Arc, Mutex, Weak,
     },
     time::Duration,
 };
 
-use amana_node::{jobs, sheets, FileEvent, Hook, Node};
+use amana_node::{jobs, sheets, FileEvent, Hook, IndexStat, Node};
 
 use super::{
     config::{self, Config},
@@ -32,8 +32,15 @@ enum Message {
     Look(Weak<Node>, String),
 }
 
+/// The version a space had when it was counted, and what the count found.
+type Counted = (Option<u64>, Vec<IndexStat>);
+
 pub struct IndexHook {
     work: mpsc::Sender<Message>,
+    indexers: Arc<Vec<Box<dyn Indexer>>>,
+    /// What was counted of a space, with the number of its version then: counting reads every
+    /// record, and a page that shows it asks every few seconds.
+    counted: Mutex<HashMap<(String, String), Counted>>,
 }
 
 impl IndexHook {
@@ -44,13 +51,19 @@ impl IndexHook {
 
     pub fn with(indexers: Vec<Box<dyn Indexer>>) -> Arc<dyn Hook> {
         let (work, queue) = mpsc::channel::<Message>();
+        let indexers = Arc::new(indexers);
+        let thread_indexers = indexers.clone();
         let spawned = std::thread::Builder::new()
             .name("amana-index".into())
-            .spawn(move || run(queue, &indexers));
+            .spawn(move || run(queue, &thread_indexers));
         if let Err(e) = spawned {
             tracing::warn!("index thread: {e}");
         }
-        Arc::new(Self { work })
+        Arc::new(Self {
+            work,
+            indexers,
+            counted: Mutex::new(HashMap::new()),
+        })
     }
 }
 
@@ -120,6 +133,76 @@ impl Hook for IndexHook {
         for space in spaces.into_iter().filter(|s| owned.contains(s)) {
             let _ = self.work.send(Message::Look(Arc::downgrade(node), space));
         }
+    }
+
+    fn index_status(&self, node: &Node) -> Vec<IndexStat> {
+        let mut out = Vec::new();
+        for space in node.spaces().into_iter().filter(|s| s.owned) {
+            let key = (node.identity_id_string(), space.name.clone());
+            let version = node.latest_seq(&space.name).ok().flatten();
+            let known = self
+                .counted
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&key)
+                .filter(|(at, _)| at.is_some() && *at == version)
+                .map(|(_, stats)| stats.clone());
+            let stats = known.unwrap_or_else(|| {
+                let stats = self.count(node, &space.name);
+                self.counted
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .insert(key, (version, stats.clone()));
+                stats
+            });
+            out.extend(stats);
+        }
+        out
+    }
+
+    fn rebuild(&self, node: &Node, kind: &str) {
+        if !self.indexers.iter().any(|i| i.kind() == kind) {
+            return;
+        }
+        for space in node.spaces().into_iter().filter(|s| s.owned) {
+            let store = Store::new(node, &space.name, kind);
+            let all: BTreeSet<String> = store.versions().into_keys().collect();
+            store.remove(&all);
+        }
+    }
+}
+
+impl IndexHook {
+    /// Where each indexer stands in one space.
+    fn count(&self, node: &Node, space: &str) -> Vec<IndexStat> {
+        let config = Config::load(node, space);
+        let account: String = node.identity_id_string().chars().take(8).collect();
+        let pictures = sheets::present(node, space).len() as u64;
+        self.indexers
+            .iter()
+            .map(|indexer| {
+                let enabled = config.enabled(indexer.kind(), indexer.by_default());
+                let (mut done, mut with_data) = (0, 0);
+                if enabled {
+                    let store = Store::new(node, space, indexer.kind());
+                    done = store
+                        .versions()
+                        .values()
+                        .filter(|v| **v >= indexer.version())
+                        .count() as u64;
+                    store.each(|_, _, _| with_data += 1);
+                }
+                IndexStat {
+                    account: account.clone(),
+                    kind: indexer.kind().to_string(),
+                    space: space.to_string(),
+                    enabled,
+                    pictures,
+                    done,
+                    with_data,
+                }
+            })
+            .collect()
     }
 }
 

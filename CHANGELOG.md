@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+#### Added
+
+- **The indexes can be started and followed.** The Maintenance page and the Android background
+  work card show, for each space, how many pictures each index (places, facts, city names) has
+  looked at and how many it has something to say about, with a progress bar. "Build now" starts
+  the work at once, and "Rebuild" makes an index again from scratch. The same is available with
+  `amana jobs index`, `amana jobs run` and `amana jobs rebuild <kind>`.
+
+#### Fixed
+
+- **Pictures backed up from Android now keep their GPS position.** Android removes the position
+  from the pictures it hands to an app that has no access to the media location, so no place
+  search and no map were possible. The app now asks for that access and reads the original.
+  Pictures already backed up have to be sent again to get their position.
+
 ## 0.9.8 — 2026-12-10
 
 #### Fixed

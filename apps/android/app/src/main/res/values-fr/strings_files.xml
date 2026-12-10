@@ -163,5 +163,12 @@
     <string name="jobs_state_paused">En pause</string>
     <string name="jobs_state_failed">Problème</string>
     <string name="jobs_pause_all">Tout suspendre</string>
+    <string name="jobs_run">Lancer maintenant</string>
+    <string name="jobs_rebuild">Reconstruire %1$s</string>
+    <string name="jobs_rebuild_title">Reconstruire %1$s ?</string>
+    <string name="jobs_rebuild_message">Les enregistrements sont oubliés puis refaits pour chaque photo. Cela peut durer un moment.</string>
+    <string name="jobs_rebuild_go">Reconstruire</string>
+    <string name="jobs_index_detail">%1$d / %2$d · %3$d avec une information</string>
+    <string name="jobs_index_off">Désactivé</string>
     <string name="jobs_resume_all">Tout reprendre</string>
 </resources>

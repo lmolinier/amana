@@ -128,6 +128,8 @@ pub struct Node {
     pub(crate) maint_tx: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     /// Queue of the hooks (see `hooks`): set once they are started.
     pub(crate) hooks_tx: Mutex<Option<std::sync::mpsc::Sender<crate::hooks::FileEvent>>>,
+    /// The hooks running on this node: asked where their work stands.
+    pub(crate) hooks: Mutex<Vec<Arc<dyn crate::hooks::Hook>>>,
     pub(crate) maint_stop: Arc<std::sync::atomic::AtomicBool>,
     /// Consecutive audits in which a host was caught failing (per member).
     pub(crate) host_strikes: Mutex<HashMap<MemberId, u32>>,
@@ -331,6 +333,7 @@ impl Node {
             maint: Mutex::new(Node::load_maintenance(dir)),
             maint_tx: Mutex::new(None),
             hooks_tx: Mutex::new(None),
+            hooks: Mutex::new(Vec::new()),
             maint_stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             host_strikes: Mutex::new(HashMap::new()),
             pairings: crate::pairing::Pairings::default(),

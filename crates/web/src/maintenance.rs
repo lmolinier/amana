@@ -109,6 +109,31 @@ pub(crate) async fn jobs(ctx: Ctx) -> ApiResult<amana_node::jobs::JobsView> {
     node_call(move || Ok(node.jobs_status())).await
 }
 
+/// Where each index stands in each space: how many pictures, how many have their record, how many
+/// of those say something.
+pub(crate) async fn jobs_index(ctx: Ctx) -> ApiResult<Vec<amana_node::IndexStat>> {
+    let node = ctx.node.clone();
+    node_call(move || Ok(node.index_status(true))).await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct RebuildBody {
+    kind: String,
+}
+
+/// Forgets the records of a kind of index and makes them again.
+pub(crate) async fn jobs_rebuild(
+    ctx: Ctx,
+    Json(b): Json<RebuildBody>,
+) -> ApiResult<amana_node::jobs::JobsView> {
+    let node = ctx.node.clone();
+    node_call(move || {
+        node.index_rebuild(&b.kind)?;
+        Ok(node.jobs_status())
+    })
+    .await
+}
+
 #[derive(Deserialize)]
 pub(crate) struct JobsBody {
     /// The kind of work; all of it when absent.

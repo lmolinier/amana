@@ -9,6 +9,7 @@ const gcReport = ref(null);
 const packInfo = ref(null);
 const busy = ref('');
 const jobs = ref(null);
+const indexes = ref([]);
 let timer = null;
 let jobsTimer = null;
 
@@ -48,6 +49,7 @@ async function load(refill = true) {
 async function loadJobs() {
   clearTimeout(jobsTimer);
   try { jobs.value = await api('GET', '/api/maintenance/jobs'); } catch { /* the next poll tries again */ }
+  try { indexes.value = await api('GET', '/api/maintenance/jobs/index'); } catch { /* the next poll tries again */ }
   const active = jobs.value?.jobs.some((j) => j.state === 'running');
   jobsTimer = setTimeout(loadJobs, active ? 2000 : 10000);
 }
@@ -68,6 +70,19 @@ const jobText = (j) => {
   if (j.state === 'failed') return `failed: ${j.error || 'unknown error'}`;
   return j.total ? `up to date (${j.done} made in the last pass)` : 'up to date';
 };
+async function buildNow() {
+  await act(() => api('POST', '/api/maintenance/rescan'), 'Looking for the work that is waiting');
+  await loadJobs();
+}
+
+async function rebuild(kind) {
+  if (!confirm(`Forget the ${kind} records and make them again?`)) return;
+  const v = await act(() => api('POST', '/api/maintenance/jobs/rebuild', { kind }), `${kind} will be made again`);
+  if (v) { jobs.value = v; await loadJobs(); }
+}
+
+const percent = (s) => (s.pictures ? Math.min(100, Math.round((100 * s.done) / s.pictures)) : 0);
+const indexKinds = () => [...new Set(indexes.value.filter((s) => s.enabled).map((s) => s.kind))];
 const isPaused = (kind) => jobs.value && (jobs.value.paused_all || jobs.value.paused.includes(kind));
 const kinds = () => [...new Set((jobs.value?.jobs ?? []).map((j) => j.kind))];
 
@@ -175,7 +190,26 @@ onBeforeUnmount(() => { clearTimeout(timer); clearTimeout(jobsTimer); });
           </tr>
         </tbody>
       </table>
+      <h3 v-if="indexes.length">Indexes</h3>
+      <p v-if="indexes.length" class="muted">Pictures that have their record, and, of those, the ones that say something (a position, a place name, a date). A picture without a position in its file counts as done.</p>
+      <table v-if="indexes.length" class="table">
+        <tbody>
+          <tr v-for="s in indexes" :key="s.account + s.kind + s.space">
+            <td><b>{{ s.kind }}</b></td>
+            <td>{{ s.space }}</td>
+            <td v-if="!s.enabled" class="muted" colspan="2">off in this space</td>
+            <template v-else>
+              <td style="width: 40%">
+                <progress :value="s.done" :max="s.pictures || 1" style="width: 100%"></progress>
+              </td>
+              <td>{{ s.done }} / {{ s.pictures }} ({{ percent(s) }} %) · {{ s.with_data }} with something to say</td>
+            </template>
+          </tr>
+        </tbody>
+      </table>
       <div class="row end">
+        <button class="btn" :disabled="busy === 'rescan'" @click="buildNow">Build now</button>
+        <button v-for="k in indexKinds()" :key="'r' + k" class="btn" @click="rebuild(k)">Rebuild {{ k }}</button>
         <template v-for="k in kinds()" :key="k">
           <button v-if="isPaused(k)" class="btn" :disabled="jobs.paused_all" @click="resumeJobs(k)">Resume {{ k }}</button>
           <button v-else class="btn" @click="pauseJobs(k)">Pause {{ k }}</button>

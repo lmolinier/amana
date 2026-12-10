@@ -24,8 +24,8 @@ use std::{
 
 use amana_net::{ControlClient, EndpointAddr, NetError, Network, NetworkConfig};
 pub use amana_remote::{
-    EnrollInfo, EnrollToken, JobInfo, JobState, JobsView, PairToken, ReaderInfo, RelayInfo,
-    ShareReport, UsageInfo,
+    EnrollInfo, EnrollToken, IndexStat, JobInfo, JobState, JobsView, PairToken, ReaderInfo,
+    RelayInfo, ShareReport, UsageInfo,
 };
 use amana_remote::{
     EntryDto, FileSummary, RemoteReply, RemoteRequest, RemoteResponse, Session, SpaceSummary,
@@ -583,6 +583,24 @@ impl Client {
         self.jobs_call(RemoteRequest::JobsResume {
             kind: kind.map(str::to_string),
         })
+    }
+
+    /// Looks for the work that is waiting (thumbnails, indexes) and does it now (administrator).
+    pub fn jobs_run(&self) -> Result<JobsView, ClientError> {
+        self.jobs_call(RemoteRequest::JobsRun)
+    }
+
+    /// Forgets the records of a kind of index and makes them again (administrator).
+    pub fn jobs_rebuild(&self, kind: &str) -> Result<JobsView, ClientError> {
+        self.jobs_call(RemoteRequest::JobsRebuild { kind: kind.into() })
+    }
+
+    /// Where each index stands in each space (of every account, for the administrator).
+    pub fn index_status(&self) -> Result<Vec<IndexStat>, ClientError> {
+        match self.call(&RemoteRequest::IndexStatus, None)? {
+            RemoteReply::IndexStatus(stats) => Ok(stats),
+            other => unexpected(other),
+        }
     }
 
     fn jobs_call(&self, request: RemoteRequest) -> Result<JobsView, ClientError> {

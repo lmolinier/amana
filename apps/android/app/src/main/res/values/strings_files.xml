@@ -159,5 +159,12 @@
     <string name="jobs_state_paused">Paused</string>
     <string name="jobs_state_failed">Problem</string>
     <string name="jobs_pause_all">Pause all</string>
+    <string name="jobs_run">Build now</string>
+    <string name="jobs_rebuild">Rebuild %1$s</string>
+    <string name="jobs_rebuild_title">Rebuild %1$s?</string>
+    <string name="jobs_rebuild_message">The records are forgotten and made again for every picture. It can take a while.</string>
+    <string name="jobs_rebuild_go">Rebuild</string>
+    <string name="jobs_index_detail">%1$d / %2$d · %3$d with something to say</string>
+    <string name="jobs_index_off">Off</string>
     <string name="jobs_resume_all">Resume all</string>
 </resources>

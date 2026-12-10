@@ -394,6 +394,9 @@ pub(crate) fn to_request(command: &Command) -> Request {
         Command::Jobs(JobsCommand::Status) => Request::Jobs,
         Command::Jobs(JobsCommand::Pause { kind }) => Request::JobsPause { kind: kind.clone() },
         Command::Jobs(JobsCommand::Resume { kind }) => Request::JobsResume { kind: kind.clone() },
+        Command::Jobs(JobsCommand::Run) => Request::Rescan,
+        Command::Jobs(JobsCommand::Index) => Request::IndexStatus,
+        Command::Jobs(JobsCommand::Rebuild { kind }) => Request::JobsRebuild { kind: kind.clone() },
         Command::Gc {
             dry_run,
             hosted,

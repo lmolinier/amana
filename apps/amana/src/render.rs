@@ -482,6 +482,27 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                 );
             }
         }
+        Reply::IndexStatus { stats } => {
+            if stats.is_empty() {
+                o!(out, "No space has an index to show.");
+            }
+            for s in stats {
+                if !s.enabled {
+                    o!(out, "{:<8} {:<14} [{}] off", s.kind, s.space, s.account);
+                    continue;
+                }
+                o!(
+                    out,
+                    "{:<8} {:<14} [{}] {}/{} pictures done, {} with something to say",
+                    s.kind,
+                    s.space,
+                    s.account,
+                    s.done,
+                    s.pictures,
+                    s.with_data
+                );
+            }
+        }
         Reply::Maintenance(m) => {
             use amana_node::schedule::describe_rate;
             let s = &m.scrub;
