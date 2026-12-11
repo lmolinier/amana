@@ -149,15 +149,24 @@ pub fn month_of(taken: Option<&str>, modified: u64) -> String {
 
 /// A JPEG shrunk to fit in `side` pixels (the same JPEG if it already does).
 pub fn shrink_jpeg(jpeg: &[u8], side: u32) -> Option<Vec<u8>> {
-    use image::{codecs::jpeg::JpegEncoder, imageops::FilterType, ImageFormat};
+    use image::{imageops::FilterType, ImageFormat};
     let image = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg).ok()?;
     if image.width() <= side && image.height() <= side {
         return Some(jpeg.to_vec());
     }
-    let small = image.resize(side, side, FilterType::Triangle);
+    let small = image.resize(side, side, FilterType::Triangle).to_rgb8();
     let mut out = Vec::new();
-    JpegEncoder::new_with_quality(&mut out, if side <= 48 { 45 } else { 72 })
-        .encode_image(&small.to_rgb8())
+    let mut encoder =
+        jpeg_encoder::Encoder::new(&mut out, if side <= 48 { 45 } else { 72 });
+    // The colours at half the resolution, as the thumbnails are made.
+    encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::F_2_2);
+    encoder
+        .encode(
+            small.as_raw(),
+            u16::try_from(small.width()).ok()?,
+            u16::try_from(small.height()).ok()?,
+            jpeg_encoder::ColorType::Rgb,
+        )
         .ok()?;
     Some(out)
 }

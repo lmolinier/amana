@@ -26,6 +26,7 @@ pub mod index_store;
 pub mod jobs;
 mod limits;
 mod maintenance;
+pub mod media;
 mod memory;
 mod netnode;
 mod netstore;

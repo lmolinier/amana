@@ -569,7 +569,6 @@ impl Node {
         static KEPT: std::sync::LazyLock<std::sync::Mutex<HashMap<Key, Listing>>> =
             std::sync::LazyLock::new(Default::default);
         const KEEP: Duration = Duration::from_secs(60);
-        const PICTURES: [&str; 6] = ["jpg", "jpeg", "png", "gif", "webp", "bmp"];
 
         let key = (self.identity.id().to_string(), space.to_string());
         let kept = {
@@ -599,8 +598,7 @@ impl Node {
                         folders.push(path);
                     }
                 } else if let Some(content_hash) = entry.content_hash {
-                    let ext = entry.name.rsplit_once('.').map_or("", |(_, e)| e);
-                    if PICTURES.iter().any(|p| ext.eq_ignore_ascii_case(p)) {
+                    if crate::media::is_media(&entry.name) {
                         found.push(amana_remote::TreeEntryDto {
                             path,
                             size: entry.size.unwrap_or(0),

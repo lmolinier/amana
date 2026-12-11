@@ -3,11 +3,9 @@ package fr.sentiens.amana
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
-import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
-import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -232,14 +230,8 @@ class FilesScreen(act: MainActivity) : Screen(act) {
     private fun child(name: String) = if (path.isEmpty()) name else "$path/$name"
 
     private fun open(e: EntryInfo) {
-        val id = "$space/${child(e.name)}"
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(e.name.substringAfterLast('.', "").lowercase()) ?: "*/*"
-        val uri = DocumentsContract.buildDocumentUri(AmanaDocumentsProvider.AUTHORITY, id)
-        ctx.toast(ctx.s(R.string.files_opening, e.name))
-        runCatching {
-            ctx.startActivity(Intent.createChooser(
-                Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-        }.onFailure { ctx.toast(ctx.s(R.string.files_no_app)) }
+        val s = space ?: return
+        openWithSystem(ctx, s, child(e.name))
     }
 
     private fun rowMenu(e: EntryInfo) {

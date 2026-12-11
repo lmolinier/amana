@@ -4,12 +4,29 @@
 
 #### Added
 
+- **Thumbnails of videos, and of HEIC, AVIF and TIFF pictures.** They are made by `ffmpeg` (found
+  in the `PATH`, or named by `AMANA_FFMPEG`; without it these files simply have no thumbnail and
+  the daemon says so once). The program is stopped after 90 seconds or 640 MB, only reads the
+  original through a local address that serves that one file in pieces (a video's index and first
+  seconds, not the whole film), and may only use the `http` and `tcp` protocols. A video's
+  description has its duration, date and place. The gallery of the web interface plays videos in
+  place, with seeking (new `/api/files/stream`, which answers `Range`); the Android app shows them
+  with a play mark and opens them with the system's player.
 - **`amana memory` shows what the daemon keeps in memory**, cache by cache (chunks known to be
   reachable, versions read, tables of the packs, opened sheets), next to the memory the process
   uses, to find what makes a large node grow.
 
 #### Fixed
 
+- **A large picture no longer takes the daemon over its memory limit.** A JPEG is decoded straight
+  to a fraction of its size (a 12 MP photo takes 11 MB instead of 58, a 108 MP one 38 MB instead of
+  392, and half the time), and what the decoders may use at once is limited (96 MB, or
+  `AMANA_THUMBNAIL_MEMORY_MB`): pictures wait for their turn according to what their header says
+  they will take, instead of three of them decoding together.
+- **Thumbnails are a third smaller** (the colours are kept at half the resolution), so sheets and
+  what a phone downloads are lighter at the same quality.
+- **A picture that cannot be decoded is not read and decoded again at every pass**, only after a
+  restart of the daemon.
 - **The list of reachable chunks takes about a third of the memory.** A space with millions of
   chunks kept every identifier twice (a set and a list, about 100 bytes a chunk, the cause of the
   daemon growing past its memory limit while the list was built); the identifiers are kept once

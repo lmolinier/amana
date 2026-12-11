@@ -478,6 +478,46 @@ impl Library {
         self.read_at_root(space, &head.body.root, path, out)
     }
 
+    /// Writes `len` bytes of a file (latest version) from `offset` (fewer at the end of the
+    /// file). Only the chunks that overlap the range are read; each one is checked on its own
+    /// (it must decrypt and match its hash), but not the file as a whole: a program that needs
+    /// the end of a large file (the index of a video) does not read all of it.
+    pub fn read_range(
+        &self,
+        space: &Space,
+        path: &str,
+        offset: u64,
+        len: u64,
+        out: &mut dyn Write,
+    ) -> Result<FileInfo, LibraryError> {
+        let head = self
+            .latest_verified(space)?
+            .ok_or_else(|| LibraryError::NotFound(path.to_string()))?;
+        let parsed = SpacePath::parse(path)?;
+        parsed.require_entry(path)?;
+        let record = match self.lookup(space, &head.body.root, parsed.components())? {
+            Node::File(r) => r,
+            Node::Dir(_) => return Err(LibraryError::NotAFile(path.to_string())),
+        };
+        let end = offset.saturating_add(len).min(record.size);
+        let mut at: u64 = 0;
+        for chunk in &record.chunks {
+            let next = at + u64::from(chunk.plain_len);
+            if next > offset && at < end {
+                let sealed = self.chunks.get(&chunk.id)?;
+                let plain = open_chunk(chunk, &sealed)?;
+                let from = offset.saturating_sub(at) as usize;
+                let to = (end.min(next) - at) as usize;
+                out.write_all(&plain[from..to])?;
+            }
+            at = next;
+            if at >= end {
+                break;
+            }
+        }
+        Ok(file_info(&record))
+    }
+
     /// Writes the content of a file as it was at a given version.
     pub fn read_file_at(
         &self,

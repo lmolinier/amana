@@ -473,6 +473,11 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             addView(ImageView(ctx).apply { id = 1; scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(-1, -1).apply { setMargins(ctx.dp(1), ctx.dp(1), ctx.dp(1), ctx.dp(1)) })
             addView(ImageView(ctx).apply { id = 2; setImageResource(R.drawable.ic_check); setColorFilter(ctx.col(R.color.accent_on)); setPadding(ctx.dp(3), ctx.dp(3), ctx.dp(3), ctx.dp(3)) },
                 FrameLayout.LayoutParams(ctx.dp(24), ctx.dp(24), Gravity.TOP or Gravity.END).apply { setMargins(0, ctx.dp(6), ctx.dp(6), 0) })
+            // Over the picture of a video: it is not a photo.
+            addView(ImageView(ctx).apply {
+                id = 4; setImageResource(R.drawable.ic_play); setColorFilter(0xFFFFFFFF.toInt())
+                background = ctx.shape(0x88000000.toInt(), 14, 0); setPadding(ctx.dp(4), ctx.dp(4), ctx.dp(4), ctx.dp(4)); visibility = View.GONE
+            }, FrameLayout.LayoutParams(ctx.dp(28), ctx.dp(28), Gravity.BOTTOM or Gravity.START).apply { setMargins(ctx.dp(6), 0, 0, ctx.dp(6)) })
             addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
                 if (v.layoutParams.height != v.width && v.width > 0) { v.layoutParams.height = v.width; v.requestLayout() }
             }
@@ -519,7 +524,14 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                     setColorFilter(if (on) ctx.col(R.color.accent_on) else 0)
                 }
                 v.alpha = if (on) 0.7f else 1f
-                v.setOnClickListener { if (inSelection) toggle(p) else Viewer(ctx, s, list(), item.index).show() }
+                v.findViewById<ImageView>(4).visibility = if (p.video) View.VISIBLE else View.GONE
+                v.setOnClickListener {
+                    when {
+                        inSelection -> toggle(p)
+                        p.video -> openWithSystem(ctx, s, p.path)
+                        else -> Viewer(ctx, s, list(), item.index).show()
+                    }
+                }
                 v.setOnLongClickListener { toggle(p); true }
             }
         }

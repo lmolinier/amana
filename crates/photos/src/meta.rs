@@ -28,6 +28,12 @@ pub struct Meta {
     /// Where it was taken: latitude, longitude in degrees.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gps: Option<(f64, f64)>,
+    /// A video (the thumbnail is one of its pictures).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub video: bool,
+    /// How long a video lasts, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
 }
 
 /// The EXIF orientation (1 to 8) and the description of the picture.

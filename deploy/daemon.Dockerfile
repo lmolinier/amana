@@ -6,7 +6,12 @@ COPY . .
 RUN cargo build --release --locked -p amana
 
 FROM debian:bookworm-slim
-RUN useradd --system --uid 10003 --no-create-home amana \
+# ffmpeg makes the thumbnails of videos, and of HEIC, AVIF and TIFF pictures when its version is
+# recent enough (see docs/plugins.md).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ffmpeg \
+ && rm -rf /var/lib/apt/lists/* \
+ && useradd --system --uid 10003 --no-create-home amana \
  && mkdir /data && chown amana /data
 COPY --from=build /src/target/release/amana /src/target/release/amanad /usr/local/bin/
 # The node's data, and its passphrase as a (Docker) secret: see deploy/daemon/compose.yaml.

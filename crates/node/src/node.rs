@@ -499,6 +499,25 @@ impl Node {
         Ok(file_summary(self.library.read_file(&space, path, out)?))
     }
 
+    /// `len` bytes of a file from `offset`, reading only the chunks that hold them (see
+    /// [`amana_library::Library::read_range`]).
+    pub fn read_range(
+        &self,
+        space: &str,
+        path: &str,
+        offset: u64,
+        len: u64,
+        out: &mut dyn Write,
+    ) -> Result<FileSummary, NodeError> {
+        let space = self.space(space)?;
+        if !space.is_owned_by(&self.identity.id()) {
+            self.refresh_space(&space);
+        }
+        Ok(file_summary(
+            self.library.read_range(&space, path, offset, len, out)?,
+        ))
+    }
+
     pub fn list(&self, space: &str, path: &str) -> Result<Vec<EntryDto>, NodeError> {
         let space = self.space(space)?;
         if !space.is_owned_by(&self.identity.id()) {

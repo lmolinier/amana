@@ -61,6 +61,7 @@ class Amana < Formula
       To run the daemon as a service (after an upgrade: brew services restart amana):
         1. put the node's passphrase in ~/.config/amana/passphrase (chmod 600)
         2. brew services start amana
+      Thumbnails of videos and of HEIC, AVIF and TIFF pictures need ffmpeg: brew install ffmpeg
       Options (relay, rendezvous...) go in ~/.config/amana/amanad.toml (data directory: AMANA_DATA_DIR)
       The daemon (amanad) keeps running the old version until you restart it.
     EOS

@@ -40,8 +40,13 @@ fun isReserved(path: String) = path.substringBefore('/') in setOf(THUMBNAILS, ".
 
 private val BACKUP_MONTH = Regex("(?:^|/)(\\d{4})/(\\d{2})/")
 
+/** The extensions of the videos the node makes thumbnails of (its own list is in `media.rs`). */
+private val VIDEO_EXTENSIONS = setOf("mp4", "m4v", "mov", "mkv", "webm", "avi", "3gp", "3g2", "mts", "m2ts", "mpg", "mpeg")
+
 data class Photo(val path: String, val size: Long, val modified: Long, val hash: String) {
     val name get() = path.substringAfterLast('/')
+    /** A video: shown with its picture, played by the system rather than looked at here. */
+    val video: Boolean = path.substringAfterLast('.', "").lowercase() in VIDEO_EXTENSIONS
     /** The hash as it is written in file names. Worked out once: the grid asks for it at each bind. */
     val stem: String = hash.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
 
@@ -250,4 +255,15 @@ object LocalThumbs {
         }
         return null
     }
+}
+
+/** Opens a file of a space in the app the system picks for it (a video player…), through the documents provider. */
+fun openWithSystem(ctx: MainActivity, space: String, path: String) {
+    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(path.substringAfterLast('.', "").lowercase()) ?: "*/*"
+    val uri = android.provider.DocumentsContract.buildDocumentUri(AmanaDocumentsProvider.AUTHORITY, "$space/$path")
+    ctx.toast(ctx.s(R.string.files_opening, path.substringAfterLast('/')))
+    runCatching {
+        ctx.startActivity(android.content.Intent.createChooser(
+            android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+    }.onFailure { ctx.toast(ctx.s(R.string.files_no_app)) }
 }

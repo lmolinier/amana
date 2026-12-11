@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { act, api, download, query, upload as putFile } from '../api.js';
-import { size } from '../format.js';
+import { clock, isVideo, size } from '../format.js';
 import { ask, askText, toast } from '../store.js';
 import Icon from '../components/Icon.vue';
 import Thumb from '../components/Thumb.vue';
@@ -26,6 +26,7 @@ let timer;
 
 const writable = computed(() => spaces.value.find((s) => s.name === space.value)?.owned);
 const urlOf = (p) => '/api/files/download?' + query({ space: space.value, path: p.path });
+const streamOf = (p) => '/api/files/stream?' + query({ space: space.value, path: p.path });
 const thumbOf = (hash) => '/api/photos/thumbnail?' + query({ space: space.value, hash });
 // When it was taken: the camera's date, else the file's.
 const dateOf = (p) => (p.meta?.taken ? new Date(p.meta.taken) : new Date((p.modified || 0) * 1000));
@@ -60,6 +61,7 @@ const facts = computed(() => {
     ['Taken', m.taken ? dateOf(p).toLocaleString() : null],
     ['Camera', m.camera], ['Lens', m.lens],
     ['Exposure', [m.exposure, m.aperture, m.focal_length, m.iso ? 'ISO ' + m.iso : null].filter(Boolean).join(' · ') || null],
+    ['Duration', isVideo(p.name, p.meta) ? clock(m.duration) : null],
     ['Size', m.width ? `${m.width} × ${m.height} · ${size(p.size)}` : size(p.size)],
     ['Place', m.gps ? `${m.gps[0].toFixed(5)}, ${m.gps[1].toFixed(5)}` : null],
     ['File', p.path],
@@ -201,6 +203,8 @@ async function show(i) {
   const mine = ++fullToken;
   if (full.value) URL.revokeObjectURL(full.value);
   full.value = '';
+  // A video is played where it is, in pieces, by the player: not fetched whole.
+  if (isVideo(list.value[i].name, list.value[i].meta)) return;
   try {
     const res = await fetch(urlOf(list.value[i]), { credentials: 'same-origin' });
     if (!res.ok) {
@@ -300,7 +304,9 @@ onBeforeUnmount(() => { token++; clearTimeout(timer); window.removeEventListener
       <div class="photos">
         <button v-for="p in g.items" :key="p.content_hash + p.path" class="photo" :class="{ sel: selected.has(p.content_hash) }" :title="p.name" @click="tileClick(p, $event)">
           <img v-if="p.thumbnail" :src="thumbOf(p.content_hash)" :alt="p.name" loading="lazy">
+          <span v-else-if="isVideo(p.name, p.meta)" class="ph"><Icon name="video" :size="32" /></span>
           <Thumb v-else :url="urlOf(p)" :alt="p.name" />
+          <span v-if="isVideo(p.name, p.meta)" class="clip"><Icon name="video" :size="14" /> {{ clock(p.meta?.duration) }}</span>
           <span class="tick" :class="{ on: selected.has(p.content_hash) }" title="Select" @click.stop="toggle(p)"><Icon name="check" :size="14" /></span>
         </button>
       </div>
@@ -308,7 +314,7 @@ onBeforeUnmount(() => { token++; clearTimeout(timer); window.removeEventListener
 
     <div v-if="loaded && !list.length" class="card empty">
       <h3>{{ album ? 'This album is empty' : 'No pictures here' }}</h3>
-      <div>{{ album ? 'Select pictures in the library and add them here.' : space ? 'Put JPEG, PNG, WebP or GIF files in this space (any folder) and they appear here.' : 'Create a space in Files first.' }}</div>
+      <div>{{ album ? 'Select pictures in the library and add them here.' : space ? 'Put pictures (JPEG, PNG, WebP, GIF, HEIC…) or videos in this space (any folder) and they appear here.' : 'Create a space in Files first.' }}</div>
     </div>
   </template>
 
@@ -339,7 +345,8 @@ onBeforeUnmount(() => { token++; clearTimeout(timer); window.removeEventListener
     <div class="lbody">
       <div class="stage" @mousedown.self="close">
         <button v-if="shown > 0" class="iconbtn nav prev" title="Previous" @click="show(shown - 1)"><Icon name="arrow-left" :size="26" /></button>
-        <img v-if="full" :src="full" :alt="current.name">
+        <video v-if="isVideo(current.name, current.meta)" :key="current.content_hash" :src="streamOf(current)" controls autoplay playsinline></video>
+        <img v-else-if="full" :src="full" :alt="current.name">
         <span v-else class="spin">Loading…</span>
         <button v-if="shown < list.length - 1" class="iconbtn nav next" title="Next" @click="show(shown + 1)"><Icon name="arrow-right" :size="26" /></button>
       </div>

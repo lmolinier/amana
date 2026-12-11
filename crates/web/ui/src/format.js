@@ -13,8 +13,8 @@ export const short = (id) => (id ? id.slice(0, 8) : '');
 export const joinPath = (dir, name) => (dir ? dir + '/' + name : name);
 
 const KINDS = {
-  image: 'png jpg jpeg gif webp svg heic avif bmp tiff',
-  video: 'mp4 mov mkv webm avi m4v',
+  image: 'png jpg jpeg gif webp svg heic heif hif avif bmp tif tiff',
+  video: 'mp4 mov mkv webm avi m4v 3gp 3g2 mts m2ts mpg mpeg',
   audio: 'mp3 wav flac ogg m4a aac opus',
   archive: 'zip tar gz tgz xz 7z rar bz2 zst',
   doc: 'pdf doc docx odt rtf txt md xls xlsx ods csv ppt pptx odp',
@@ -25,6 +25,18 @@ const KINDS = {
 export function kindOf(name) {
   const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
   return Object.keys(KINDS).find((k) => KINDS[k].split(' ').includes(ext)) || 'file';
+}
+
+// Is this a video? What the node knows of the file says so; else its extension does (a video the
+// node has not looked at yet).
+export const isVideo = (name, meta) => !!meta?.video || kindOf(name) === 'video';
+
+// A duration in seconds as `1:05` or `1:02:03`.
+export function clock(secs) {
+  if (secs == null) return '';
+  const h = Math.floor(secs / 3600), m = Math.floor((secs % 3600) / 60), s = Math.floor(secs % 60);
+  const two = (n) => String(n).padStart(2, '0');
+  return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 
 // A relative date: "just now", "3 h ago", "yesterday", then the date.

@@ -237,6 +237,111 @@ pub(crate) fn download_name(path: &str) -> String {
 const MAX_DOWNLOADS: usize = 4;
 static DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_DOWNLOADS);
 
+/// A video (or any file) to be played where it is, in pieces: the browser asks for the part it
+/// needs (`Range`), the end of the file for its index, then where the viewer jumps to, and the node
+/// reads only the chunks that hold it. Without ranges a browser would have to download the whole
+/// film before playing it, and some (Safari) refuse to play it at all.
+pub(crate) async fn stream(
+    ctx: Ctx,
+    headers: HeaderMap,
+    Query(t): Query<Target>,
+) -> Result<Response, ApiError> {
+    let node = ctx.node.clone();
+    let (space, path) = (t.space.clone(), t.path.clone());
+    let size = {
+        let node = node.clone();
+        let (space, path) = (space.clone(), path.clone());
+        on_thread(move || {
+            let (dir, name) = path.rsplit_once('/').unwrap_or(("", path.as_str()));
+            let entries = node.list_detailed(&space, dir)?;
+            Ok::<_, amana_node::NodeError>(
+                entries
+                    .into_iter()
+                    .find(|e| !e.is_dir && e.name == name)
+                    .and_then(|e| e.size),
+            )
+        })
+        .await?
+        .map_err(ApiError::from)?
+    }
+    .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "no such file"))?;
+    let asked = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let Some((start, len, partial)) = amana_node::media::byte_range(asked, size) else {
+        return Ok((
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            [(header::CONTENT_RANGE, format!("bytes */{size}"))],
+        )
+            .into_response());
+    };
+
+    let (tx, mut rx) = mpsc::channel::<Piece>(4);
+    let permit = DOWNLOADS
+        .acquire()
+        .await
+        .map_err(|_| ApiError::internal())?;
+    let name = path.clone();
+    std::thread::Builder::new()
+        .name("amana-web-stream".into())
+        .spawn(move || {
+            let _permit = permit;
+            let mut writer = BodyWriter(tx.clone());
+            if len > 0 {
+                if let Err(error) = node.read_range(&space, &path, start, len, &mut writer) {
+                    let _ = tx.blocking_send(Piece::Failed(error.into()));
+                }
+            }
+        })
+        .map_err(|e| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "unavailable",
+                e.to_string(),
+            )
+        })?;
+    let first = match rx.recv().await {
+        Some(Piece::Failed(error)) => return Err(error),
+        Some(Piece::Data(bytes)) => Some(bytes),
+        None => None,
+    };
+    let rest = futures_util::stream::unfold(rx, |mut rx| async move {
+        match rx.recv().await {
+            Some(Piece::Data(bytes)) => Some((Ok::<_, io::Error>(bytes), rx)),
+            Some(Piece::Failed(error)) => Some((Err(io::Error::other(error.message)), rx)),
+            None => None,
+        }
+    });
+    let head = futures_util::stream::iter(first.map(Ok::<_, io::Error>));
+    let mut response = (
+        if partial {
+            StatusCode::PARTIAL_CONTENT
+        } else {
+            StatusCode::OK
+        },
+        [
+            (
+                header::CONTENT_TYPE,
+                amana_node::media::video_type(&name).to_string(),
+            ),
+            (header::ACCEPT_RANGES, "bytes".to_string()),
+            (header::CONTENT_LENGTH, len.to_string()),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (header::CONTENT_DISPOSITION, "inline".to_string()),
+        ],
+        Body::from_stream(head.chain(rest)),
+    )
+        .into_response();
+    if partial {
+        response.headers_mut().insert(
+            header::CONTENT_RANGE,
+            format!("bytes {start}-{}/{size}", start + len - 1)
+                .parse()
+                .map_err(|_| ApiError::internal())?,
+        );
+    }
+    Ok(response)
+}
+
 pub(crate) async fn download(ctx: Ctx, Query(t): Query<Target>) -> Result<Response, ApiError> {
     let (tx, mut rx) = mpsc::channel::<Piece>(4);
     let node = ctx.node.clone();

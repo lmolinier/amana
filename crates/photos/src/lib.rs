@@ -15,7 +15,10 @@
 //! Spaces from before the sheets have a `.thumbnails/` folder with two files for each picture:
 //! they are moved into the sheets, and the folder is removed.
 
+mod external;
+mod gate;
 pub mod index;
+mod jpeg;
 mod meta;
 mod thumb;
 
@@ -40,6 +43,13 @@ pub const RESERVED_DIRS: [&str; 4] = [THUMBNAIL_DIR, sheets::DIR, index::DIR, ".
 /// Pictures larger than this are not decoded.
 const MAX_PICTURE_BYTES: u64 = 96 * 1024 * 1024;
 
+/// Is the file too big to be worth making a thumbnail of? A picture is read whole; a video is
+/// only read where a frame and the index are, whatever its length.
+fn too_big(name: &str, size: u64) -> bool {
+    amana_node::media::media_of(name) != Some(amana_node::media::Media::Video)
+        && size > MAX_PICTURE_BYTES
+}
+
 /// How many thumbnails are made at once. Each one holds a picture and its decoded image in memory,
 /// and every one reads and writes on the same disk: a few are enough to hide the waiting (on a
 /// network disk, each file costs several round trips), more only crowd a small machine.
@@ -48,12 +58,9 @@ const WORKERS: usize = 3;
 /// them, and what is made is not lost if the node stops.
 const BATCH: usize = 200;
 
-/// The extensions of the pictures that get a thumbnail.
-const EXTENSIONS: [&str; 6] = ["jpg", "jpeg", "png", "gif", "webp", "bmp"];
-
+/// Does this file get a thumbnail: a picture of any kind, or a video?
 pub fn is_picture(name: &str) -> bool {
-    name.rsplit_once('.')
-        .is_some_and(|(_, ext)| EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+    amana_node::media::is_media(name)
 }
 
 pub(crate) fn is_reserved(path: &str) -> bool {
@@ -166,6 +173,7 @@ struct Todo {
     hash: String,
     path: String,
     modified: u64,
+    size: u64,
 }
 
 /// A thumbnail to make, run by one of the pool's threads.
@@ -177,7 +185,13 @@ type Job = Box<dyn FnOnce() + Send>;
 /// is a few jobs for them, not a few new threads (each thread keeps a heap of its own).
 pub struct Thumbnailer {
     jobs: std::sync::mpsc::Sender<Job>,
+    /// The pictures (by content) a thumbnail could not be made of: not tried again until the
+    /// node restarts, rather than read and decoded again at every pass.
+    failed: Arc<std::sync::Mutex<BTreeSet<String>>>,
 }
+
+/// How many failures are remembered: more would be a library of broken files.
+const REMEMBERED_FAILURES: usize = 50_000;
 
 impl Thumbnailer {
     pub fn hook() -> Arc<dyn Hook> {
@@ -202,7 +216,10 @@ impl Thumbnailer {
                 tracing::warn!("thumbnail thread {n}: {e}");
             }
         }
-        Self { jobs }
+        Self {
+            jobs,
+            failed: Arc::default(),
+        }
     }
 
     /// Brings the thumbnails of one space in line with its pictures.
@@ -218,10 +235,11 @@ impl Thumbnailer {
         let todo: Vec<Todo> = pictures
             .into_iter()
             .filter(|(hash, _)| !have.contains(&stem(hash)))
-            .map(|(hash, (path, modified))| Todo {
+            .map(|(hash, (path, modified, size))| Todo {
                 hash,
                 path,
                 modified,
+                size,
             })
             .collect();
         self.make_all(node, space, todo);
@@ -247,7 +265,7 @@ impl Thumbnailer {
             for entry in entries {
                 if entry.is_dir
                     || !names.contains(entry.name.as_str())
-                    || entry.size.unwrap_or(0) > MAX_PICTURE_BYTES
+                    || too_big(&entry.name, entry.size.unwrap_or(0))
                 {
                     continue;
                 }
@@ -263,6 +281,7 @@ impl Thumbnailer {
                     hash,
                     path,
                     modified: entry.modified.unwrap_or(0),
+                    size: entry.size.unwrap_or(0),
                 });
             }
         }
@@ -277,6 +296,16 @@ impl Thumbnailer {
     /// Makes these thumbnails, newest pictures first, on the pool's threads, [`BATCH`] at a time,
     /// and writes each batch to the sheets before the next. One that fails is left for a later pass.
     fn make_all(&self, node: &Arc<Node>, space: &str, mut todo: Vec<Todo>) {
+        // What failed before is left alone, and so is what needs a program this node does not have.
+        {
+            let failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
+            todo.retain(|t| {
+                !failed.contains(&t.hash)
+                    && (external::available()
+                        || amana_node::media::media_of(&t.path)
+                            == Some(amana_node::media::Media::Picture))
+            });
+        }
         todo.sort_by(|a, b| b.modified.cmp(&a.modified).then(a.path.cmp(&b.path)));
         const KIND: &str = "thumbnails";
         if todo.is_empty() {
@@ -293,11 +322,20 @@ impl Thumbnailer {
             let mut sent = 0;
             for item in batch.iter().cloned() {
                 let (node, space, done) = (node.clone(), space.to_string(), done.clone());
+                let failed = self.failed.clone();
                 let job: Job = Box::new(move || {
                     let made = match make(&node, &space, &item) {
                         Ok(made) => Some(made),
                         Err(e) => {
-                            tracing::debug!("thumbnail of {}: {e}", item.path);
+                            tracing::debug!("thumbnail of {}: {}", item.path, e.why);
+                            if e.permanent {
+                                let mut failed =
+                                    failed.lock().unwrap_or_else(|e| e.into_inner());
+                                if failed.len() >= REMEMBERED_FAILURES {
+                                    failed.clear();
+                                }
+                                failed.insert(item.hash.clone());
+                            }
                             None
                         }
                     };
@@ -386,7 +424,7 @@ fn collect(
     node: &Node,
     space: &str,
     dir: &str,
-    out: &mut BTreeMap<String, (String, u64)>,
+    out: &mut BTreeMap<String, (String, u64, u64)>,
 ) -> Result<(), amana_node::NodeError> {
     for entry in node.list_detailed(space, dir)? {
         let path = if dir.is_empty() {
@@ -398,23 +436,50 @@ fn collect(
             if !is_reserved(&path) {
                 collect(node, space, &path, out)?;
             }
-        } else if is_picture(&entry.name) && entry.size.unwrap_or(0) <= MAX_PICTURE_BYTES {
+        } else if is_picture(&entry.name) && !too_big(&entry.name, entry.size.unwrap_or(0)) {
             if let Some(hash) = entry.content_hash {
-                out.entry(hash)
-                    .or_insert((path, entry.modified.unwrap_or(0)));
+                out.entry(hash).or_insert((
+                    path,
+                    entry.modified.unwrap_or(0),
+                    entry.size.unwrap_or(0),
+                ));
             }
         }
     }
     Ok(())
 }
 
-/// Reads a picture and makes its thumbnail and its description.
-fn make(node: &Node, space: &str, item: &Todo) -> Result<New, String> {
-    let mut bytes = Vec::new();
-    node.read_file(space, &item.path, &mut bytes)
-        .map_err(|e| e.to_string())?;
-    let (jpeg, meta) = thumb::generate(&bytes)?;
-    let json = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
+/// Why a thumbnail could not be made, and whether trying again could change that.
+struct Failure {
+    why: String,
+    /// The file is the problem (it cannot be decoded, it is too large): the same again next time.
+    /// Otherwise the disk or the network was (a read that failed): worth another try.
+    permanent: bool,
+}
+
+impl Failure {
+    fn of_file(why: impl ToString) -> Self {
+        Self {
+            why: why.to_string(),
+            permanent: true,
+        }
+    }
+
+    fn of_reading(why: impl ToString) -> Self {
+        Self {
+            why: why.to_string(),
+            permanent: false,
+        }
+    }
+}
+
+/// Reads a picture or a video and makes its thumbnail and its description.
+fn make(node: &Arc<Node>, space: &str, item: &Todo) -> Result<New, Failure> {
+    let (jpeg, meta) = match amana_node::media::media_of(&item.path) {
+        Some(amana_node::media::Media::Picture) | None => picture(node, space, item)?,
+        Some(media) => external::thumbnail(node, space, &item.path, item.size, media)?,
+    };
+    let json = serde_json::to_vec(&meta).map_err(Failure::of_file)?;
     Ok(New {
         month: sheets::month_of(meta.taken.as_deref(), item.modified),
         entry: Entry {
@@ -425,10 +490,25 @@ fn make(node: &Node, space: &str, item: &Todo) -> Result<New, String> {
     })
 }
 
+/// A picture the node decodes itself: the start of the file tells what that will take, the memory
+/// is waited for, then the file is read and decoded.
+fn picture(node: &Node, space: &str, item: &Todo) -> Result<(Vec<u8>, Meta), Failure> {
+    let mut prefix = Vec::new();
+    node.read_range(space, &item.path, 0, thumb::PREFIX as u64, &mut prefix)
+        .map_err(Failure::of_reading)?;
+    let plan = thumb::plan(&prefix, item.size).map_err(Failure::of_file)?;
+    drop(prefix);
+    let _memory = gate::shared().acquire(plan.cost);
+    let mut bytes = Vec::with_capacity(usize::try_from(item.size).unwrap_or(0));
+    node.read_file(space, &item.path, &mut bytes)
+        .map_err(Failure::of_reading)?;
+    thumb::generate(&bytes, &plan).map_err(Failure::of_file)
+}
+
 /// Moves the thumbnails of a space from before the sheets (`.thumbnails/`, two files for each
 /// picture) into them, newest first, and removes the folder. The ones of pictures that are gone
 /// are left behind; the ones that cannot be read are made again by the next pass.
-fn migrate(node: &Node, space: &str, pictures: &BTreeMap<String, (String, u64)>) {
+fn migrate(node: &Node, space: &str, pictures: &BTreeMap<String, (String, u64, u64)>) {
     let Ok(listed) = node.list_detailed(space, THUMBNAIL_DIR) else {
         return;
     };
@@ -451,7 +531,7 @@ fn migrate(node: &Node, space: &str, pictures: &BTreeMap<String, (String, u64)>)
     let have = sheets::present(node, space);
     let mut todo: Vec<(String, String, u64)> = pictures
         .iter()
-        .filter_map(|(hash, (_, modified))| {
+        .filter_map(|(hash, (_, modified, _))| {
             let stem = stem(hash);
             let at = files.get(&stem)?;
             (!have.contains(&stem)).then(|| (stem, at.clone(), *modified))

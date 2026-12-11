@@ -108,12 +108,25 @@ Rules:
 
 A plugin written in shell fits in a few lines: see `crates/plugins/tests/plugins.rs`.
 
-## Thumbnails of pictures (built in)
+## Thumbnails of pictures and videos (built in)
 
-Each space the daemon owns gets a hidden folder `.thumbnails/` with, for every picture (JPEG, PNG,
-GIF, WebP, BMP), a thumbnail `<content hash>.jpg` and its description `<content hash>.json`
-(date taken, camera, lens, exposure, size, GPS, from the EXIF data). They are made when a picture
-is added and removed when it goes. They live in the space, so they are encrypted and replicated
-like the rest, and every device and reader of the space has them. `--no-thumbnails` turns this
-off. The photo gallery of the web interface is built on them, and keeps its albums the same way, in
-`.albums/`.
+Each space the daemon owns gets, for every picture and video, a thumbnail (a small JPEG) and a
+description (date taken, camera, lens, exposure, size, GPS, from the EXIF data; for a video its
+duration, date and place). They are kept together, a month at a time, in hidden *sheets*
+(`.sheets/<year>/<month>.sheet`), made when a file is added and removed when it goes. They live in
+the space, so they are encrypted and replicated like the rest, and every device and reader of the
+space has them. `--no-thumbnails` turns this off. The photo gallery of the web interface and of the
+Android app is built on them; the web interface keeps its albums in `.albums/`.
+
+- **JPEG, PNG, GIF, WebP, BMP** are decoded by the daemon itself. A JPEG is decoded straight to a
+  fraction of its size, so a 100-megapixel photo does not need more memory than a small one. What
+  decoding may use at once is limited (96 MB by default, `AMANA_THUMBNAIL_MEMORY_MB` changes it):
+  pictures wait for their turn, and one that is too large to decode is left without a thumbnail.
+- **Videos** (MP4, MOV, MKV, WebM, AVI, 3GP…), **HEIC/HEIF, AVIF and TIFF** need `ffmpeg`, found in
+  the `PATH` or named by `AMANA_FFMPEG` (with `ffprobe` next to it, for the description of videos).
+  A recent version is needed for HEIC (tested with 9.1). Without it, the daemon says so in its log
+  and these files have no thumbnail; everything else works. `ffmpeg` runs as a separate program,
+  stopped if it takes more than 90 seconds or 640 MB, and reads the original through a local
+  address that serves only that file, in pieces: for a video only its first seconds and its index
+  are read, not the whole film.
+- A picture that fails (corrupt, unsupported) is not tried again until the daemon restarts.

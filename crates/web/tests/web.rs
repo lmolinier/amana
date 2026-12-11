@@ -137,6 +137,28 @@ impl Client {
         (status, body)
     }
 
+    /// A GET with a `Range` header: the status, the `Content-Range` it answers, the bytes.
+    fn get_range(&self, path: &str, range: &str) -> (u16, Option<String>, Vec<u8>) {
+        let mut request = ureq::http::Request::builder()
+            .method("GET")
+            .uri(format!("{}{path}", self.base))
+            .header("Range", range);
+        if let Some(cookie) = &self.cookie {
+            request = request.header("Cookie", cookie);
+        }
+        let mut response = self.agent.run(request.body(Vec::new()).unwrap()).unwrap();
+        let status = response.status().as_u16();
+        let content_range = response
+            .headers()
+            .get("content-range")
+            .map(|v| v.to_str().unwrap().to_string());
+        (
+            status,
+            content_range,
+            response.body_mut().read_to_vec().unwrap(),
+        )
+    }
+
     fn call(&self, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
         let (status, bytes) = self.send(
             method,
@@ -446,6 +468,46 @@ fn files_can_be_created_uploaded_moved_downloaded_and_deleted() {
         Some(json!({"space": "docs", "path": "empty"})),
     );
     assert_eq!(status, 409, "{error}");
+}
+
+#[test]
+fn a_video_is_played_in_pieces_by_ranges() {
+    let daemon = Daemon::start();
+    let mut client = daemon.client();
+    assert_eq!(client.login("admin", PASS), 200);
+    client.call("POST", "/api/spaces", Some(json!({"name": "films"})));
+    // Bigger than a chunk, so that a range crosses chunks.
+    let film: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+    let (status, _) = client.send(
+        "PUT",
+        "/api/files/upload?space=films&path=trip/clip.mp4",
+        Some(film.clone()),
+        false,
+        true,
+    );
+    assert_eq!(status, 200);
+    let url = "/api/files/stream?space=films&path=trip/clip.mp4";
+
+    let (status, whole) = client.send("GET", url, None, false, false);
+    assert_eq!((status, whole), (200, film.clone()));
+
+    // The middle, across chunks.
+    let (status, range, bytes) = client.get_range(url, "bytes=1000000-2500000");
+    assert_eq!(status, 206);
+    assert_eq!(range.as_deref(), Some("bytes 1000000-2500000/3000000"));
+    assert_eq!(bytes, film[1_000_000..=2_500_000]);
+    // The end, as a player looks for the index of a film.
+    let (status, range, bytes) = client.get_range(url, "bytes=-1000");
+    assert_eq!(status, 206);
+    assert_eq!(range.as_deref(), Some("bytes 2999000-2999999/3000000"));
+    assert_eq!(bytes, film[2_999_000..]);
+    // Beyond the file.
+    let (status, range, _) = client.get_range(url, "bytes=3000000-");
+    assert_eq!(status, 416);
+    assert_eq!(range.as_deref(), Some("bytes */3000000"));
+    // Not a file.
+    let (status, _, _) = client.get_range("/api/files/stream?space=films&path=trip/none.mp4", "bytes=0-1");
+    assert_eq!(status, 404);
 }
 
 #[test]

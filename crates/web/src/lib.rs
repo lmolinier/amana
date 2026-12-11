@@ -204,6 +204,7 @@ fn router(app: Shared) -> Router {
         .route("/api/files/mv", post(mv))
         .route("/api/files/upload", put(upload))
         .route("/api/files/download", get(download))
+        .route("/api/files/stream", get(stream))
         .route("/api/photos", get(photos))
         .route("/api/photos/thumbnail", get(photo_thumbnail))
         .route("/api/files/history", get(history))
@@ -285,7 +286,7 @@ async fn index() -> Response {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
             "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
-             img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
+             img-src 'self' data: blob:; media-src 'self'; font-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
         ),
     );
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));

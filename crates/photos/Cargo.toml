@@ -7,8 +7,11 @@ rust-version.workspace = true
 description = "Thumbnails and metadata of the pictures of a space, kept up to date by a node hook"
 
 [dependencies]
+amana-crypto = { version = "0.9.0", path = "../crypto" }
 amana-node = { version = "0.9.0", path = "../node" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
+jpeg-decoder = { version = "0.3", default-features = false }
+jpeg-encoder = "0.7"
 kamadak-exif = "0.6"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

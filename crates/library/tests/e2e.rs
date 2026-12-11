@@ -77,6 +77,34 @@ fn add_then_read_roundtrip_across_many_chunks() {
 }
 
 #[test]
+fn a_range_of_a_file_reads_only_the_chunks_it_needs() {
+    let w = world();
+    let alice = person();
+    let space = Space::create(&alice);
+    let content = data(300_000, 7);
+    w.library
+        .add_file(&space, &alice, "film.mp4", content.as_slice())
+        .unwrap();
+    let range = |offset: u64, len: u64| {
+        let mut out = Vec::new();
+        w.library
+            .read_range(&space, "film.mp4", offset, len, &mut out)
+            .unwrap();
+        out
+    };
+    // The start, the middle across chunks, the end, and more than there is.
+    assert_eq!(range(0, 10), content[..10]);
+    assert_eq!(range(100_000, 50_000), content[100_000..150_000]);
+    assert_eq!(range(299_990, 1000), content[299_990..]);
+    assert_eq!(range(300_000, 10), Vec::<u8>::new());
+    assert_eq!(range(0, 0), Vec::<u8>::new());
+    assert_eq!(range(0, u64::MAX), content, "an overlong length stops at the end");
+    // A file that is not there.
+    let mut sink = Vec::new();
+    assert!(w.library.read_range(&space, "none.mp4", 0, 1, &mut sink).is_err());
+}
+
+#[test]
 fn empty_and_tiny_files() {
     let w = world();
     let alice = person();
