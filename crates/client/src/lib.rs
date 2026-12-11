@@ -184,6 +184,15 @@ impl Client {
         }
     }
 
+    /// The device changed network (Wi-Fi to mobile data, or the reverse). Its addresses are looked
+    /// at again, and the connection with the node, which went through the network that is gone, is
+    /// dropped: the next call makes it again, over the one that is there now.
+    pub fn network_changed(&self) {
+        self.runtime.block_on(self.network.network_changed());
+        *self.control.locked() = None;
+        *self.session.locked() = None;
+    }
+
     /// The paths of the current connection, empty before the first call.
     pub fn paths(&self) -> Vec<PathInfo> {
         self.control

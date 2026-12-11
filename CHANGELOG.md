@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.11 — 2026-12-11
+
 #### Added
 
 - **Thumbnails of videos, and of HEIC, AVIF and TIFF pictures.** They are made by `ffmpeg` (found
@@ -18,6 +20,8 @@
 
 #### Fixed
 
+- Android: going from the private network to mobile data (or back) no longer leaves the node out of reach: the app tells the connection about the change, which looks at its addresses again and reconnects over the new network.
+- Android: a backup pass cut short by the system (time limit of a background job, network or Wi-Fi lost) goes on a minute later instead of waiting for the next scheduled pass; the pass of new photos no longer replaces the one the system would have put back in the queue.
 - **A large picture no longer takes the daemon over its memory limit.** A JPEG is decoded straight
   to a fraction of its size (a 12 MP photo takes 11 MB instead of 58, a 108 MP one 38 MB instead of
   392, and half the time), and what the decoders may use at once is limited (96 MB, or

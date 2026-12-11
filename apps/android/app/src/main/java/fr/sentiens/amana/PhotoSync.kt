@@ -131,6 +131,7 @@ object PhotoSync {
     private fun periodic(a: String) = "amana-photos-periodic-$a"
     private fun onNew(a: String) = "amana-photos-on-new-$a"
     private fun resumeName(a: String) = "amana-photos-resume-$a"
+    private fun carryOnName(a: String) = "amana-photos-carry-on-$a"
     private fun tag(a: String) = "amana-photos-$a"
 
     /** What the backup cannot work without. */
@@ -200,7 +201,7 @@ object PhotoSync {
         val wm = WorkManager.getInstance(c)
         val s = PhotoSettings(c, account)
         if (!s.enabled) {
-            wm.cancelUniqueWork(periodic(account)); wm.cancelUniqueWork(onNew(account)); return
+            wm.cancelUniqueWork(periodic(account)); wm.cancelUniqueWork(onNew(account)); wm.cancelUniqueWork(carryOnName(account)); return
         }
         wm.enqueueUniquePeriodicWork(
             periodic(account), ExistingPeriodicWorkPolicy.UPDATE,
@@ -253,6 +254,25 @@ object PhotoSync {
             OneTimeWorkRequestBuilder<PhotoWorker>()
                 .addTag(tag(account))
                 .setInitialDelay(millis + 1000, TimeUnit.MILLISECONDS)
+                .setConstraints(constraints(s)).setInputData(trigger(SCHEDULED, account)).build(),
+        )
+    }
+
+    /**
+     * A pass the system cut short (the time an ordinary job may run, the limit of a foreground
+     * service, the network or the Wi-Fi gone) goes on in a minute, as soon as the conditions are
+     * back. Without it the rest of a large backup would wait for the next scheduled pass, which
+     * is cut short in turn; and the work of new photos, which is armed again at the end of every
+     * pass, would replace the pass the system would have put back in the queue.
+     */
+    internal fun carryOn(c: Context, account: String) {
+        val s = PhotoSettings(c, account)
+        WorkManager.getInstance(c).enqueueUniqueWork(
+            carryOnName(account), ExistingWorkPolicy.REPLACE,
+            OneTimeWorkRequestBuilder<PhotoWorker>()
+                .addTag(tag(account))
+                .setInitialDelay(1, TimeUnit.MINUTES)
+                .setBackoffCriteria(androidx.work.BackoffPolicy.LINEAR, 1, TimeUnit.MINUTES)
                 .setConstraints(constraints(s)).setInputData(trigger(SCHEDULED, account)).build(),
         )
     }
@@ -606,11 +626,16 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             failed(message)
             settings.last = PhotoSettings.Last(System.currentTimeMillis(), outcome, message, uploaded); Result.retry()
         } finally {
+            // Read before the work of new photos is armed again: that replaces this very work when it
+            // is the one running, which stops it.
+            val cut = isStopped
             RUNNING.remove(account)
             record(outcome, message)
             SyncProgress.update(account, null)
             // The content trigger is single-shot: arm it again.
             if (settings.enabled) PhotoSync.watchForNewMedia(context, account)
+            // Cut short by the system, not by the user: the rest is done soon.
+            if (settings.enabled && !settings.paused && cut) PhotoSync.carryOn(context, account)
         }
     }
 

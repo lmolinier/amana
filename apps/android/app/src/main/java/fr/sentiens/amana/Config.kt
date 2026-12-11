@@ -170,6 +170,7 @@ object Config {
         val relay = loadRelay(c, a)
         val client = DeviceKeys.use(c, a) { AmanaClient.connectUnlocking(a.ticket, it, relay, secret) }
         learnRelay(c, a, client)
+        NetworkWatch.track(c, client)
         return client
     }
 

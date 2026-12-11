@@ -542,6 +542,11 @@ impl AmanaClient {
         Ok(self.inner.logout()?)
     }
 
+    /// The phone changed network (Wi-Fi, mobile data): the connection is made again over the new one.
+    pub fn network_changed(&self) {
+        self.inner.network_changed()
+    }
+
     /// The paths of the connection with the node: the selected one is in use (a direct address,
     /// or the relay).
     pub fn paths(&self) -> Vec<PathReport> {

@@ -387,6 +387,13 @@ impl Network {
         self.inner.sessions.list()
     }
 
+    /// Tells the network that the device changed network (Wi-Fi to mobile data, or the reverse):
+    /// the addresses are looked at again and the relay connection is made again if it broke.
+    /// Android does not let native code watch for it, so the app says it.
+    pub async fn network_changed(&self) {
+        self.inner.endpoint.network_change().await;
+    }
+
     /// State of the connection to each relay this node uses.
     pub fn relay_status(&self) -> Vec<crate::RelayState> {
         use iroh::Watcher;
