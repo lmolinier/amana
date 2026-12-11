@@ -329,8 +329,7 @@ impl Thumbnailer {
                         Err(e) => {
                             tracing::debug!("thumbnail of {}: {}", item.path, e.why);
                             if e.permanent {
-                                let mut failed =
-                                    failed.lock().unwrap_or_else(|e| e.into_inner());
+                                let mut failed = failed.lock().unwrap_or_else(|e| e.into_inner());
                                 if failed.len() >= REMEMBERED_FAILURES {
                                     failed.clear();
                                 }

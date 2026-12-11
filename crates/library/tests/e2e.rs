@@ -98,10 +98,17 @@ fn a_range_of_a_file_reads_only_the_chunks_it_needs() {
     assert_eq!(range(299_990, 1000), content[299_990..]);
     assert_eq!(range(300_000, 10), Vec::<u8>::new());
     assert_eq!(range(0, 0), Vec::<u8>::new());
-    assert_eq!(range(0, u64::MAX), content, "an overlong length stops at the end");
+    assert_eq!(
+        range(0, u64::MAX),
+        content,
+        "an overlong length stops at the end"
+    );
     // A file that is not there.
     let mut sink = Vec::new();
-    assert!(w.library.read_range(&space, "none.mp4", 0, 1, &mut sink).is_err());
+    assert!(w
+        .library
+        .read_range(&space, "none.mp4", 0, 1, &mut sink)
+        .is_err());
 }
 
 #[test]

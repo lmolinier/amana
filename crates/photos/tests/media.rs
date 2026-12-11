@@ -58,9 +58,16 @@ fn video(path: &Path) {
     let plain = path.with_file_name("plain.mp4");
     let status = Command::new("ffmpeg")
         .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y"])
-        .args(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=3"])
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=640x360:rate=25:duration=3",
+        ])
         .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=3"])
-        .args(["-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "25", "-c:a", "aac"])
+        .args([
+            "-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-g", "25", "-c:a", "aac",
+        ])
         .args(["-metadata", "creation_time=2024-07-14T13:03:22Z"])
         .args(["-metadata", "location=+48.8583+002.2945/"])
         .arg(&plain)
@@ -90,12 +97,19 @@ fn a_video_gets_a_thumbnail_a_duration_a_date_and_a_place() {
     let file = dir.path().join("clip.mp4");
     video(&file);
     let summary = node
-        .add_file("films", "trip/clip.mp4", std::fs::File::open(&file).unwrap())
+        .add_file(
+            "films",
+            "trip/clip.mp4",
+            std::fs::File::open(&file).unwrap(),
+        )
         .unwrap();
-    wait_for("video thumbnail", || has(&node, "films", &summary.content_hash));
+    wait_for("video thumbnail", || {
+        has(&node, "films", &summary.content_hash)
+    });
 
-    let thumb = image::load_from_memory(&read_thumbnail(&node, "films", &summary.content_hash).unwrap())
-        .unwrap();
+    let thumb =
+        image::load_from_memory(&read_thumbnail(&node, "films", &summary.content_hash).unwrap())
+            .unwrap();
     // 640x360 turned on its side is 360x640: it fits 256 on its longest side, upright.
     assert_eq!((thumb.width(), thumb.height()), (144, 256));
 
@@ -132,9 +146,10 @@ fn heic_and_avif_pictures_get_thumbnails() {
             eprintln!("{name}: this ffmpeg does not read it: skipped");
             continue;
         }
-        let thumb =
-            image::load_from_memory(&read_thumbnail(&node, "phone", &summary.content_hash).unwrap())
-                .unwrap();
+        let thumb = image::load_from_memory(
+            &read_thumbnail(&node, "phone", &summary.content_hash).unwrap(),
+        )
+        .unwrap();
         assert_eq!((thumb.width(), thumb.height()), (256, 192), "{name}");
     }
 }
@@ -154,7 +169,9 @@ fn a_broken_picture_is_left_alone_and_the_others_are_still_made() {
         out
     };
     let summary = node.add_file("mixed", "good.png", good.as_slice()).unwrap();
-    wait_for("good thumbnail", || has(&node, "mixed", &summary.content_hash));
+    wait_for("good thumbnail", || {
+        has(&node, "mixed", &summary.content_hash)
+    });
     let photos = list_photos(&node, "mixed").unwrap();
     let broken = photos.iter().find(|p| p.name == "broken.jpg").unwrap();
     assert!(!broken.thumbnail);

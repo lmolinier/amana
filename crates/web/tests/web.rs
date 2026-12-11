@@ -506,7 +506,10 @@ fn a_video_is_played_in_pieces_by_ranges() {
     assert_eq!(status, 416);
     assert_eq!(range.as_deref(), Some("bytes */3000000"));
     // Not a file.
-    let (status, _, _) = client.get_range("/api/files/stream?space=films&path=trip/none.mp4", "bytes=0-1");
+    let (status, _, _) = client.get_range(
+        "/api/files/stream?space=films&path=trip/none.mp4",
+        "bytes=0-1",
+    );
     assert_eq!(status, 404);
 }
 

@@ -80,8 +80,15 @@ fn locate() -> Option<Tools> {
     if !runs {
         return None;
     }
-    let sibling = ffmpeg.with_file_name(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" });
-    let ffprobe = sibling.is_file().then_some(sibling).or_else(|| in_path("ffprobe"));
+    let sibling = ffmpeg.with_file_name(if cfg!(windows) {
+        "ffprobe.exe"
+    } else {
+        "ffprobe"
+    });
+    let ffprobe = sibling
+        .is_file()
+        .then_some(sibling)
+        .or_else(|| in_path("ffprobe"));
     Some(Tools { ffmpeg, ffprobe })
 }
 
@@ -139,7 +146,10 @@ pub(crate) fn thumbnail(
         description.height = image.height();
     }
     description.video = video;
-    Ok((thumb::finish(image, 1).map_err(Failure::of_file)?, description))
+    Ok((
+        thumb::finish(image, 1).map_err(Failure::of_file)?,
+        description,
+    ))
 }
 
 /// One picture from `url`: `filter_flag` is how the scaling is given (`-vf`, or `-filter_complex`
@@ -151,12 +161,18 @@ fn frame(
     filter_flag: &str,
 ) -> Result<image::DynamicImage, String> {
     let side = thumb::SIDE;
-    let scale = format!(
-        "scale=w='min({side},iw)':h='min({side},ih)':force_original_aspect_ratio=decrease"
-    );
+    let scale =
+        format!("scale=w='min({side},iw)':h='min({side},ih)':force_original_aspect_ratio=decrease");
     let mut command = gentle(&tools.ffmpeg);
     command
-        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1"])
+        .args([
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-threads",
+            "1",
+        ])
         // Only what the server gives: no other file, no other address.
         .args(["-protocol_whitelist", "http,tcp"])
         .args(input)
@@ -176,7 +192,13 @@ fn probe(tools: &Tools, url: &str) -> Result<Meta, String> {
     let mut command = gentle(ffprobe);
     command
         .args(["-v", "error", "-protocol_whitelist", "http,tcp"])
-        .args(["-print_format", "json", "-show_format", "-show_streams", url]);
+        .args([
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            url,
+        ]);
     let json = run(command)?;
     parse_probe(&String::from_utf8_lossy(&json))
 }
@@ -374,7 +396,12 @@ impl Server {
         // The extension helps the program recognise the format: letters and digits only.
         let extension: String = path
             .rsplit_once('.')
-            .map(|(_, e)| e.chars().filter(char::is_ascii_alphanumeric).take(8).collect())
+            .map(|(_, e)| {
+                e.chars()
+                    .filter(char::is_ascii_alphanumeric)
+                    .take(8)
+                    .collect()
+            })
             .unwrap_or_default();
         let stop = Arc::new(AtomicBool::new(false));
         let original = Arc::new(Original {
@@ -413,7 +440,10 @@ impl Server {
     }
 
     fn url(&self) -> String {
-        format!("http://127.0.0.1:{}/{}.{}", self.port, self.token, self.extension)
+        format!(
+            "http://127.0.0.1:{}/{}.{}",
+            self.port, self.token, self.extension
+        )
     }
 }
 
@@ -448,10 +478,14 @@ fn answer(mut stream: TcpStream, original: &Original, expected: &str) -> std::io
         }
     }
     if target != expected {
-        return stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return stream.write_all(
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
     }
     if method != "GET" && method != "HEAD" {
-        return stream.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return stream.write_all(
+            b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
     }
     let size = original.size;
     let Some((start, len, partial)) = amana_node::media::byte_range(range.as_deref(), size) else {
@@ -503,7 +537,11 @@ mod tests {
             "location": "+48.8583+002.2945+035.000/"}}
         }"#;
         let meta = parse_probe(json).unwrap();
-        assert_eq!((meta.width, meta.height), (1080, 1920), "turned on its side");
+        assert_eq!(
+            (meta.width, meta.height),
+            (1080, 1920),
+            "turned on its side"
+        );
         assert_eq!(meta.duration, Some(13));
         assert_eq!(meta.taken.as_deref(), Some("2024-07-14T13:03:22"));
         assert_eq!(meta.gps, Some((48.8583, 2.2945)));
@@ -511,16 +549,24 @@ mod tests {
 
     #[test]
     fn a_video_without_tags_has_only_its_size() {
-        let meta =
-            parse_probe(r#"{"streams":[{"codec_type":"video","width":640,"height":360}],"format":{}}"#)
-                .unwrap();
-        assert_eq!((meta.width, meta.height, meta.taken, meta.gps), (640, 360, None, None));
+        let meta = parse_probe(
+            r#"{"streams":[{"codec_type":"video","width":640,"height":360}],"format":{}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (meta.width, meta.height, meta.taken, meta.gps),
+            (640, 360, None, None)
+        );
     }
 
     #[test]
     fn places_are_read_with_their_signs() {
         assert_eq!(iso6709("-33.8688+151.2093/"), Some((-33.8688, 151.2093)));
-        assert_eq!(iso6709("+00.0000+000.0000/"), None, "nowhere is not a place");
+        assert_eq!(
+            iso6709("+00.0000+000.0000/"),
+            None,
+            "nowhere is not a place"
+        );
         assert_eq!(iso6709("+95.0+010.0/"), None);
         assert_eq!(iso6709("nonsense"), None);
     }

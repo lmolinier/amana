@@ -156,8 +156,7 @@ pub fn shrink_jpeg(jpeg: &[u8], side: u32) -> Option<Vec<u8>> {
     }
     let small = image.resize(side, side, FilterType::Triangle).to_rgb8();
     let mut out = Vec::new();
-    let mut encoder =
-        jpeg_encoder::Encoder::new(&mut out, if side <= 48 { 45 } else { 72 });
+    let mut encoder = jpeg_encoder::Encoder::new(&mut out, if side <= 48 { 45 } else { 72 });
     // The colours at half the resolution, as the thumbnails are made.
     encoder.set_sampling_factor(jpeg_encoder::SamplingFactor::F_2_2);
     encoder

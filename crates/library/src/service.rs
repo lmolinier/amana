@@ -222,7 +222,11 @@ impl ReachableIndex {
 
     /// The chunks found after the first `offset`.
     pub fn chunks_from(&self, offset: usize) -> Vec<ChunkId> {
-        self.chunks.as_slice().get(offset..).unwrap_or_default().to_vec()
+        self.chunks
+            .as_slice()
+            .get(offset..)
+            .unwrap_or_default()
+            .to_vec()
     }
 
     pub fn len(&self) -> usize {

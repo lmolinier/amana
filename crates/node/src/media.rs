@@ -61,7 +61,11 @@ pub fn byte_range(header: Option<&str>, size: u64) -> Option<(u64, u64, bool)> {
 
 /// The type a video is served as, from its name.
 pub fn video_type(name: &str) -> &'static str {
-    match name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).as_deref() {
+    match name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .as_deref()
+    {
         Some("mp4" | "m4v") => "video/mp4",
         Some("mov") => "video/quicktime",
         Some("webm") => "video/webm",
@@ -93,8 +97,14 @@ mod tests {
     fn a_range_is_read_in_all_its_forms() {
         assert_eq!(byte_range(None, 1000), Some((0, 1000, false)));
         assert_eq!(byte_range(Some("bytes=0-"), 1000), Some((0, 1000, true)));
-        assert_eq!(byte_range(Some("bytes=100-199"), 1000), Some((100, 100, true)));
-        assert_eq!(byte_range(Some("bytes=900-5000"), 1000), Some((900, 100, true)));
+        assert_eq!(
+            byte_range(Some("bytes=100-199"), 1000),
+            Some((100, 100, true))
+        );
+        assert_eq!(
+            byte_range(Some("bytes=900-5000"), 1000),
+            Some((900, 100, true))
+        );
         assert_eq!(byte_range(Some("bytes=-100"), 1000), Some((900, 100, true)));
         assert_eq!(byte_range(Some("bytes=1000-"), 1000), None);
         assert_eq!(byte_range(Some("bytes=5-2"), 1000), None);

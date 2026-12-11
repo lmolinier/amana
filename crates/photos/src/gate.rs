@@ -108,7 +108,10 @@ mod tests {
             })
         };
         std::thread::sleep(Duration::from_millis(50));
-        assert!(!other.is_finished(), "nothing runs next to a job over the budget");
+        assert!(
+            !other.is_finished(),
+            "nothing runs next to a job over the budget"
+        );
         drop(big);
         other.join().unwrap();
     }

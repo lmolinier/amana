@@ -165,7 +165,10 @@ pub(crate) fn finish(image: DynamicImage, orientation: u32) -> Result<Vec<u8>, S
     } else {
         image
     };
-    if let Some(o) = u8::try_from(orientation).ok().and_then(Orientation::from_exif) {
+    if let Some(o) = u8::try_from(orientation)
+        .ok()
+        .and_then(Orientation::from_exif)
+    {
         small.apply_orientation(o);
     }
     jpeg::encode(&small.to_rgb8(), QUALITY)
