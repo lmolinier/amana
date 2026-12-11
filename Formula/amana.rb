@@ -2,24 +2,24 @@
 class Amana < Formula
   desc "Self-hosted, end-to-end encrypted file store shared by a community"
   homepage "https://github.com/lmolinier/amana"
-  version "0.9.10"
+  version "0.9.11"
   license "AGPL-3.0-or-later"
 
   on_macos do
     on_arm do
-      url "https://github.com/lmolinier/amana/releases/download/v0.9.10/amana-v0.9.10-aarch64-apple-darwin.tar.gz"
-      sha256 "f6d7e6096e7d6531fe84d966718096cb3a5301230d2a54ad877a496982b50b99"
+      url "https://github.com/lmolinier/amana/releases/download/v0.9.11/amana-v0.9.11-aarch64-apple-darwin.tar.gz"
+      sha256 "59a933ce2723238ad8c38e33d88d836277a00683615dadd650276fed4d7def74"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/lmolinier/amana/releases/download/v0.9.10/amana-v0.9.10-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "c9abb90f2eb1208b51df38f1617a828c43f8aed56d358203e3e8a41287adc33b"
+      url "https://github.com/lmolinier/amana/releases/download/v0.9.11/amana-v0.9.11-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "92afadb3920893bbe35efb8378fe4548d17f508ea683290bf947b6f3f0ce69a3"
     end
     on_intel do
-      url "https://github.com/lmolinier/amana/releases/download/v0.9.10/amana-v0.9.10-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "439782487c954ef771491eca1b4418a6e20ab955c0fbc8e1a17063b7e493cd4a"
+      url "https://github.com/lmolinier/amana/releases/download/v0.9.11/amana-v0.9.11-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "ce9b3227234d4b2f6e7a0dee36f82531c5fc138987b143b8129dbef1127d9be0"
     end
   end
 
@@ -45,6 +45,7 @@ class Amana < Formula
       To run the daemon as a service (after an upgrade: brew services restart amana):
         1. put the node's passphrase in ~/.config/amana/passphrase (chmod 600)
         2. brew services start amana
+      Thumbnails of videos and of HEIC, AVIF and TIFF pictures need ffmpeg: brew install ffmpeg
       Options (relay, rendezvous...) go in ~/.config/amana/amanad.toml (data directory: AMANA_DATA_DIR)
       The daemon (amanad) keeps running the old version until you restart it.
     EOS
