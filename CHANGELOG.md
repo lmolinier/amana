@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.9.13 — 2026-12-11
+
 #### Fixed
 
 - **Deleting a space no longer lists the chunks of every other space.** To keep what another space still uses, the deletion built the full list of that space's chunks (millions of identifiers for a large one); on a small machine it took the daemon over its memory limit, and the system killed it. The chunks are now struck off as the folders are read.
