@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+#### Fixed
+
+- Android: on a change of network, the connections under way are closed, so an upload or a download fails at once and is retried over the new network, instead of waiting for the silence of the old one to time out.
+
 ## 0.9.11 — 2026-12-11
 
 #### Added

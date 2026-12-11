@@ -50,13 +50,13 @@ fn pictures_come_in_pages_and_leave_the_nodes_own_files_out() {
 
     let all = client.pictures_in_pages("photos", 3).unwrap();
     let paths: Vec<&str> = all.iter().map(|e| e.path.as_str()).collect();
-    assert_eq!(paths.len(), 8, "{paths:?}");
+    assert_eq!(paths.len(), 9, "{paths:?}");
     assert!(paths.windows(2).all(|w| w[0] < w[1]), "sorted: {paths:?}");
     assert!(paths.iter().all(|p| !p.starts_with('.')), "{paths:?}");
     assert!(paths.contains(&"Screenshots/2026/06/shot.PNG"));
-    assert!(!paths
-        .iter()
-        .any(|p| p.ends_with(".mp4") || p.ends_with(".txt")));
+    // Videos are listed with the pictures (they have thumbnails); other files are not.
+    assert!(paths.contains(&"Camera/2026/05/clip.mp4"));
+    assert!(!paths.iter().any(|p| p.ends_with(".txt")));
     // One page or many: the same list.
     assert_eq!(client.pictures("photos").unwrap(), all);
 

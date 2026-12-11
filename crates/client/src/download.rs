@@ -62,6 +62,14 @@ pub(crate) struct Peers {
 }
 
 impl Peers {
+    /// Closes the connections, so that the transfers under way fail at once, and forgets them.
+    pub(crate) fn close_all(&self) {
+        for peer in self.live.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            peer.close();
+        }
+        self.clear();
+    }
+
     /// Forgets the connections (after an error: they may be the reason).
     pub(crate) fn clear(&self) {
         self.live.lock().unwrap_or_else(|e| e.into_inner()).clear();

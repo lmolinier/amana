@@ -408,7 +408,8 @@ impl ControlClient {
         Ok(response)
     }
 
-    /// Closes the connection.
+    /// Closes the connection: the calls under way on it fail at once, instead of waiting for the
+    /// silence of a network that is gone to time out.
     pub fn close(&self) {
         self.conn.close(0u32.into(), b"bye");
     }

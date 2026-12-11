@@ -186,11 +186,17 @@ impl Client {
 
     /// The device changed network (Wi-Fi to mobile data, or the reverse). Its addresses are looked
     /// at again, and the connection with the node, which went through the network that is gone, is
-    /// dropped: the next call makes it again, over the one that is there now.
+    /// closed (the calls under way fail at once): the next call makes it again, over the one that is there now.
     pub fn network_changed(&self) {
-        self.runtime.block_on(self.network.network_changed());
-        *self.control.locked() = None;
+        // Closed, not only forgotten: a call under way (an upload, a download) holds the old
+        // connection and would wait for its silence to time out; closed, it fails at once, and
+        // the caller's retry goes over the new network.
+        if let Some(old) = self.control.locked().take() {
+            old.close();
+        }
+        self.peers.close_all();
         *self.session.locked() = None;
+        self.runtime.block_on(self.network.network_changed());
     }
 
     /// The paths of the current connection, empty before the first call.
