@@ -11,6 +11,7 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
@@ -565,8 +566,40 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
     private fun foreground() {
         runCatching {
             val type = if (Build.VERSION.SDK_INT >= 29) android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
-            setForegroundAsync(androidx.work.ForegroundInfo(NOTIFICATION + (account.hashCode() and 0xff), notification(), type))
+            val done = setForegroundAsync(androidx.work.ForegroundInfo(NOTIFICATION + (account.hashCode() and 0xff), notification(), type))
+            // The system may refuse, later: a pass started in the background (the clock, a new photo)
+            // cannot always become a foreground service. It then runs as an ordinary job, which the
+            // system stops after a few minutes: the history says so.
+            done.addListener({ if (runCatching { done.get() }.isFailure) noForeground = true }, Runnable::run)
         }
+    }
+
+    @Volatile private var noForeground = false
+    private var cpu: android.os.PowerManager.WakeLock? = null
+    private var wifi: android.net.wifi.WifiManager.WifiLock? = null
+
+    /**
+     * With the screen off the processor sleeps and the Wi-Fi slows down to save power, whatever the
+     * service in the foreground: a long upload then crawls or stops. Both stay awake during a pass
+     * (released at its end; the time limit is only a safety net).
+     */
+    @Suppress("DEPRECATION")
+    private fun stayAwake() {
+        runCatching {
+            cpu = context.getSystemService(android.os.PowerManager::class.java)
+                ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "amana:backup")?.apply { setReferenceCounted(false); acquire(6 * 3600_000L) }
+        }
+        runCatching {
+            val mode = if (Build.VERSION.SDK_INT >= 29) android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY else android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            wifi = context.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+                ?.createWifiLock(mode, "amana:backup")?.apply { setReferenceCounted(false); acquire() }
+        }
+    }
+
+    private fun sleepAgain() {
+        runCatching { cpu?.takeIf { it.isHeld }?.release() }
+        runCatching { wifi?.takeIf { it.isHeld }?.release() }
+        cpu = null; wifi = null
     }
 
     private fun notifyProgress(now: Long) {
@@ -593,6 +626,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             // Only now that there is a pass to run: the notification of a pass that ends at once
             // (backup off, paused, another pass running) would only flash.
             foreground()
+            stayAwake()
             publish(force = true)
             val node = Config.connect(context, acct)
             this.node = node
@@ -629,6 +663,9 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             // Read before the work of new photos is armed again: that replaces this very work when it
             // is the one running, which stops it.
             val cut = isStopped
+            sleepAgain()
+            if (cut && outcome == SyncRun.DONE) outcome = SyncRun.STOPPED
+            if (cut && !settings.paused && message.isEmpty()) message = whyStopped()
             RUNNING.remove(account)
             record(outcome, message)
             SyncProgress.update(account, null)
@@ -637,6 +674,23 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             // Cut short by the system, not by the user: the rest is done soon.
             if (settings.enabled && !settings.paused && cut) PhotoSync.carryOn(context, account)
         }
+    }
+
+    /** What the system said when it stopped the pass, to read in the history. */
+    private fun whyStopped(): String {
+        val reason = if (Build.VERSION.SDK_INT >= 31) when (stopReason) {
+            WorkInfo.STOP_REASON_TIMEOUT -> "time limit of a background job"
+            WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> "network lost"
+            WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> "battery low"
+            WorkInfo.STOP_REASON_CONSTRAINT_CHARGING -> "charger unplugged"
+            WorkInfo.STOP_REASON_DEVICE_STATE -> "the phone went to sleep (battery saving)"
+            WorkInfo.STOP_REASON_BACKGROUND_RESTRICTION -> "background use restricted for the app"
+            WorkInfo.STOP_REASON_QUOTA -> "background time used up"
+            WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT -> "time limit of a service in the foreground"
+            WorkInfo.STOP_REASON_CANCELLED_BY_APP -> "cancelled"
+            else -> "stopped by the system ($stopReason)"
+        } else "stopped by the system"
+        return reason + if (noForeground) "; it could not run in the foreground" else ""
     }
 
     /** The file the pass stopped on, if it stopped on one. */

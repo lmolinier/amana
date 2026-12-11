@@ -169,4 +169,7 @@
     <string name="notif_title">Sauvegarde de vos photos</string>
     <string name="notif_progress">%1$d sur %2$d</string>
     <string name="notif_connecting">Connexion à votre nœud…</string>
+    <string name="backup_tile_background">Arrière-plan</string>
+    <string name="backup_tile_background_on">Non limitée par l’économie de batterie</string>
+    <string name="backup_tile_background_off">Touchez pour autoriser : elle peut s’arrêter quand le téléphone s’endort</string>
 </resources>

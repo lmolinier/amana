@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+#### Fixed
+
+- Android: the backup keeps the processor and the Wi-Fi awake while it sends (with the screen off both slept, and a long upload crawled or stopped), and the backup settings have a "Background" tile that asks the system to leave the app out of battery saving. A pass stopped by the system now says why in its history (time limit, network lost, phone asleep…).
+
 ## 0.9.12 — 2026-12-11
 
 #### Fixed

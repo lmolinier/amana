@@ -124,7 +124,21 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private val homeTile = tile {
         settings.homeOnly = !settings.homeOnly; PhotoSync.apply(ctx); count(); drawTiles()
     }
+    /**
+     * Battery saving puts an app to sleep when the screen is off: a backup of many files stops.
+     * The phone asks the user once to leave this app out of it.
+     */
+    private fun unrestricted() = ctx.getSystemService(android.os.PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+    private val backgroundTile = tile {
+        if (!unrestricted()) runCatching {
+            ctx.startActivity(
+                android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:${ctx.packageName}")),
+            )
+        }
+    }
     private fun drawTiles() {
+        val free = unrestricted()
+        paint(backgroundTile, free, R.drawable.ic_battery, ctx.s(R.string.backup_tile_background), ctx.s(if (free) R.string.backup_tile_background_on else R.string.backup_tile_background_off))
         val home = settings.homeOnly
         paint(homeTile, home, if (home) R.drawable.ic_home else R.drawable.ic_public, ctx.s(R.string.backup_tile_home), ctx.s(if (home) R.string.backup_tile_home_on else R.string.backup_tile_home_off))
         val mobile = !settings.wifiOnly
@@ -207,6 +221,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             ).apply { gravity = Gravity.TOP },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(6) },
         )
+        configColumn.addView(backgroundTile.box, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
         configColumn.addView(ctx.card(
             ctx.text(ctx.s(R.string.backup_to), 15f).apply { setPadding(0, 0, 0, ctx.dp(8)) },
             pathBox,
