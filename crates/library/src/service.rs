@@ -674,6 +674,64 @@ impl Library {
         Ok(found.into_vec())
     }
 
+    /// Takes out of `doomed` every chunk that `space` still reaches (all its versions, or the
+    /// latest). Nothing is listed: a folder is read once and each chunk it names is struck off
+    /// at once, so a large space costs its folders, not its millions of chunk identifiers. For
+    /// the deletion of a space, which must keep what the others use.
+    pub fn spare_reachable(
+        &self,
+        space: &Space,
+        all_versions: bool,
+        lenient: bool,
+        doomed: &mut HashSet<ChunkId>,
+    ) -> Result<(), LibraryError> {
+        let heads: Vec<Head> = if all_versions {
+            self.heads.history(&space.id())?
+        } else {
+            self.latest_verified(space)?.into_iter().collect()
+        };
+        let mut visited: HashSet<ChunkId> = HashSet::new();
+        for head in &heads {
+            if doomed.is_empty() {
+                break;
+            }
+            self.check_head(space, head)?;
+            self.spare_from(space, &head.body.root, lenient, &mut visited, doomed)?;
+        }
+        Ok(())
+    }
+
+    fn spare_from(
+        &self,
+        space: &Space,
+        dir_id: &ChunkId,
+        lenient: bool,
+        visited: &mut HashSet<ChunkId>,
+        doomed: &mut HashSet<ChunkId>,
+    ) -> Result<(), LibraryError> {
+        if !visited.insert(*dir_id) {
+            return Ok(());
+        }
+        doomed.remove(dir_id);
+        let dir = match self.load_dir(space, dir_id) {
+            Ok(dir) => dir,
+            Err(LibraryError::MissingKey(_)) => return Ok(()),
+            Err(LibraryError::Storage(StorageError::NotFound(_))) if lenient => return Ok(()),
+            Err(e) => return Err(e),
+        };
+        for node in dir.entries.values() {
+            match node {
+                Node::Dir(child) => self.spare_from(space, child, lenient, visited, doomed)?,
+                Node::File(record) => {
+                    for chunk in &record.chunks {
+                        doomed.remove(&chunk.id);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn collect_reachable(
         &self,
         space: &Space,

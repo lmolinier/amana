@@ -4,6 +4,7 @@
 
 #### Fixed
 
+- **Deleting a space no longer lists the chunks of every other space.** To keep what another space still uses, the deletion built the full list of that space's chunks (millions of identifiers for a large one); on a small machine it took the daemon over its memory limit, and the system killed it. The chunks are now struck off as the folders are read.
 - Android: the backup keeps the processor and the Wi-Fi awake while it sends (with the screen off both slept, and a long upload crawled or stopped), and the backup settings have a "Background" tile that asks the system to leave the app out of battery saving. A pass stopped by the system now says why in its history (time limit, network lost, phone asleep…).
 
 ## 0.9.12 — 2026-12-11

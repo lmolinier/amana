@@ -854,14 +854,14 @@ impl Node {
                 if other_name == name {
                     continue;
                 }
-                let used = library.reachable_chunks_lenient(other, true).map_err(|e| {
-                    NodeError::Invalid(format!(
-                        "nothing was deleted: space {other_name} cannot be traversed ({e})"
-                    ))
-                })?;
-                for id in used {
-                    doomed.remove(&id);
-                }
+                // Struck off as the folders are read: the chunks of a large space are not listed.
+                library
+                    .spare_reachable(other, true, true, &mut doomed)
+                    .map_err(|e| {
+                        NodeError::Invalid(format!(
+                            "nothing was deleted: space {other_name} cannot be traversed ({e})"
+                        ))
+                    })?;
             }
             state.spaces.remove(name);
             self.persist(state)?;
