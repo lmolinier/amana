@@ -121,10 +121,86 @@ const OPENED_ENTRIES: usize = 40_000;
 #[derive(Debug)]
 pub struct ReachableIndex {
     versions: HashSet<Hash>,
-    seen: HashSet<ChunkId>,
     /// The chunks in the order they were found: what came after a given point is what is new.
-    order: Vec<ChunkId>,
+    chunks: ChunkSet,
     epoch: u64,
+}
+
+/// A set of chunks that remembers the order they came in, for a few bytes each.
+///
+/// A `HashSet<ChunkId>` next to a `Vec<ChunkId>` keeps every 32-byte identifier twice, plus the
+/// table's spare room: about 100 bytes a chunk, and a large space has millions. Here the
+/// identifiers are kept once, in the `Vec`, and the table holds only positions in it (4 bytes
+/// each). An identifier is a hash already, so a piece of it is the table's hash.
+#[derive(Debug, Default)]
+struct ChunkSet {
+    order: Vec<ChunkId>,
+    /// Position in `order` plus one; 0 is an empty slot. Its length is 0 or a power of two.
+    table: Vec<u32>,
+}
+
+impl ChunkSet {
+    fn slot(id: &ChunkId, mask: usize) -> usize {
+        let bytes = id.hash().as_bytes();
+        let mut head = [0u8; 8];
+        head.copy_from_slice(&bytes[..8]);
+        (u64::from_le_bytes(head) as usize) & mask
+    }
+
+    /// Adds `id`; false if it was there already.
+    fn insert(&mut self, id: ChunkId) -> bool {
+        // Kept under three quarters full, so a probe stays short.
+        if (self.order.len() + 1) * 4 > self.table.len() * 3 {
+            self.grow();
+        }
+        let mask = self.table.len() - 1;
+        let mut at = Self::slot(&id, mask);
+        loop {
+            match self.table[at] {
+                0 => break,
+                n if self.order[n as usize - 1] == id => return false,
+                _ => at = (at + 1) & mask,
+            }
+        }
+        self.order.push(id);
+        self.table[at] = u32::try_from(self.order.len()).expect("fewer than 2^32 chunks");
+        true
+    }
+
+    fn grow(&mut self) {
+        let size = (self.table.len() * 2).max(1024);
+        let mask = size - 1;
+        let mut table = vec![0u32; size];
+        for (i, id) in self.order.iter().enumerate() {
+            let mut at = Self::slot(id, mask);
+            while table[at] != 0 {
+                at = (at + 1) & mask;
+            }
+            table[at] = (i + 1) as u32;
+        }
+        self.table = table;
+    }
+
+    fn as_slice(&self) -> &[ChunkId] {
+        &self.order
+    }
+
+    fn into_vec(self) -> Vec<ChunkId> {
+        self.order
+    }
+
+    fn len(&self) -> usize {
+        self.order.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    fn bytes(&self) -> usize {
+        self.order.capacity() * std::mem::size_of::<ChunkId>()
+            + self.table.capacity() * std::mem::size_of::<u32>()
+    }
 }
 
 impl Default for ReachableIndex {
@@ -132,8 +208,7 @@ impl Default for ReachableIndex {
         static EPOCHS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Self {
             versions: HashSet::new(),
-            seen: HashSet::new(),
-            order: Vec::new(),
+            chunks: ChunkSet::default(),
             epoch: EPOCHS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         }
     }
@@ -142,31 +217,29 @@ impl Default for ReachableIndex {
 impl ReachableIndex {
     /// All the chunks, oldest finding first.
     pub fn chunks(&self) -> Vec<ChunkId> {
-        self.order.clone()
+        self.chunks.as_slice().to_vec()
     }
 
     /// The chunks found after the first `offset`.
     pub fn chunks_from(&self, offset: usize) -> Vec<ChunkId> {
-        self.order.get(offset..).unwrap_or_default().to_vec()
+        self.chunks.as_slice().get(offset..).unwrap_or_default().to_vec()
     }
 
     pub fn len(&self) -> usize {
-        self.order.len()
+        self.chunks.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.order.is_empty()
+        self.chunks.is_empty()
     }
 
-    /// What the index holds in memory: the chunks it knows, and the bytes the tables take (at
-    /// least: the allocated room, not the control bytes of the hash tables).
+    /// What the index holds in memory: the chunks it knows, and the bytes its tables take.
     pub fn memory(&self) -> (usize, usize) {
-        let id = std::mem::size_of::<ChunkId>();
         let hash = std::mem::size_of::<Hash>();
-        let bytes = self.order.capacity() * id
-            + self.seen.capacity() * id
-            + self.versions.capacity() * hash;
-        (self.order.len(), bytes)
+        (
+            self.chunks.len(),
+            self.chunks.bytes() + self.versions.capacity() * hash,
+        )
     }
 
     /// Changes whenever the index starts again from nothing (a version it knew was dropped, or a
@@ -549,13 +622,12 @@ impl Library {
         heads: &[Head],
         lenient: bool,
     ) -> Result<Vec<ChunkId>, LibraryError> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
+        let mut found = ChunkSet::default();
         for head in heads {
             self.check_head(space, head)?;
-            self.collect_reachable(space, &head.body.root, lenient, &mut seen, &mut out)?;
+            self.collect_reachable(space, &head.body.root, lenient, &mut found)?;
         }
-        Ok(out)
+        Ok(found.into_vec())
     }
 
     fn collect_reachable(
@@ -563,13 +635,11 @@ impl Library {
         space: &Space,
         dir_id: &ChunkId,
         lenient: bool,
-        seen: &mut HashSet<ChunkId>,
-        out: &mut Vec<ChunkId>,
+        found: &mut ChunkSet,
     ) -> Result<(), LibraryError> {
-        if !seen.insert(*dir_id) {
+        if !found.insert(*dir_id) {
             return Ok(());
         }
-        out.push(*dir_id);
         let dir = match self.load_dir(space, dir_id) {
             Ok(dir) => dir,
             Err(LibraryError::MissingKey(_)) => return Ok(()),
@@ -578,12 +648,10 @@ impl Library {
         };
         for node in dir.entries.values() {
             match node {
-                Node::Dir(child) => self.collect_reachable(space, child, lenient, seen, out)?,
+                Node::Dir(child) => self.collect_reachable(space, child, lenient, found)?,
                 Node::File(record) => {
                     for chunk in &record.chunks {
-                        if seen.insert(chunk.id) {
-                            out.push(chunk.id);
-                        }
+                        found.insert(chunk.id);
                     }
                 }
             }
@@ -614,13 +682,7 @@ impl Library {
                 continue;
             }
             let step = self.check_head(space, head).and_then(|()| {
-                self.collect_reachable(
-                    space,
-                    &head.body.root,
-                    false,
-                    &mut index.seen,
-                    &mut index.order,
-                )
+                self.collect_reachable(space, &head.body.root, false, &mut index.chunks)
             });
             if let Err(e) = step {
                 *index = ReachableIndex::default();
@@ -1041,4 +1103,34 @@ pub fn open_chunk(chunk: &ChunkRef, sealed: &[u8]) -> Result<Vec<u8>, LibraryErr
         return Err(LibraryError::Corrupted(format!("chunk {}", chunk.id)));
     }
     Ok(plain)
+}
+
+#[cfg(test)]
+mod chunk_set_tests {
+    use super::*;
+
+    #[test]
+    fn a_chunk_is_added_once_and_the_order_is_kept() {
+        let mut set = ChunkSet::default();
+        let ids: Vec<ChunkId> = (0u32..5000)
+            .map(|i| ChunkId::of(&i.to_le_bytes()))
+            .collect();
+        for id in &ids {
+            assert!(set.insert(*id));
+        }
+        for id in &ids {
+            assert!(!set.insert(*id), "second insertion must be refused");
+        }
+        assert_eq!(set.len(), 5000);
+        assert_eq!(set.as_slice(), ids.as_slice());
+        // Few bytes each: the table is 4 bytes a slot, kept under three quarters full.
+        assert!(set.bytes() < 5000 * 64, "{} bytes", set.bytes());
+    }
+
+    #[test]
+    fn an_empty_set_has_no_chunk() {
+        let set = ChunkSet::default();
+        assert!(set.is_empty());
+        assert!(set.into_vec().is_empty());
+    }
 }

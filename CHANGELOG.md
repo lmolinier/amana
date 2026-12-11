@@ -10,6 +10,10 @@
 
 #### Fixed
 
+- **The list of reachable chunks takes about a third of the memory.** A space with millions of
+  chunks kept every identifier twice (a set and a list, about 100 bytes a chunk, the cause of the
+  daemon growing past its memory limit while the list was built); the identifiers are kept once
+  and the lookup table holds positions only.
 - **Reading a large history no longer blocks everything, and no longer copies it at each lookup.**
   The versions of a space were read from the disk under a lock shared by all the spaces, so a
   question about any space waited minutes behind the first read of a large one; there is one
