@@ -203,20 +203,18 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         top.setBackgroundColor(0x88000000.toInt())
         top.addView(ctx.iconButton(R.drawable.ic_close, R.color.accent_on) { dialog.dismiss() }.apply { (getChildAt(0) as ImageView).setColorFilter(0xFFFFFFFF.toInt()) })
         top.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
+        // The motion of a motion photo plays from this button, next to share; it is there for those photos only.
+        motionButton = ctx.iconButton(R.drawable.ic_play) { }.apply {
+            visibility = View.GONE
+            contentDescription = ctx.s(R.string.preview_motion)
+            (getChildAt(0) as ImageView).setColorFilter(0xFFFFFFFF.toInt())
+        }
+        top.addView(motionButton)
         top.addView(ctx.iconButton(R.drawable.ic_share) { shareWithSystem(ctx, space, list[index].path) }
             .apply { (getChildAt(0) as ImageView).setColorFilter(0xFFFFFFFF.toInt()) })
         top.addView(ctx.iconButton(R.drawable.ic_info) { facts.visibility = if (facts.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
             .apply { (getChildAt(0) as ImageView).setColorFilter(0xFFFFFFFF.toInt()) })
         root.addView(detail, FrameLayout.LayoutParams(-1, -1))
-        // A round play button over the picture, as on a video: a tap plays the motion.
-        motionButton = FrameLayout(ctx).apply {
-            visibility = View.GONE
-            contentDescription = ctx.s(R.string.preview_motion)
-            isClickable = true
-            background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0x99000000.toInt()) }
-            addView(ImageView(ctx).apply { setImageResource(R.drawable.ic_play); setColorFilter(0xFFFFFFFF.toInt()) }, FrameLayout.LayoutParams(ctx.dp(32), ctx.dp(32), Gravity.CENTER))
-        }
-        root.addView(motionButton, FrameLayout.LayoutParams(ctx.dp(64), ctx.dp(64), Gravity.CENTER))
         root.addView(spinner, FrameLayout.LayoutParams(ctx.dp(40), ctx.dp(40), Gravity.CENTER))
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         facts.setPadding(ctx.dp(20), ctx.dp(16), ctx.dp(20), ctx.dp(32))

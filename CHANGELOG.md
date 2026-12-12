@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.3 — 2026-12-12
+
+#### Changed
+
+- Android: the play button of a motion photo is in the top bar of the viewer, next to share, instead of over the middle of the picture.
+
 ## 0.10.2 — 2026-12-12
 
 #### Added
