@@ -32,8 +32,11 @@ const MAGIC: &[u8; 5] = b"AMSH1";
 /// How long what was learnt of a space's sheets (which picture is in which sheet) is trusted
 /// when nothing here wrote them (a replica gets them from the owner).
 const INDEX_TTL: Duration = Duration::from_secs(30);
-/// What the opened sheets may hold, in bytes.
-const OPENED_BYTES: usize = 24 * 1024 * 1024;
+/// What the opened sheets may hold, in bytes: 8% of the memory objective of the process (24 MB
+/// without one).
+fn opened_bytes() -> usize {
+    amana_shared_kernel::memory::share(8, 8 << 20, 256 << 20, 24 << 20) as usize
+}
 
 /// A picture in a sheet: the name (hash of its content), its description (JSON) and its JPEG.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -210,7 +213,7 @@ impl Opened {
         if self.sheets.contains_key(&id) {
             return;
         }
-        while self.bytes + size > OPENED_BYTES {
+        while self.bytes + size > opened_bytes() {
             let Some(oldest) = self.order.pop_front() else {
                 break;
             };
@@ -325,7 +328,7 @@ fn open(node: &Node, space: &str, key: &str, hash: &str) -> Option<Arc<Vec<Entry
     })();
     lock(&LOADING).remove(&id);
     let (entries, size) = loaded?;
-    if size <= OPENED_BYTES {
+    if size <= opened_bytes() {
         lock(&OPENED).insert(id, entries.clone(), size);
     }
     Some(entries)

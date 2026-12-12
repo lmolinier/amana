@@ -93,9 +93,18 @@ pub fn finish(node: &Node, kind: &str, space: &str, error: Option<String>) {
         } else {
             JobState::Idle
         };
-        j.error = error;
+        // A pass that ends well keeps what [`note`] said about the things it could not do.
+        if error.is_some() {
+            j.error = error;
+        }
         j.finished = now();
     });
+}
+
+/// What went wrong for the things a pass could not do (the most frequent reasons, with an
+/// example), to be shown next to their count.
+pub fn note(node: &Node, kind: &str, space: &str, text: String) {
+    update(node, kind, space, |j| j.error = Some(text));
 }
 
 /// The pass stops because of a pause, with work left.

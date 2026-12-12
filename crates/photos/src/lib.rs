@@ -313,19 +313,37 @@ impl Thumbnailer {
             return;
         }
         amana_node::jobs::start(node, KIND, space, todo.len());
+        // Why some could not be made: reason → (how many, the first one).
+        let mut reasons: BTreeMap<String, (usize, String)> = BTreeMap::new();
         for batch in todo.chunks(BATCH) {
             if amana_node::jobs::paused(KIND) {
                 amana_node::jobs::stopped(node, KIND, space);
                 return;
             }
-            let (done, finished) = std::sync::mpsc::channel::<Option<New>>();
+            // The node holds more than it aims to: what is more urgent has the room first.
+            amana_shared_kernel::memory::wait_for_room();
+            let (done, finished) = std::sync::mpsc::channel::<Result<New, (String, String)>>();
             let mut sent = 0;
             for item in batch.iter().cloned() {
                 let (node, space, done) = (node.clone(), space.to_string(), done.clone());
                 let failed = self.failed.clone();
+                let path = item.path.clone();
                 let job: Job = Box::new(move || {
-                    let made = match make(&node, &space, &item) {
-                        Ok(made) => Some(made),
+                    // A decoder that panics must not take the thread with it (the pool would shrink
+                    // at each one), and the picture is told as failed, with the reason.
+                    let tried = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        make(&node, &space, &item)
+                    }))
+                    .unwrap_or_else(|panic| {
+                        let text = panic
+                            .downcast_ref::<&str>()
+                            .map(|s| s.to_string())
+                            .or_else(|| panic.downcast_ref::<String>().cloned())
+                            .unwrap_or_default();
+                        Err(Failure::of_file(format!("the decoder panicked: {text}")))
+                    });
+                    let made = match tried {
+                        Ok(made) => Ok(made),
                         Err(e) => {
                             tracing::debug!("thumbnail of {}: {}", item.path, e.why);
                             if e.permanent {
@@ -335,21 +353,29 @@ impl Thumbnailer {
                                 }
                                 failed.insert(item.hash.clone());
                             }
-                            None
+                            Err((e.why, item.path.clone()))
                         }
                     };
                     let _ = done.send(made);
                 });
                 if self.jobs.send(job).is_ok() {
                     sent += 1;
+                } else {
+                    let (count, _) = reasons
+                        .entry("no thumbnail thread left to make it".to_string())
+                        .or_insert((0, path));
+                    *count += 1;
                 }
             }
             drop(done);
             let mut made = Vec::with_capacity(sent);
             for _ in 0..sent {
                 match finished.recv() {
-                    Ok(Some(new)) => made.push(new),
-                    Ok(None) => {}
+                    Ok(Ok(new)) => made.push(new),
+                    Ok(Err((why, path))) => {
+                        let (count, _) = reasons.entry(why).or_insert((0, path));
+                        *count += 1;
+                    }
                     Err(_) => break,
                 }
             }
@@ -360,9 +386,21 @@ impl Thumbnailer {
                 return;
             }
             amana_node::jobs::advance(node, KIND, space, ok, failed);
+            amana_node::jobs::note(node, KIND, space, why_not(&reasons));
         }
         amana_node::jobs::finish(node, KIND, space, None);
     }
+}
+
+/// The most frequent reasons thumbnails could not be made, each with how many and an example.
+fn why_not(reasons: &BTreeMap<String, (usize, String)>) -> String {
+    let mut all: Vec<_> = reasons.iter().collect();
+    all.sort_by_key(|(_, (count, _))| std::cmp::Reverse(*count));
+    all.iter()
+        .take(3)
+        .map(|(why, (count, example))| format!("{count} × {why} (e.g. {example})"))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 impl Hook for Thumbnailer {
@@ -492,12 +530,20 @@ fn make(node: &Arc<Node>, space: &str, item: &Todo) -> Result<New, Failure> {
 /// A picture the node decodes itself: the start of the file tells what that will take, the memory
 /// is waited for, then the file is read and decoded.
 fn picture(node: &Node, space: &str, item: &Todo) -> Result<(Vec<u8>, Meta), Failure> {
-    let mut prefix = Vec::new();
-    node.read_range(space, &item.path, 0, thumb::PREFIX as u64, &mut prefix)
-        .map_err(Failure::of_reading)?;
-    let plan = thumb::plan(&prefix, item.size).map_err(Failure::of_file)?;
-    drop(prefix);
-    let _memory = gate::shared().acquire(plan.cost);
+    // A JPEG may have megabytes of metadata before its picture: the start is read again, longer,
+    // until the frame header is in it.
+    let mut asked = thumb::PREFIX;
+    let plan = loop {
+        let mut prefix = Vec::new();
+        node.read_range(space, &item.path, 0, asked as u64, &mut prefix)
+            .map_err(Failure::of_reading)?;
+        if thumb::needs_more(&prefix, asked) {
+            asked = (asked * 2).min(thumb::MAX_PREFIX);
+            continue;
+        }
+        break thumb::plan(&prefix, item.size).map_err(Failure::of_file)?;
+    };
+    let _memory = amana_shared_kernel::memory::reserve(plan.cost as u64);
     let mut bytes = Vec::with_capacity(usize::try_from(item.size).unwrap_or(0));
     node.read_file(space, &item.path, &mut bytes)
         .map_err(Failure::of_reading)?;

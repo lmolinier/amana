@@ -22,7 +22,10 @@ pub const DIR: &str = ".index";
 /// Records in one file at most: a bigger month goes on in `<month>-2.rec`.
 const MAX_PER_FILE: usize = 1000;
 /// What the opened files may hold, in bytes.
-const OPENED_BYTES: usize = 24 * 1024 * 1024;
+/// What the opened indexes may hold: 8% of the memory objective of the process (24 MB without one).
+fn opened_bytes() -> usize {
+    amana_shared_kernel::memory::share(8, 8 << 20, 256 << 20, 24 << 20) as usize
+}
 
 const MAGIC: &[u8; 5] = b"AMIX1";
 
@@ -142,9 +145,9 @@ impl<'a> Store<'a> {
             .ok()?;
         let size = bytes.len();
         let records = Arc::new(decode(&bytes)?);
-        if size <= OPENED_BYTES {
+        if size <= opened_bytes() {
             let mut opened = lock(&OPENED);
-            if opened.1 + size > OPENED_BYTES {
+            if opened.1 + size > opened_bytes() {
                 opened.0.clear();
                 opened.1 = 0;
             }

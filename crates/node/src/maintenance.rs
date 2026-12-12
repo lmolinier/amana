@@ -893,6 +893,9 @@ impl Node {
         // The tip of each space read on demand when it was walked: it is walked again only if it moved.
         let mut walked: HashMap<String, Option<Hash>> = HashMap::new();
         for (other_name, other) in &others {
+            // Nothing is held here: if the node is over its memory objective, what is more urgent
+            // has the room first.
+            amana_shared_kernel::memory::wait_for_room();
             self.spare_space(&library, other, &me, &mut doomed)
                 .map_err(|e| not_traversable(&format!("space {other_name}"), e))?;
             if !other.is_owned_by(&me) {

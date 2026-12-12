@@ -1,6 +1,6 @@
 [package]
 name = "amana-photos"
-version = "0.10.0"
+version = "0.10.1"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,7 @@ description = "Thumbnails and metadata of the pictures of a space, kept up to da
 [dependencies]
 amana-crypto = { version = "0.10.0", path = "../crypto" }
 amana-node = { version = "0.10.0", path = "../node" }
+amana-shared-kernel = { version = "0.10.0", path = "../shared-kernel" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 jpeg-decoder = { version = "0.3", default-features = false }
 jpeg-encoder = "0.7"

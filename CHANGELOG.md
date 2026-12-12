@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+## 0.10.1 — 2026-12-12
+
+#### Added
+
+- Android: a motion photo (the JPEG with a short video on its end, which Pixel phones take) shows a "Play motion" button in the viewer; the video is read from the file the backup keeps whole.
+- **A memory objective, and a control of the memory as a whole.** The daemon takes the memory it aims to stay within from `--memory-mb` (`AMANAD_MEMORY_MB`, `memory_mb` in the configuration file), else from the limit of its control group (a systemd `MemoryMax` or `MemoryHigh`, a container's limit) minus a margin (an eighth, at least 64 MB: what counts against the limit is the process's anonymous memory and that of the programs it starts, the files read are cache), else from half of the machine's memory, and says so at start. Everything big now draws on it: the big jobs (decoding a picture, ffmpeg) reserve their memory from one pool, half of the objective, before they start; the daemon measures what it really holds every second, and while it is over its objective the pool lets no new job in and the background work (thumbnails, indexes) waits between two batches, at most 30 seconds at a time. `amana memory` shows the objective, what is held and what is reserved. `AMANA_THUMBNAIL_MEMORY_MB` still sets the size of the pool.
+- The memory objective also governs the opened-sheet and index caches (8% of it each, instead of 24 MB), the uploads (each reserves what cutting a file into chunks takes from the pool), and the maintenance (the integrity check and the packing wait a little while the node is over its objective, and so does the deletion of a space between two spaces it reads). `amana service install` takes `--memory-mb`.
+- Android: a cell that shows an icon for want of a thumbnail asks for it again by itself (after 15 seconds, 45 seconds, 2 minutes, then every 5) for as long as it shows that picture, instead of only when the grid is redrawn.
+- `amana jobs status` says why thumbnails and indexes could not be made: the most frequent reasons, each with a count and an example.
+
+#### Fixed
+
+- Thumbnails of JPEGs with megabytes of metadata before the picture (the portrait photos of Pixel phones carry a depth map there) were never made: the start of the file that was read to size the job stopped before the picture's header. It is now read again, longer, until the header is in it. A decoder that panics no longer takes its thread with it.
+- Panoramas more than 16 384 pixels wide are no longer refused: what a picture costs to decode is its pixels, not its longest side, and the memory budget keeps the large ones one at a time.
+
 ## 0.10.0 — 2026-12-12
 
 #### Changed

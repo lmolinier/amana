@@ -50,6 +50,28 @@ impl Node {
             });
         };
 
+        // What the process aims at, what it holds, and what the big jobs have reserved.
+        if let Some(objective) = amana_shared_kernel::memory::objective() {
+            add(
+                format!("memory objective ({})", objective.source.describe()),
+                0,
+                objective.bytes as usize,
+            );
+        }
+        if let Some(held) = amana_shared_kernel::memory::measured() {
+            add(
+                "held now (process and its programs)".into(),
+                0,
+                held as usize,
+            );
+        }
+        let (reserved, pool) = amana_shared_kernel::memory::reserved();
+        add(
+            format!("reserved by big jobs (of {} MB)", pool >> 20),
+            0,
+            reserved as usize,
+        );
+
         let indexes: Vec<_> = self
             .reachable
             .locked()

@@ -19,12 +19,27 @@ use crate::{
 pub(crate) const SIDE: u32 = amana_node::sheets::SIDE;
 const QUALITY: u8 = 75;
 
-/// No side of a picture is longer than this: a header that claims more is refused before anything
-/// is allocated (a 100 MP phone photo is about 11 600 pixels wide).
-const MAX_SIDE: u32 = 16_384;
+/// No side of a picture is longer than this (the most a JPEG can say): a header that claims more is
+/// refused before anything is allocated. What a picture costs is its pixels, not its longest side:
+/// a panorama of 18 000 pixels across is a few megabytes to reduce, and the memory budget
+/// ([`gate`]) is what keeps the large ones one at a time.
+const MAX_SIDE: u32 = 65_535;
 /// How much of the start of a file is looked at to size the job. The frame header of a JPEG comes
 /// after the EXIF block and the colour profile, a few hundred kilobytes at the very most.
 pub(crate) const PREFIX: usize = 1 << 20;
+
+/// The most of the start of a JPEG read to find its frame header, when the metadata in front of it
+/// is long: phones put megabytes there (a depth map in the XMP, several profiles).
+pub(crate) const MAX_PREFIX: usize = 8 << 20;
+
+/// Whether `prefix`, read up to `asked` bytes, stops before the frame header of a JPEG: the start
+/// is to be read again, longer.
+pub(crate) fn needs_more(prefix: &[u8], asked: usize) -> bool {
+    prefix.len() >= asked
+        && asked < MAX_PREFIX
+        && prefix.starts_with(&[0xFF, 0xD8])
+        && jpeg::header(prefix).is_none()
+}
 
 /// How a picture is decoded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +113,7 @@ pub(crate) fn plan(prefix: &[u8], file_size: u64) -> Result<Plan, String> {
             cost: file.saturating_add(pixels.saturating_mul(6)),
         }
     };
-    if plan.cost > gate::LARGEST {
+    if plan.cost > gate::largest() {
         return Err(format!(
             "{}x{} needs {} MB to decode: too large",
             plan.width,
@@ -142,7 +157,7 @@ pub(crate) fn generate(bytes: &[u8], plan: &Plan) -> Result<(Vec<u8>, Meta), Str
 
 fn decode_whole(bytes: &[u8]) -> Result<DynamicImage, String> {
     let mut limits = Limits::default();
-    limits.max_alloc = Some(gate::LARGEST as u64);
+    limits.max_alloc = Some(gate::largest() as u64);
     limits.max_image_width = Some(MAX_SIDE);
     limits.max_image_height = Some(MAX_SIDE);
     let mut reader = ImageReader::new(Cursor::new(bytes))
@@ -200,6 +215,46 @@ mod tests {
         let image =
             image::RgbImage::from_fn(width, height, |x, y| image::Rgb([x as u8, y as u8, 7]));
         jpeg::encode(&image, 85).unwrap()
+    }
+
+    #[test]
+    fn a_jpeg_with_megabytes_of_metadata_in_front_is_planned_from_a_longer_start() {
+        // A portrait photo of a phone: the depth map travels in the XMP, in segments, before the picture.
+        let plain = jpeg_of(800, 600);
+        let mut bytes = plain[..2].to_vec();
+        for _ in 0..20 {
+            let mut segment = vec![0xFF, 0xE1, 0xFF, 0xF0];
+            segment.extend(std::iter::repeat_n(b'x', 0xFFF0 - 2));
+            bytes.extend(segment);
+        }
+        bytes.extend(&plain[2..]);
+        assert!(bytes.len() > PREFIX);
+
+        let short = &bytes[..PREFIX];
+        assert!(
+            needs_more(short, PREFIX),
+            "the start stops before the header"
+        );
+        let longer = &bytes[..bytes.len().min(2 * PREFIX)];
+        assert!(!needs_more(longer, 2 * PREFIX));
+        let planned = plan(longer, bytes.len() as u64).unwrap();
+        let (jpeg, meta) = generate(&bytes, &planned).unwrap();
+        assert_eq!((meta.width, meta.height), (800, 600));
+        assert!(image::load_from_memory(&jpeg).is_ok());
+        // A file that is not a JPEG is not read again.
+        assert!(!needs_more(&png(10, 10), 10));
+    }
+
+    #[test]
+    fn a_panorama_wider_than_it_was_ever_allowed_is_reduced_for_little() {
+        let bytes = jpeg_of(18_000, 300);
+        let planned = plan(&bytes, bytes.len() as u64).unwrap();
+        assert_eq!(planned.how, How::Reduced);
+        assert!(planned.cost < 32 << 20, "{} bytes", planned.cost);
+        let (jpeg, meta) = generate(&bytes, &planned).unwrap();
+        assert_eq!((meta.width, meta.height), (18_000, 300));
+        let thumb = image::load_from_memory(&jpeg).unwrap();
+        assert_eq!((thumb.width(), thumb.height()), (256, 4));
     }
 
     #[test]

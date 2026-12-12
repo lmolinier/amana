@@ -260,6 +260,8 @@ pub fn pass(node: &Arc<Node>, space: &str, indexers: &[Box<dyn Indexer>]) {
                 jobs::stopped(node, indexer.kind(), space);
                 continue 'kinds;
             }
+            // The node holds more than it aims to: what is more urgent has the room first.
+            amana_shared_kernel::memory::wait_for_room();
             let mut made = Vec::with_capacity(batch.len());
             for (sheet, stem, meta) in batch {
                 let thumbnail = sheets::thumbnail(node, space, stem).unwrap_or_default();

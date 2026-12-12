@@ -19,6 +19,8 @@ use crate::schedule::RateSpec;
 /// Default background rate: 20 MiB/s (a NAS hard drive easily sustains 100+).
 pub const DEFAULT_DISK_RATE: u64 = 20 * 1024 * 1024;
 const TICK: Duration = Duration::from_millis(200);
+/// The most one payment waits for the node to come back under its memory objective.
+const MEMORY_WAIT: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 struct State {
@@ -73,6 +75,15 @@ impl DiskBudget {
     /// Pays `bytes` bytes, waiting if needed. `Err` if the budget is paused or if `stop`
     /// is raised while waiting.
     pub(crate) fn acquire(&self, bytes: u64, stop: &AtomicBool) -> Result<(), Halt> {
+        // Over its memory objective, the node gives the room to what is more urgent: the
+        // background work waits a little (not for ever: what it frees may be what is needed).
+        let waiting = Instant::now();
+        while amana_shared_kernel::memory::over_objective() && waiting.elapsed() < MEMORY_WAIT {
+            if stop.load(Ordering::SeqCst) {
+                return Err(Halt::Stopped);
+            }
+            std::thread::sleep(TICK);
+        }
         {
             let mut s = self.state.locked();
             match s.rate {

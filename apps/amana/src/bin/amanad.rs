@@ -83,6 +83,12 @@ struct RunArgs {
     /// `amana quota set` take precedence.
     #[arg(long, env = "AMANAD_HOSTING_QUOTA_GIB")]
     hosting_quota_gib: Option<u64>,
+    /// Memory the daemon aims to stay within, in MB. What decoding pictures may use (and the
+    /// biggest picture it will decode) is worked out from it. Default: three quarters of the
+    /// limit of the control group the daemon runs in (a systemd `MemoryMax`, a container's limit),
+    /// else 40% of the machine's memory.
+    #[arg(long, env = "AMANAD_MEMORY_MB")]
+    memory_mb: Option<u64>,
     /// Directory holding one file per family account, named after the account, whose first line
     /// is that account's passphrase: those accounts are unlocked at start-up. Without it, each
     /// person unlocks their own account with `amana remote unlock` after a restart.
@@ -310,6 +316,17 @@ fn spawn_bootstrap_refresh(
 }
 
 fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
+    match amana_shared_kernel::memory::configure(args.memory_mb) {
+        Some(o) => eprintln!(
+            "amanad: memory objective {} MB ({})",
+            o.bytes >> 20,
+            o.source.describe()
+        ),
+        None => {
+            eprintln!("amanad: no memory objective (none given, none found): default thresholds")
+        }
+    }
+    amana_shared_kernel::memory::watch();
     let bootstrap = bootstrap_settings(&args, data_dir)?;
     let source = PassphraseSource::from_flags(args.passphrase_file, args.passphrase_stdin);
     let passphrase = read_passphrase(&source, "Passphrase: ", false)?;

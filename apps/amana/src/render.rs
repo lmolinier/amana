@@ -464,7 +464,11 @@ pub fn render_reply(reply: &Reply) -> Rendered {
                     }
                 };
                 let failed = if j.failed > 0 {
-                    format!(", {} left for later", j.failed)
+                    // The reasons, when the job says them (what a failed state prints already).
+                    match j.error.as_deref().filter(|_| j.state != JobState::Failed) {
+                        Some(why) => format!(", {} left for later: {why}", j.failed),
+                        None => format!(", {} left for later", j.failed),
+                    }
                 } else {
                     String::new()
                 };
@@ -489,7 +493,14 @@ pub fn render_reply(reply: &Reply) -> Rendered {
             }
             let mut total = 0;
             for item in &report.items {
-                total += item.bytes;
+                // The objective, what is held and what is reserved are not caches: they are not
+                // part of what the caches account for.
+                if !["memory objective", "held now", "reserved by"]
+                    .iter()
+                    .any(|p| item.what.starts_with(p))
+                {
+                    total += item.bytes;
+                }
                 o!(
                     out,
                     "{:<44} {:>10} entries  {:>10}",

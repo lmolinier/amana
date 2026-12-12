@@ -43,6 +43,42 @@ object Thumbs {
     /** Thumbnails the node did not have, and when it was asked: it makes them later, so ask again after a while. */
     private val missing: MutableMap<String, Long> = Collections.synchronizedMap(HashMap())
     private const val RETRY_MISSING_MS = 5 * 60 * 1000L
+
+    /**
+     * The cells that show an icon for want of a thumbnail: they ask again by themselves, after 15
+     * seconds, then 45, then 2 minutes, then every 5, for as long as the cell shows that picture
+     * (the node makes thumbnails in its own time, and may not have been reachable). A thumbnail that
+     * arrives ends it.
+     */
+    private class Retry(val view: java.lang.ref.WeakReference<ImageView>, val ctx: Context, val space: String, val stem: String, val placeholder: Drawable?, val px: Int)
+    private val attempts = HashMap<String, Retry>()
+    private var round = 0
+    private var scheduled = false
+    private val RETRY_DELAYS = longArrayOf(15_000, 45_000, 120_000, 300_000)
+    private const val MAX_ROUNDS = 12
+
+    private fun scheduleRetry() {
+        val delay = synchronized(attempts) {
+            if (scheduled || attempts.isEmpty() || round >= MAX_ROUNDS) return
+            scheduled = true
+            RETRY_DELAYS[minOf(round, RETRY_DELAYS.size - 1)]
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ retryRound() }, delay)
+    }
+
+    /** On the main thread: the cells still showing a missing picture ask for it again. */
+    private fun retryRound() {
+        val due = synchronized(attempts) {
+            scheduled = false; round++
+            attempts.entries.map { it.key to it.value }.also { attempts.clear() }
+        }
+        for ((key, r) in due) {
+            val view = r.view.get() ?: continue
+            if (view.tag != key) continue // the cell shows another picture now
+            missing.remove(key.substringBefore('@'))
+            load(r.ctx, r.space, r.stem, view, r.placeholder, r.px)
+        }
+    }
     private const val DISK_LIMIT = 600L * 1024 * 1024
     private const val BATCH = 96
 
@@ -77,8 +113,9 @@ object Thumbs {
         val isMissing = missing[base]?.let { System.currentTimeMillis() - it < RETRY_MISSING_MS } == true
         if (preview != null) into.setImageDrawable(preview)
         else into.setImageDrawable(if (isMissing && placeholder != null) withIcon(ctx, placeholder) else placeholder)
-        if (isMissing) return
         val app = ctx.applicationContext
+        synchronized(attempts) { attempts[key] = Retry(java.lang.ref.WeakReference(into), app, space, stem, placeholder, px) }
+        if (isMissing) { scheduleRetry(); return }
         synchronized(waiting) {
             val views = waiting[key]
             if (views != null) { views.add(into); return }
@@ -111,7 +148,9 @@ object Thumbs {
 
     private fun done(key: String, bitmap: Bitmap?) {
         val views = synchronized(waiting) { waiting.remove(key) } ?: return
+        if (bitmap != null) synchronized(attempts) { attempts.remove(key); round = 0 }
         if (bitmap == null) {
+            scheduleRetry()
             // The node has no thumbnail for it: an icon in the cell rather than an empty one.
             if (missing[key.substringBefore('@')] != null) views.forEach { v ->
                 v.post { if (v.tag == key) v.drawable?.let { d -> v.setImageDrawable(withIcon(v.context, d)) } }

@@ -497,7 +497,9 @@ impl Node {
         type Made = (std::collections::HashMap<Key, Arc<Vec<u8>>>, usize);
         static MADE: std::sync::LazyLock<std::sync::Mutex<Made>> =
             std::sync::LazyLock::new(Default::default);
-        const KEEP_BYTES: usize = 24 * 1024 * 1024;
+        // 8% of the memory objective of the process (24 MB without one).
+        let keep_bytes =
+            amana_shared_kernel::memory::share(8, 8 << 20, 256 << 20, 24 << 20) as usize;
 
         if stem.is_empty() {
             return None;
@@ -535,7 +537,7 @@ impl Node {
         }
         let small = crate::sheets::shrink_jpeg(&stored, side).unwrap_or(stored);
         let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
-        if made.1 + small.len() > KEEP_BYTES {
+        if made.1 + small.len() > keep_bytes {
             made.0.clear();
             made.1 = 0;
         }

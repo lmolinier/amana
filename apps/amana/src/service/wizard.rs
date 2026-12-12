@@ -23,6 +23,7 @@ pub struct Answers {
     pub relay_quic_port: Option<u16>,
     pub relay_token: Option<RelayToken>,
     pub hosting_quota_gib: Option<u64>,
+    pub memory_mb: Option<u64>,
     pub start: Option<bool>,
     pub linger: Option<bool>,
 }
@@ -159,6 +160,7 @@ pub fn complete(
         relay_quic_port: answers.relay_quic_port,
         relay_token: answers.relay_token,
         hosting_quota_gib: answers.hosting_quota_gib,
+        memory_mb: answers.memory_mb,
     };
     let network_given = options.rendezvous.is_some() || options.relay.is_some();
     if !network_given {

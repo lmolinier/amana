@@ -131,6 +131,7 @@ pub(crate) fn service_command(cli: &Cli, command: &ServiceCommand) -> Result<(),
                 relay_quic_port: args.relay_udp_port,
                 relay_token: args.relay_token_path.clone().map(service::RelayToken::File),
                 hosting_quota_gib: args.hosting_quota_gib,
+                memory_mb: args.memory_mb,
                 start: args.no_start.then_some(false),
                 linger: args.linger.then_some(true),
             };

@@ -183,6 +183,7 @@ fn the_environment_file_carries_the_choices_quoted() {
         relay_quic_port: Some(7842),
         relay_token: Some(RelayToken::File("/home/ann/relay.tok".into())),
         hosting_quota_gib: Some(120),
+        memory_mb: Some(400),
     };
     let layout = spec.layout();
     let text = render::config_file(&spec, &layout);
@@ -193,6 +194,7 @@ fn the_environment_file_carries_the_choices_quoted() {
         "relay_quic_port = 7842",
         "relay_token_file = \"/home/ann/relay.tok\"",
         "hosting_quota_gib = 120",
+        "memory_mb = 400",
     ] {
         assert!(text.contains(expected), "missing {expected} in:\n{text}");
     }

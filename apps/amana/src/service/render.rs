@@ -26,6 +26,7 @@ pub fn config_file(spec: &ServiceSpec, layout: &Layout) -> String {
         relay_quic_port,
         relay_token,
         hosting_quota_gib,
+        memory_mb,
     } = &spec.options;
     if let Some(url) = rendezvous {
         line("rendezvous", toml_string(url));
@@ -43,6 +44,9 @@ pub fn config_file(spec: &ServiceSpec, layout: &Layout) -> String {
     }
     if let Some(gib) = hosting_quota_gib {
         line("hosting_quota_gib", gib.to_string());
+    }
+    if let Some(mb) = memory_mb {
+        line("memory_mb", mb.to_string());
     }
     out
 }

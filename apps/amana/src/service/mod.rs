@@ -109,6 +109,9 @@ pub struct DaemonOptions {
     pub relay_quic_port: Option<u16>,
     pub relay_token: Option<RelayToken>,
     pub hosting_quota_gib: Option<u64>,
+    /// The memory the daemon aims to stay within, in MB (without it, what its control group
+    /// allows, less a margin).
+    pub memory_mb: Option<u64>,
 }
 
 /// The person running the installer, and where the Amana binaries are.
@@ -304,6 +307,9 @@ impl ServiceSpec {
         }
         if o.hosting_quota_gib == Some(0) {
             return Err("the hosting quota must be at least 1 GiB".into());
+        }
+        if o.memory_mb == Some(0) {
+            return Err("the memory objective must be at least 1 MB".into());
         }
         Ok(())
     }

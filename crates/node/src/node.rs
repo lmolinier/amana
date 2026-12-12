@@ -49,6 +49,10 @@ const STATE_AAD: &[u8] = b"amana/v1/node-state";
 const MAX_NAME_CHARS: usize = 64;
 /// Files one upload may put in a single version.
 const MAX_FILES_PER_VERSION: usize = 1000;
+/// What an upload holds while its file is cut into chunks: the chunk being read, and its encrypted
+/// copy (twice the largest chunk), reserved from the memory pool of the process so that many uploads
+/// at once cannot fill the machine.
+const INGEST_MEMORY: u64 = 8 * 1024 * 1024;
 const MIN_INVITATION_SECS: u64 = 60;
 const MAX_INVITATION_SECS: u64 = 30 * 24 * 3600;
 const MAX_ROSTER_UPDATES: usize = 10_000;
@@ -410,6 +414,7 @@ impl Node {
         let space_name = space;
         let space = self.space(space)?;
         let (reader, meter) = self.storage_meter(source);
+        let _memory = amana_shared_kernel::memory::reserve(INGEST_MEMORY);
         // The upload may be slow, or stall until the network gives up: it must not hold up the
         // other writers. It stores its chunks outside the write lock (shared gate: no garbage
         // collection meanwhile) and takes the lock only to publish the version.
@@ -510,6 +515,7 @@ impl Node {
         let space = self.space(space)?;
         // One meter for the whole body: the quota counts everything that is read.
         let (mut body, meter) = self.storage_meter(source);
+        let _memory = amana_shared_kernel::memory::reserve(INGEST_MEMORY);
         let summaries = {
             let _gate = self.ingest_gate.reading();
             let mut records = Vec::with_capacity(files.len());

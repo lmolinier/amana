@@ -1,6 +1,6 @@
 [package]
 name = "amana"
-version = "0.10.0"
+version = "0.10.1"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -25,6 +25,7 @@ amana-client = { version = "0.10.0", path = "../../crates/client" }
 amana-node = { version = "0.10.0", path = "../../crates/node" }
 amana-photos = { version = "0.10.0", path = "../../crates/photos" }
 amana-plugins = { version = "0.10.0", path = "../../crates/plugins" }
+amana-shared-kernel = { version = "0.10.0", path = "../../crates/shared-kernel" }
 amana-web = { version = "0.10.0", path = "../../crates/web" }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 clap_complete = "4.6.12"
@@ -41,6 +42,5 @@ workspace = true
 
 [dev-dependencies]
 amana-rendezvous = { path = "../../crates/rendezvous" }
-amana-shared-kernel = { path = "../../crates/shared-kernel" }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "net", "macros"] }

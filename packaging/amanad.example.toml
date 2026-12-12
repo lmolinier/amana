@@ -47,6 +47,7 @@
 
 # --- Storage and upkeep -----------------------------------------------------------------------
 # hosting_quota_gib = 50                         # offered to each member
+# memory_mb = 400                                # memory to stay within (default: 3/4 of the cgroup limit, else 40% of the machine)
 # replication = 2                                # hosts per space
 # sync_interval = 60                             # seconds between two synchronizations (0: off)
 # audit_interval_hours = 6                       # 0: no automatic audit

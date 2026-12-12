@@ -152,10 +152,41 @@ class Preview(
         val view = ZoomImage(ctx) { go(it) }
         body.addView(view, FrameLayout.LayoutParams(-1, -1))
         val mine = token
-        Node.async(ctx, { decodeFor(file) }) { r ->
+        Node.async(ctx, { decodeFor(file) to MotionPhoto.videoStart(file) }) { r ->
             if (mine != token) return@async
-            r.onSuccess { b -> if (b != null) view.setBitmap(b) else details(files[index], Kind.IMAGE) }
-                .onFailure { details(files[index], Kind.IMAGE, it.message) }
+            r.onSuccess { (b, motion) ->
+                if (b == null) { details(files[index], Kind.IMAGE); return@onSuccess }
+                view.setBitmap(b)
+                // A motion photo: its video is in the file, a tap away.
+                if (motion >= 0) body.addView(
+                    ctx.pill(ctx.s(R.string.preview_motion), true) { playMotion(file, motion, view) },
+                    FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, ctx.dp(16), ctx.dp(24)) },
+                )
+            }.onFailure { details(files[index], Kind.IMAGE, it.message) }
+        }
+    }
+
+    /** The video of a motion photo, over the picture: it loops, and a tap brings the picture back. */
+    private fun playMotion(file: File, start: Long, picture: View) {
+        val mine = token
+        Node.async(ctx, { MotionPhoto.extract(file, start) }) { r ->
+            if (mine != token) return@async
+            r.onFailure { ctx.toast(ctx.s(R.string.preview_failed)) }
+            r.onSuccess { video ->
+                val view = VideoView(ctx)
+                val back = {
+                    runCatching { view.stopPlayback() }
+                    body.removeView(view)
+                    cleanup = null
+                    picture.visibility = View.VISIBLE
+                }
+                view.setVideoPath(video.path)
+                view.setOnPreparedListener { it.isLooping = true; picture.visibility = View.INVISIBLE; view.start() }
+                view.setOnErrorListener { _, _, _ -> back(); ctx.toast(ctx.s(R.string.preview_failed)); true }
+                view.setOnClickListener { back() }
+                body.addView(view, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+                cleanup = { runCatching { view.stopPlayback() } }
+            }
         }
     }
 

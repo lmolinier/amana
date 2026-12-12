@@ -23,12 +23,15 @@ use std::{
 
 use amana_node::{media::Media, Node};
 
-use crate::{gate, meta::Meta, thumb, Failure};
+use crate::{meta::Meta, thumb, Failure};
 
 /// A program that takes longer than this is stopped.
 const TIMEOUT: Duration = Duration::from_secs(90);
-/// A program that holds more memory than this is stopped.
-const MEMORY_LIMIT: u64 = 640 << 20;
+/// A program that holds more memory than this is stopped: what the biggest job may ask of the node.
+fn memory_limit() -> u64 {
+    // At least what a 12 MP HEIC was measured to take.
+    (crate::gate::largest() as u64).max(256 << 20)
+}
 /// What it may write: a thumbnail is a few kilobytes.
 const MAX_OUTPUT: u64 = 16 << 20;
 /// What the budget is asked for a job: the program's own memory (measured: 44 MB for a 4K video,
@@ -108,7 +111,8 @@ pub(crate) fn thumbnail(
 ) -> Result<(Vec<u8>, Meta), Failure> {
     let tools = tools().ok_or_else(|| Failure::of_reading("ffmpeg is not installed"))?;
     let video = media == Media::Video;
-    let _memory = gate::shared().acquire(if video { VIDEO_COST } else { IMAGE_COST });
+    let _memory =
+        amana_shared_kernel::memory::reserve(if video { VIDEO_COST } else { IMAGE_COST } as u64);
 
     let server = Server::start(node.clone(), space, path, size).map_err(Failure::of_reading)?;
     let url = server.url();
@@ -320,7 +324,7 @@ fn run(mut command: Command) -> Result<Vec<u8>, String> {
             let _ = child.wait();
             return Err("stopped: it took too long".into());
         }
-        if resident(child.id()).is_some_and(|bytes| bytes > MEMORY_LIMIT) {
+        if resident(child.id()).is_some_and(|bytes| bytes > memory_limit()) {
             let _ = child.kill();
             let _ = child.wait();
             return Err("stopped: it took too much memory".into());

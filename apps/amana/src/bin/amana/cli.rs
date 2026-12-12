@@ -101,6 +101,10 @@ pub(crate) struct ServiceInstallArgs {
     /// Space offered to each member to host their backups, in GiB.
     #[arg(long)]
     pub(crate) hosting_quota_gib: Option<u64>,
+    /// Memory the daemon aims to stay within, in MB (default: the limit of its control group, less a
+    /// margin, else half of the machine's memory).
+    #[arg(long)]
+    pub(crate) memory_mb: Option<u64>,
     /// Install it without starting it.
     #[arg(long)]
     pub(crate) no_start: bool,
