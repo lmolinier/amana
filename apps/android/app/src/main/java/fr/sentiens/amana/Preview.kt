@@ -99,7 +99,10 @@ class Preview(
     private fun View.white() = apply { ((this as FrameLayout).getChildAt(0) as ImageView).setColorFilter(WHITE) }
 
     private fun menu() {
-        ctx.menu(files[index].name, listOf(ctx.s(R.string.preview_open_with) to { external(files[index]) }))
+        ctx.menu(files[index].name, listOf(
+            ctx.s(R.string.share_title) to { shareWithSystem(ctx, space, if (folder.isEmpty()) files[index].name else "$folder/${files[index].name}") },
+            ctx.s(R.string.preview_open_with) to { external(files[index]) },
+        ))
     }
 
     private fun go(by: Int) {

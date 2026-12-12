@@ -131,6 +131,7 @@
     <string name="preview_open_with">Open with…</string>
     <string name="preview_loading">Loading…</string>
     <string name="preview_motion">Play motion</string>
+    <string name="share_title">Share</string>
     <string name="preview_failed">This file cannot be played.</string>
     <string name="preview_truncated">beginning only</string>
     <string name="preview_none">No preview for this kind of file.</string>

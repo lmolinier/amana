@@ -484,6 +484,13 @@ pub enum RemoteRequest {
         space: String,
         files: Vec<PutFile>,
     },
+    /// The description of one picture (when it was taken, camera, exposure, position, size…) as the
+    /// node made it, by the hash of its content: the JSON of the sheet entry. The reply is
+    /// `PictureMeta`. Added after the others.
+    FilesPictureMeta {
+        space: String,
+        hash: String,
+    },
 }
 
 /// A file of a [`RemoteRequest::FilesPutMany`]: where it goes and how many bytes of the body are
@@ -541,6 +548,8 @@ pub enum RemoteReply {
     IndexStatus(Vec<IndexStat>),
     /// The files of a `FilesPutMany`, in the order asked.
     Files(Vec<FileSummary>),
+    /// The description of a picture (JSON), empty when the node has none.
+    PictureMeta(Vec<u8>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

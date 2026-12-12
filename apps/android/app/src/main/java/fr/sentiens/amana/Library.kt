@@ -110,6 +110,22 @@ object Library {
             }.getOrNull()
         }
 
+    private val placeNames = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+
+    /** The name of the place a picture was taken (the node's `geo` index, read once per space): "Montrouge, FR", or null. */
+    fun placeName(c: AmanaClient, space: String, stem: String): String? {
+        val names = placeNames[space] ?: runCatching {
+            c.indexRecords(space, "geo").mapNotNull { r ->
+                runCatching {
+                    val j = org.json.JSONObject(String(r.body, Charsets.UTF_8))
+                    val city = j.getString("c")
+                    r.hash.filter { it.isLetterOrDigit() } to listOf(city, j.optString("k")).filter { it.isNotEmpty() }.joinToString(", ")
+                }.getOrNull()
+            }.toMap()
+        }.getOrNull()?.also { placeNames[space] = it }
+        return names?.get(stem)
+    }
+
     /** The albums: each is a small file of its own, read four at a time (a round trip each). */
     fun albums(ctx: Context, c: AmanaClient, space: String): List<Album> {
         val files = try { c.list(space, ALBUMS) } catch (e: AmanaException.NotFound) { return emptyList() }
@@ -213,6 +229,8 @@ object Library {
     /** The description of a picture (`taken`, `camera`, …), if the node has made one. */
     fun meta(ctx: Context, c: AmanaClient, space: String, stem: String): JSONObject? =
         runCatching {
+            // The node keeps the description in its thumbnail sheets, and gives it on request.
+            c.pictureMeta(space, stem)?.let { return@runCatching JSONObject(String(it)) }
             val bytes = try { read(ctx, c, space, thumbPath(stem, "json")) }
             catch (e: AmanaException.NotFound) { read(ctx, c, space, "$THUMBNAILS/$stem.json") }
             JSONObject(String(bytes))
@@ -255,6 +273,18 @@ object LocalThumbs {
         }
         return null
     }
+}
+
+/** Shares a file of a space with the app the person picks (messages, mail…), through the documents provider. */
+fun shareWithSystem(ctx: MainActivity, space: String, path: String) {
+    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(path.substringAfterLast('.', "").lowercase()) ?: "*/*"
+    val uri = android.provider.DocumentsContract.buildDocumentUri(AmanaDocumentsProvider.AUTHORITY, "$space/$path")
+    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType(mime)
+        .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    send.clipData = android.content.ClipData.newRawUri(path.substringAfterLast('/'), uri)
+    runCatching { ctx.startActivity(android.content.Intent.createChooser(send, ctx.s(R.string.share_title))) }
+        .onFailure { ctx.toast(ctx.s(R.string.files_no_app)) }
 }
 
 /** Opens a file of a space in the app the system picks for it (a video player…), through the documents provider. */

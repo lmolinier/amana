@@ -309,6 +309,13 @@ impl Node {
                 let (found, missing) = self.thumbnails(&space, &hashes, size)?;
                 RemoteReply::Thumbnails { found, missing }
             }
+            RemoteRequest::FilesPictureMeta { space, hash } => {
+                self.space(&space)?;
+                let stem: String = hash.chars().filter(char::is_ascii_alphanumeric).collect();
+                RemoteReply::PictureMeta(
+                    crate::sheets::meta(self, &space, &stem).unwrap_or_default(),
+                )
+            }
             RemoteRequest::IndexRecords {
                 space,
                 kind,

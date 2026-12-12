@@ -1,6 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.10.2 — 2026-12-12
+
+#### Added
+
+- Android: a **Share** button in the photo viewer (and in the menu of the file viewer): the picture goes to the app the person picks (messages, mail…), the original file, read from the node when the other app asks for it.
+- Android: the details of a photo are read at a glance, in a few lines instead of a table: when it was taken (in the phone's language), where (the name of the place, and a small map), how big it is (pixels, megapixels, duration of a video, size of the file). The camera and its settings are one small muted line, since they are what one looks at least.
+- A node answers `FilesPictureMeta`: the description of one picture (date, camera, exposure, position, size) from its thumbnail sheets. The Android details panel used to look for it in files that the sheets replaced, and showed only the size and the path.
+- Android: the motion button of the photo viewer is a round play button over the picture.
+
+#### Fixed
+
+- Android: the "Play motion" button of motion photos was only in the file browser's viewer: the viewer of the Photos tab, where the pictures are looked at, did not have it. It has it now.
 
 ## 0.10.1 — 2026-12-12
 

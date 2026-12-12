@@ -31,9 +31,14 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
     private val dialog = Dialog(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
     private val image = ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
     private val name = ctx.text("", 16f, weight = 600).apply { setTextColor(0xFFFFFFFF.toInt()); setSingleLine() }
+    private val place = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private val facts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
     private val top = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
     private var token = 0
+    /** A motion photo: the button that plays the video at the end of its file, and the video while it plays. */
+    private var motionButton: View? = null
+    private var motionVideo: android.widget.VideoView? = null
+    private var root: FrameLayout? = null
     private val spinner = ProgressBar(ctx).apply { visibility = View.GONE }
     /** The part of the original that is on screen, decoded at its own resolution while zoomed. */
     private val detail = ImageView(ctx).apply { scaleType = ImageView.ScaleType.MATRIX; visibility = View.GONE }
@@ -162,16 +167,56 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         settle()
     }
 
+    /** Stops the video of a motion photo and shows the picture again. */
+    private fun stopMotion() {
+        motionVideo?.let { v -> runCatching { v.stopPlayback() }; root?.removeView(v) }
+        motionVideo = null
+        image.visibility = View.VISIBLE
+    }
+
+    /** The video of the motion photo `file`, over the picture: it loops, and a tap brings the picture back. */
+    private fun playMotion(file: File, start: Long) {
+        val mine = token
+        Node.async(ctx, { MotionPhoto.extract(file, start) }) { r ->
+            if (mine != token) return@async
+            r.onFailure { ctx.toast(ctx.s(R.string.preview_failed)) }
+            r.onSuccess { video ->
+                stopMotion()
+                val view = android.widget.VideoView(ctx)
+                view.setVideoPath(video.path)
+                view.setOnPreparedListener { it.isLooping = true; view.start() }
+                view.setOnErrorListener { _, _, _ -> stopMotion(); ctx.toast(ctx.s(R.string.preview_failed)); true }
+                view.setOnClickListener { stopMotion() }
+                motionVideo = view
+                // Under the bar and the details, over the picture and its detail.
+                root?.addView(view, 2, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+                detail.visibility = View.GONE
+            }
+        }
+    }
+
     fun show() {
         val root = FrameLayout(ctx).apply { setBackgroundColor(0xFF000000.toInt()) }
+        this.root = root
         root.addView(image, FrameLayout.LayoutParams(-1, -1))
         top.setPadding(ctx.dp(8), ctx.dp(32), ctx.dp(8), ctx.dp(16))
         top.setBackgroundColor(0x88000000.toInt())
         top.addView(ctx.iconButton(R.drawable.ic_close, R.color.accent_on) { dialog.dismiss() }.apply { (getChildAt(0) as ImageView).setColorFilter(0xFFFFFFFF.toInt()) })
         top.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
+        top.addView(ctx.iconButton(R.drawable.ic_share) { shareWithSystem(ctx, space, list[index].path) }
+            .apply { (getChildAt(0) as ImageView).setColorFilter(0xFFFFFFFF.toInt()) })
         top.addView(ctx.iconButton(R.drawable.ic_info) { facts.visibility = if (facts.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
             .apply { (getChildAt(0) as ImageView).setColorFilter(0xFFFFFFFF.toInt()) })
         root.addView(detail, FrameLayout.LayoutParams(-1, -1))
+        // A round play button over the picture, as on a video: a tap plays the motion.
+        motionButton = FrameLayout(ctx).apply {
+            visibility = View.GONE
+            contentDescription = ctx.s(R.string.preview_motion)
+            isClickable = true
+            background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0x99000000.toInt()) }
+            addView(ImageView(ctx).apply { setImageResource(R.drawable.ic_play); setColorFilter(0xFFFFFFFF.toInt()) }, FrameLayout.LayoutParams(ctx.dp(32), ctx.dp(32), Gravity.CENTER))
+        }
+        root.addView(motionButton, FrameLayout.LayoutParams(ctx.dp(64), ctx.dp(64), Gravity.CENTER))
         root.addView(spinner, FrameLayout.LayoutParams(ctx.dp(40), ctx.dp(40), Gravity.CENTER))
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         facts.setPadding(ctx.dp(20), ctx.dp(16), ctx.dp(20), ctx.dp(32))
@@ -205,7 +250,7 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         root.setOnTouchListener { _, e -> pinch.onTouchEvent(e); gestures.onTouchEvent(e) }
         dialog.setContentView(root)
         ctx.viewer = dialog
-        dialog.setOnDismissListener { if (ctx.viewer === dialog) ctx.viewer = null }
+        dialog.setOnDismissListener { stopMotion(); if (ctx.viewer === dialog) ctx.viewer = null }
         dialog.show()
         open()
     }
@@ -222,6 +267,8 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         facts.removeAllViews()
         // The thumbnail at once, the picture when it has arrived (with a wheel meanwhile: the
         // thumbnail is small, it is not the picture).
+        stopMotion()
+        motionButton?.visibility = View.GONE
         shown = null
         raw = null
         detailToken++
@@ -231,14 +278,19 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         spinner.visibility = View.VISIBLE
         Node.async(ctx, { c ->
             val full = Thumbs.original(ctx, c, space, photo)
-            Triple(full, Library.meta(ctx, c, space, photo.stem), Thumbs.originalFile(ctx, c, space, photo))
+            val file = Thumbs.originalFile(ctx, c, space, photo)
+            Pair(Triple(full, Library.meta(ctx, c, space, photo.stem), file), file?.let { MotionPhoto.videoStart(it) } ?: -1L)
         }) { r ->
             if (mine != token) return@async
             spinner.visibility = View.GONE
-            r.onSuccess { (bitmap, meta, file) ->
+            r.onSuccess { (loaded, motion) ->
+                val (bitmap, meta, file) = loaded
                 setRaw(file)
+                // A motion photo: its video is in the file, a tap away.
+                if (file != null && motion >= 0) motionButton?.apply { visibility = View.VISIBLE; setOnClickListener { playMotion(file, motion) } }
                 if (bitmap != null) { image.tag = null; showFull(bitmap) }
                 describe(photo, meta)
+                showPlace(photo, meta)
                 // The neighbours' files, so that a swipe finds them there.
                 listOf(index + 1, index - 1).mapNotNull { list.getOrNull(it) }.forEach { next ->
                     Node.async(ctx, { c -> Thumbs.originalFile(ctx, c, space, next) }) { }
@@ -247,23 +299,74 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         }
     }
 
+    /** The place, under the date: its name, and a small map (tiles, see [PlacesMap]) when the picture has a position. */
+    private fun showPlace(photo: Photo, meta: JSONObject?) {
+        val gps = meta?.optJSONArray("gps")
+        val spot = if (gps != null && gps.length() == 2) Spot(photo.stem, gps.optDouble(0), gps.optDouble(1)) else null
+        Node.async(ctx, { c -> Library.placeName(c, space, photo.stem) }) { r ->
+            if (photo !== list.getOrNull(index)) return@async
+            val label = r.getOrNull()
+            if (label == null && spot == null) return@async
+            place.removeAllViews()
+            if (label != null) place.addView(TextView(ctx).apply {
+                text = label; textSize = 14f; setTextColor(0xFFFFFFFF.toInt()); setPadding(0, ctx.dp(2), 0, ctx.dp(2))
+            })
+            if (spot != null) place.addView(PlacesMap(ctx, space, listOf(spot), 14.0) { }, LinearLayout.LayoutParams(-1, ctx.dp(120)).apply { topMargin = ctx.dp(6); bottomMargin = ctx.dp(6) })
+        }
+    }
+
+    /**
+     * What is known of the picture, in a few lines instead of a table: when it was taken, with what,
+     * how it was set, how big it is.
+     */
     private fun describe(photo: Photo, meta: JSONObject?) {
         facts.removeAllViews()
-        val rows = listOfNotNull(
-            meta?.optString("taken")?.takeIf { it.isNotEmpty() }?.let { ctx.s(R.string.viewer_taken) to it.replace('T', ' ') },
-            meta?.takeIf { it.has("width") }?.let { ctx.s(R.string.viewer_size) to "${it.optInt("width")} × ${it.optInt("height")}" },
-            meta?.optString("camera")?.takeIf { it.isNotEmpty() }?.let { ctx.s(R.string.viewer_camera) to it },
-            meta?.optString("lens")?.takeIf { it.isNotEmpty() }?.let { ctx.s(R.string.viewer_lens) to it },
-            listOfNotNull(meta?.optString("focal_length"), meta?.optString("aperture"), meta?.optString("exposure"), meta?.optInt("iso", 0)?.takeIf { it > 0 }?.let { "ISO $it" })
-                .filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { ctx.s(R.string.viewer_exposure) to it.joinToString(" · ") },
-            ctx.s(R.string.viewer_file) to "${photo.path} · ${size(photo.size)}",
-        )
-        rows.forEach { (k, v) ->
-            facts.addView(LinearLayout(ctx).apply {
-                setPadding(0, ctx.dp(3), 0, ctx.dp(3))
-                addView(TextView(ctx).apply { text = k; textSize = 13f; setTextColor(0xFFCBBFB2.toInt()) }, LinearLayout.LayoutParams(ctx.dp(86), -2))
-                addView(TextView(ctx).apply { text = v; textSize = 14f; setTextColor(0xFFFFFFFF.toInt()) }, LinearLayout.LayoutParams(0, -2, 1f))
-            })
+        fun text(value: String, sp: Float, color: Int, bold: Boolean = false) = TextView(ctx).apply {
+            this.text = value; textSize = sp; setTextColor(color)
+            if (bold) typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            setPadding(0, ctx.dp(2), 0, ctx.dp(2))
         }
+        val white = 0xFFFFFFFF.toInt(); val soft = 0xFFCBBFB2.toInt()
+        fun string(key: String) = meta?.optString(key)?.takeIf { it.isNotEmpty() }
+
+        // When: "12 May 2026, 10:30", in the language of the phone.
+        val taken = string("taken")?.let { raw ->
+            runCatching {
+                val parsed = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).parse(raw)
+                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.LONG, java.text.DateFormat.SHORT).format(parsed!!)
+            }.getOrDefault(raw.replace('T', ' '))
+        }
+        if (taken != null) facts.addView(text(taken, 16f, white, bold = true))
+        // Where: the place's name and a small map, filled in when the node has answered (see `open`).
+        place.removeAllViews()
+        facts.addView(place)
+        // With what and how: one small, muted line, since it is what one looks at least.
+        val camera = string("camera")
+        val lens = string("lens")?.takeIf { camera == null || !it.contains(camera, ignoreCase = true) }
+        // The node gives the numbers as the camera wrote them ("1/433.65 s", "1.85", "6.81"): said as one reads them.
+        fun number(v: String?) = v?.removeSuffix("mm")?.removePrefix("f/")?.trim()?.toDoubleOrNull()
+        val aperture = number(string("aperture"))?.let { "f/" + "%.1f".format(java.util.Locale.US, it).removeSuffix(".0") }
+        val exposure = string("exposure")?.let { raw ->
+            val t = raw.removeSuffix("s").trim()
+            if (t.startsWith("1/")) t.drop(2).toDoubleOrNull()?.let { "1/${Math.round(it)} s" } ?: raw
+            else t.toDoubleOrNull()?.let { if (it >= 1) "%.1f s".format(java.util.Locale.US, it).removeSuffix(".0 s") + " s" else "1/${Math.round(1 / it)} s" } ?: raw
+        }
+        val focal = number(string("focal_length"))?.let { "%.1f mm".format(java.util.Locale.US, it).replace(".0 mm", " mm") }
+        // The lens often says what follows ("back camera 6.81mm f/1.85"): not said twice.
+        val said = listOfNotNull(number(string("aperture")), number(string("focal_length"))).map { "%.2f".format(java.util.Locale.US, it).trimEnd('0').trimEnd('.') }
+        val lensName = lens?.takeIf { l -> said.none { l.contains(it) } }
+        listOfNotNull(camera, lensName, aperture, exposure, meta?.optInt("iso", 0)?.takeIf { it > 0 }?.let { "ISO $it" }, focal)
+            .takeIf { it.isNotEmpty() }?.let { facts.addView(text(it.joinToString(" · "), 12f, soft)) }
+        // How big: pixels (and megapixels), duration for a video, the size of the file.
+        val width = meta?.optInt("width", 0) ?: 0
+        val height = meta?.optInt("height", 0) ?: 0
+        val seconds = meta?.optInt("duration", 0) ?: 0
+        listOfNotNull(
+            if (width > 0 && height > 0) "$width × $height" else null,
+            if (width > 0 && height > 0 && width.toLong() * height >= 500_000) "%.1f MP".format(width.toLong() * height / 1e6) else null,
+            if (seconds > 0) "%d:%02d".format(seconds / 60, seconds % 60) else null,
+            size(photo.size),
+        ).let { facts.addView(text(it.joinToString(" · "), 13f, soft)) }
+        facts.addView(text(photo.path, 12f, soft))
     }
 }

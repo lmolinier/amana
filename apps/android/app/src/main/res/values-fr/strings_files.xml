@@ -135,6 +135,7 @@
     <string name="preview_open_with">Ouvrir avec…</string>
     <string name="preview_loading">Chargement…</string>
     <string name="preview_motion">Lire la vidéo</string>
+    <string name="share_title">Partager</string>
     <string name="preview_failed">Ce fichier ne peut pas être lu.</string>
     <string name="preview_truncated">début seulement</string>
     <string name="preview_none">Pas d’aperçu pour ce type de fichier.</string>

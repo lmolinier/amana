@@ -346,6 +346,13 @@ fn find(node: &Node, space: &str, stem: &str) -> Option<Entry> {
         .cloned()
 }
 
+/// The description (JSON) of the picture with this content hash, if the sheets have one.
+pub fn meta(node: &Node, space: &str, stem: &str) -> Option<Vec<u8>> {
+    find(node, space, stem)
+        .map(|e| e.meta)
+        .filter(|m| !m.is_empty())
+}
+
 /// The thumbnail (JPEG, at most [`SIDE`] pixels) of the picture with this content hash.
 pub fn thumbnail(node: &Node, space: &str, stem: &str) -> Option<Vec<u8>> {
     find(node, space, stem).map(|e| e.jpeg)

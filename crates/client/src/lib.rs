@@ -649,6 +649,18 @@ impl Client {
         }
     }
 
+    /// The description of a picture (JSON), `None` when the node has none (or does not know the request).
+    pub fn picture_meta(&self, space: &str, hash: &str) -> Result<Option<Vec<u8>>, ClientError> {
+        let request = RemoteRequest::FilesPictureMeta {
+            space: space.into(),
+            hash: hash.into(),
+        };
+        match self.call(&request, None)? {
+            RemoteReply::PictureMeta(b) => Ok(Some(b).filter(|b| !b.is_empty())),
+            other => unexpected(other),
+        }
+    }
+
     pub fn rm(&self, space: &str, path: &str) -> Result<(), ClientError> {
         let request = RemoteRequest::FilesRm {
             space: space.into(),

@@ -87,7 +87,7 @@ object WorldMap {
  * split as one zooms in. Pinch and drag to move around, double-tap to zoom, tap a group to open
  * its pictures.
  */
-class PlacesMap(ctx: Context, private val space: String, private val spots: List<Spot>, private val onOpen: (List<Spot>) -> Unit) : View(ctx) {
+class PlacesMap(ctx: Context, private val space: String, private val spots: List<Spot>, private val maxZoom: Double = MAX_ZOOM, private val onOpen: (List<Spot>) -> Unit) : View(ctx) {
     private class Group(var x: Float, var y: Float, val spots: MutableList<Spot>) { lateinit var shown: Spot }
 
     /** Holds the thumbnail of one picture, loaded like the grid's, and tells the map when it arrives. */
@@ -139,7 +139,7 @@ class PlacesMap(ctx: Context, private val space: String, private val spots: List
         val spanX = max(wx.max() - wx.min(), 1e-7)
         val spanY = max(wy.max() - wy.min(), 1e-7)
         val room = min((width - 2 * radius - cell) / spanX, (height - 2 * radius - cell) / spanY)
-        zoom = (ln(room / tile) / ln(2.0)).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        zoom = (ln(room / tile) / ln(2.0)).coerceIn(MIN_ZOOM, maxZoom)
         groupsKey = ""
     }
 
@@ -269,7 +269,7 @@ class PlacesMap(ctx: Context, private val space: String, private val spots: List
 
     /** Zooms by `factor` keeping what is under (px, py) where it is. */
     private fun zoomBy(factor: Double, px: Float, py: Float) {
-        val next = (zoom + ln(factor) / ln(2.0)).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        val next = (zoom + ln(factor) / ln(2.0)).coerceIn(MIN_ZOOM, maxZoom)
         val underX = cx + (px - width / 2) / size(); val underY = cy + (py - height / 2) / size()
         zoom = next
         cx = underX - (px - width / 2) / size(); cy = underY - (py - height / 2) / size()

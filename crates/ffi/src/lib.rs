@@ -737,6 +737,12 @@ impl AmanaClient {
         })
     }
 
+    /// The description of a picture (JSON: `taken`, `camera`, `gps`…) as the node made it, `None`
+    /// when it has none.
+    pub fn picture_meta(&self, space: String, hash: String) -> Result<Option<Vec<u8>>, AmanaError> {
+        Ok(self.inner.picture_meta(&space, &hash)?)
+    }
+
     /// Number of the latest version of the space, `None` if it has none: the sync anchor the
     /// Finder asks about to know whether something changed.
     pub fn latest_seq(&self, space: String) -> Result<Option<u64>, AmanaError> {
