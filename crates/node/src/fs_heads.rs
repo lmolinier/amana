@@ -40,7 +40,17 @@ pub struct FsHeadStore {
     history: Arc<Mutex<HashMap<SpaceId, Kept>>>,
     /// One append at a time: the check of the tip, the publication and the update of the tip.
     appending: Arc<Mutex<()>>,
+    /// How many versions the snapshot of each space holds (see [`Self::save_snapshot`]).
+    snapshots: Arc<Mutex<HashMap<SpaceId, usize>>>,
 }
+
+/// The first line of a snapshot.
+const SNAPSHOT_MAGIC: &str = "AMHS1";
+/// A snapshot is written again when this many versions were read or added since the last one.
+#[cfg(not(test))]
+const SNAPSHOT_EVERY: usize = 1000;
+#[cfg(test)]
+const SNAPSHOT_EVERY: usize = 40;
 
 impl FsHeadStore {
     /// The versions kept in memory, per space.
@@ -71,6 +81,7 @@ impl FsHeadStore {
             tips: Arc::default(),
             history: Arc::default(),
             appending: Arc::default(),
+            snapshots: Arc::default(),
         })
     }
 
@@ -97,6 +108,8 @@ impl FsHeadStore {
     pub fn remove_space(&self, space: &SpaceId) -> io::Result<()> {
         self.tips.locked().remove(space);
         self.history.locked().remove(space);
+        self.snapshots.locked().remove(space);
+        let _ = fs::remove_file(self.snapshot_path(space));
         match fs::remove_dir_all(self.space_dir(space)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
@@ -105,6 +118,89 @@ impl FsHeadStore {
 
     fn space_dir(&self, space: &SpaceId) -> PathBuf {
         self.root.join(space.to_string())
+    }
+
+    /// The snapshot of a space sits next to its folder of versions, not in it.
+    fn snapshot_path(&self, space: &SpaceId) -> PathBuf {
+        self.root.join(format!("{space}.snapshot"))
+    }
+
+    /// The versions the last snapshot of the space holds, or none if there is no usable one.
+    ///
+    /// A space with tens of thousands of versions is tens of thousands of small files, and on a
+    /// network disk each one is a round trip: reading them again at every start kept the disk busy
+    /// for many minutes, and everything else with it. The snapshot is one file, read in one go.
+    /// Whatever is wrong with it (a missing line, a number out of order, a version that does not
+    /// follow the one before, a sum that does not match) makes it unused: the folder is the truth.
+    fn read_snapshot(&self, space: &SpaceId) -> Option<Vec<Head>> {
+        let bytes = fs::read(self.snapshot_path(space)).ok()?;
+        let end = bytes.iter().position(|&b| b == b'\n')?;
+        let header = std::str::from_utf8(&bytes[..end]).ok()?;
+        let mut parts = header.split(' ');
+        if parts.next()? != SNAPSHOT_MAGIC {
+            return None;
+        }
+        let count: usize = parts.next()?.parse().ok()?;
+        let sum: Hash = parts.next()?.parse().ok()?;
+        let body = &bytes[end + 1..];
+        if Hash::of(body) != sum {
+            return None;
+        }
+        let mut heads: Vec<Head> = Vec::with_capacity(count);
+        let mut at = 0;
+        while at < body.len() {
+            let len = u32::from_be_bytes(body.get(at..at + 4)?.try_into().ok()?) as usize;
+            let head: Head = canonical::decode(body.get(at + 4..at + 4 + len)?).ok()?;
+            at += 4 + len;
+            let follows = match heads.last() {
+                None => true,
+                Some(last) => {
+                    head.body.seq == last.body.seq + 1 && head.body.prev == Some(last.hash())
+                }
+            };
+            if head.body.space != *space || !follows {
+                return None;
+            }
+            heads.push(head);
+        }
+        (heads.len() == count).then_some(heads)
+    }
+
+    /// Writes the versions of the space in one file, replacing the last snapshot (written aside,
+    /// then renamed: a snapshot is whole or absent). A failure is not one: the next start reads
+    /// the folder, as before snapshots.
+    fn save_snapshot(&self, space: &SpaceId, heads: &[Head]) {
+        let mut body = Vec::new();
+        for head in heads {
+            let Ok(bytes) = canonical::encode(head) else {
+                return;
+            };
+            body.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
+            body.extend_from_slice(&bytes);
+        }
+        let mut out =
+            format!("{SNAPSHOT_MAGIC} {} {}\n", heads.len(), Hash::of(&body)).into_bytes();
+        out.extend_from_slice(&body);
+        let target = self.snapshot_path(space);
+        let tmp = self.root.join(format!(
+            ".tmp-snapshot-{}",
+            hex::encode(random_bytes::<8>())
+        ));
+        let written = (|| -> io::Result<()> {
+            use std::io::Write;
+            let mut file = create_new_private(&tmp)?;
+            file.write_all(&out)?;
+            file.sync_all()?;
+            fs::rename(&tmp, &target)
+        })();
+        match written {
+            Ok(()) => {
+                self.snapshots.locked().insert(*space, heads.len());
+            }
+            Err(_) => {
+                let _ = fs::remove_file(&tmp);
+            }
+        }
     }
 
     fn head_path(dir: &Path, seq: u64) -> PathBuf {
@@ -269,6 +365,14 @@ impl FsHeadStore {
         space: &SpaceId,
     ) -> Result<&'a Vec<Head>, HeadStoreError> {
         let dir = self.space_dir(space);
+        // After a start nothing is kept yet: the snapshot gives what it holds, and the folder
+        // only what came after.
+        if known.is_empty() {
+            if let Some(heads) = self.read_snapshot(space) {
+                self.snapshots.locked().insert(*space, heads.len());
+                *known = heads;
+            }
+        }
         // What is kept still holds while its first and last files are there: only the numbers
         // after it are looked for, one file each. Listing a folder of tens of thousands of files
         // is a long job on a network disk, and a version is added after nearly every write.
@@ -298,6 +402,10 @@ impl FsHeadStore {
                 known.clear();
             }
             known.extend(Self::read_heads(&dir, &seqs[known.len()..])?);
+        }
+        let saved = self.snapshots.locked().get(space).copied().unwrap_or(0);
+        if known.len() >= saved + SNAPSHOT_EVERY {
+            self.save_snapshot(space, known);
         }
         Ok(known)
     }
@@ -412,6 +520,65 @@ mod tests {
         assert_eq!(store.history(&space).unwrap(), vec![h0.clone(), h1]);
         assert_eq!(store.get(&space, &h0.hash()).unwrap(), Some(h0));
         assert_eq!(store.list_spaces().unwrap(), vec![space]);
+    }
+
+    /// Appends a chain of `n` versions to a store in `dir`.
+    fn chain(dir: &Path, n: u64) -> (SpaceId, Vec<Head>, MemberIdentity) {
+        let alice = person();
+        let space = Space::create(&alice).id();
+        let store = FsHeadStore::open(dir).unwrap();
+        let mut heads: Vec<Head> = Vec::new();
+        for seq in 0..n {
+            let prev = heads.last().map(Head::hash);
+            let h = head(&alice, space, seq, prev, &seq.to_be_bytes());
+            store.append(&h).unwrap();
+            heads.push(h);
+        }
+        (space, heads, alice)
+    }
+
+    #[test]
+    fn a_start_reads_the_snapshot_and_only_what_came_after() {
+        let dir = tempfile::tempdir().unwrap();
+        let (space, heads, alice) = chain(dir.path(), SNAPSHOT_EVERY as u64 + 20);
+        // The first read writes the snapshot.
+        let first = FsHeadStore::open(dir.path()).unwrap();
+        assert_eq!(first.history(&space).unwrap(), heads);
+        assert!(first.snapshot_path(&space).exists());
+        // A version in the middle goes missing from the folder: only the snapshot still has it,
+        // so a start that gets it back from there used the snapshot.
+        fs::remove_file(FsHeadStore::head_path(&first.space_dir(&space), 20)).unwrap();
+        let second = FsHeadStore::open(dir.path()).unwrap();
+        assert_eq!(second.history(&space).unwrap(), heads);
+        // A version added after the snapshot is found in the folder.
+        let last = heads.last().unwrap();
+        let next = head(
+            &alice,
+            space,
+            last.body.seq + 1,
+            Some(last.hash()),
+            b"after",
+        );
+        second.append(&next).unwrap();
+        let third = FsHeadStore::open(dir.path()).unwrap();
+        assert_eq!(third.history(&space).unwrap().len(), heads.len() + 1);
+    }
+
+    #[test]
+    fn a_damaged_snapshot_is_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let (space, heads, _) = chain(dir.path(), SNAPSHOT_EVERY as u64 + 5);
+        let store = FsHeadStore::open(dir.path()).unwrap();
+        store.history(&space).unwrap();
+        let path = store.snapshot_path(&space);
+        let mut bytes = fs::read(&path).unwrap();
+        let at = bytes.len() / 2;
+        bytes[at] ^= 0xFF;
+        fs::write(&path, bytes).unwrap();
+        fs::remove_file(FsHeadStore::head_path(&store.space_dir(&space), 3)).unwrap();
+        let again = FsHeadStore::open(dir.path()).unwrap();
+        // The folder is the truth: without the missing file, one version less.
+        assert_eq!(again.history(&space).unwrap().len(), heads.len() - 1);
     }
 
     #[test]

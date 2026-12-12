@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.5 — 2026-12-12
+
+#### Changed
+
+- A node keeps a **snapshot** of the versions of each space (`heads/<space>.snapshot`, rewritten every 1000 versions read or added). A start reads that one file and then only the versions that came after, instead of every version file: on a network disk, the 63 000 versions of a space that was backed up file by file kept the disk busy for many minutes at each start, and everything else with it (pictures that would not open). A snapshot that does not match the folder is ignored and the folder is read, as before.
+
 ## 0.10.4 — 2026-12-12
 
 #### Added
