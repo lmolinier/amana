@@ -191,6 +191,13 @@ fn serve(
         RemoteRequest::FilesPut { space, path } => {
             node.add_file(&space, &path, upload).map(RemoteReply::File)
         }
+        RemoteRequest::FilesPutMany { space, files } => node
+            .add_files_from(
+                &space,
+                files.into_iter().map(|f| (f.path, f.size)).collect(),
+                upload,
+            )
+            .map(RemoteReply::Files),
         // The background work is the daemon's: every account sees its own, the administrator
         // sees and controls all of it.
         RemoteRequest::Jobs => Ok(RemoteReply::Jobs(
@@ -327,7 +334,7 @@ impl Node {
             }
             RemoteRequest::Session => RemoteReply::Session(self.remote_session(device)?),
             RemoteRequest::Usage => RemoteReply::Usage(self.usage()),
-            RemoteRequest::FilesPut { .. } => {
+            RemoteRequest::FilesPut { .. } | RemoteRequest::FilesPutMany { .. } => {
                 return Err(NodeError::Invalid("upload without a body".into()))
             }
             RemoteRequest::SpaceShare { .. }

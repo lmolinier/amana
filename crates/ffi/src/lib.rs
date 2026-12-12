@@ -466,6 +466,13 @@ pub struct AmanaClient {
     sent: Arc<AtomicU64>,
 }
 
+/// A file of [`AmanaClient::upload_many`]: where it goes in the space, and where it is read from.
+#[derive(uniffi::Record)]
+pub struct UploadItem {
+    pub path: String,
+    pub source: String,
+}
+
 /// A file that counts the bytes read from it.
 struct Counting {
     file: File,
@@ -772,6 +779,38 @@ impl AmanaClient {
             modified: f.modified,
             content_hash: f.content_hash,
         })
+    }
+
+    /// Uploads several local files in **one** version of the space: each item is put at its
+    /// `path` from its local `source`. All or nothing: if a file cannot be read, or has changed
+    /// since it was listed, nothing is published and the call fails (upload the files one by one
+    /// to find which). The files are opened first, so one that is gone fails before anything is sent.
+    pub fn upload_many(
+        &self,
+        space: String,
+        items: Vec<UploadItem>,
+    ) -> Result<Vec<FileInfo>, AmanaError> {
+        let mut files: Vec<(String, u64, Box<dyn std::io::Read + Send>)> =
+            Vec::with_capacity(items.len());
+        for item in items {
+            let file = File::open(&item.source)?;
+            let size = file.metadata()?.len();
+            let content = Counting {
+                file,
+                sent: self.sent.clone(),
+            };
+            files.push((item.path, size, Box::new(content)));
+        }
+        Ok(self
+            .inner
+            .put_many(&space, files)?
+            .into_iter()
+            .map(|f| FileInfo {
+                size: f.size,
+                modified: f.modified,
+                content_hash: f.content_hash,
+            })
+            .collect())
     }
 
     /// Downloads `path` from the swarm to the local file `destination` (verified as written; the

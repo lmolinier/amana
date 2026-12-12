@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.10.0 — 2026-12-12
+
+#### Changed
+
+- **Files uploaded together make one version.** Each file sent made a version of the space, and a phone that backs up tens of thousands of photos made tens of thousands of versions, each to be read, replicated and kept (a deletion or a collection walks them all). A new request, `FilesPutMany`, puts several files in one version, all or nothing; the Android backup sends its small files (under 100 MB) fifty at a time, or 64 MB at a time, and falls back to one by one if a batch fails, to find the file at fault. Larger files still go alone. Older apps keep working: the single upload is unchanged. The versions already written stay.
+- Android: the actions of the "Background work" card are tidier: "Build now" and "Pause all" side by side, and the three rebuilds behind a single "Rebuild an index…" menu.
+
+#### Fixed
+
+- **Deleting a space no longer stops the node from answering.** The deletion held the node's state and its writers while it walked the versions of every other space, which on a slow disk takes minutes: during that time the phones and the other nodes found the node unreachable. The walk is now made first with nothing held, through the index of reachable chunks the node keeps up to date (the same one the garbage collection uses); under the guard only what was written meanwhile is read.
+
+
 ## 0.9.13 — 2026-12-11
 
 #### Fixed

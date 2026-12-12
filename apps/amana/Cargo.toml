@@ -1,6 +1,6 @@
 [package]
 name = "amana"
-version = "0.9.13"
+version = "0.10.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -19,13 +19,13 @@ name = "amanad"
 path = "src/bin/amanad.rs"
 
 [dependencies]
-amana-bootstrap = { version = "0.9.0", path = "../../crates/bootstrap" }
-amana-crypto = { version = "0.9.0", path = "../../crates/crypto" }
-amana-client = { version = "0.9.0", path = "../../crates/client" }
-amana-node = { version = "0.9.0", path = "../../crates/node" }
-amana-photos = { version = "0.9.0", path = "../../crates/photos" }
-amana-plugins = { version = "0.9.0", path = "../../crates/plugins" }
-amana-web = { version = "0.9.0", path = "../../crates/web" }
+amana-bootstrap = { version = "0.10.0", path = "../../crates/bootstrap" }
+amana-crypto = { version = "0.10.0", path = "../../crates/crypto" }
+amana-client = { version = "0.10.0", path = "../../crates/client" }
+amana-node = { version = "0.10.0", path = "../../crates/node" }
+amana-photos = { version = "0.10.0", path = "../../crates/photos" }
+amana-plugins = { version = "0.10.0", path = "../../crates/plugins" }
+amana-web = { version = "0.10.0", path = "../../crates/web" }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 clap_complete = "4.6.12"
 inquire = { version = "0.9.5", default-features = false, features = ["crossterm"] }

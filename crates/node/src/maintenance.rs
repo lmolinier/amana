@@ -26,7 +26,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use amana_library::{ChunkingConfig, HeadStore as _, Library, Space};
+use amana_crypto::Hash;
+use amana_identity::MemberId;
+use amana_library::{ChunkingConfig, Head, HeadStore as _, Library, LibraryError, Space};
 use amana_storage::{ChunkId, ChunkStore};
 use amana_store_fs::private::write_atomic_private;
 use amana_store_fs::{ChunkInfo, FsChunkStore, Integrity, PackOptions, PackReport, StoreStats};
@@ -806,6 +808,22 @@ impl Node {
 
     // ----- Deleting a space ----------------------------------------------------------
 
+    /// Takes out of `doomed` what `space` still uses: for one of ours, what retention keeps (the
+    /// index remembered between calls); for one read on demand, all it references in the cache.
+    fn spare_space(
+        &self,
+        library: &Library,
+        space: &Space,
+        me: &MemberId,
+        doomed: &mut HashSet<ChunkId>,
+    ) -> Result<(), LibraryError> {
+        if space.is_owned_by(me) {
+            self.spare_retained(library, space, doomed)
+        } else {
+            library.spare_reachable(space, true, true, doomed)
+        }
+    }
+
     /// Deletes one of **our** spaces and everything that belongs to it: its entry (and the keys),
     /// its versions, its chunks (those another space does not share), then, at every reachable
     /// host, its versions and its chunks. A host that cannot be reached keeps what it holds: it
@@ -825,6 +843,70 @@ impl Node {
             ));
         }
         let me = self.identity.id();
+        let library = Library::new(
+            self.local_chunks.clone() as Arc<dyn ChunkStore>,
+            self.heads.clone() as Arc<dyn amana_library::HeadStore>,
+            self.clock.clone(),
+            ChunkingConfig::default(),
+        );
+        let not_traversable = |what: &str, e: LibraryError| {
+            NodeError::Invalid(format!(
+                "nothing was deleted: {what} cannot be traversed ({e})"
+            ))
+        };
+
+        // Walking the versions of the spaces is the long part, and on a slow disk it takes
+        // minutes. It is done first, with nothing held: the node goes on serving and storing. What
+        // the writers do meanwhile is picked up below, under the guard, which only reads what was
+        // written since.
+        let early_space = self
+            .state()
+            .spaces
+            .get(name)
+            .ok_or_else(|| NodeError::NoSuchSpace(name.to_string()))?
+            .clone();
+        if !early_space.is_owned_by(&me) {
+            return Err(NodeError::Invalid(format!(
+                "{name} is a space shared with us: forget it instead"
+            )));
+        }
+        let seen: HashSet<Hash> = self
+            .heads
+            .history(&early_space.id())
+            .map_err(|e| NodeError::Invalid(format!("the space cannot be traversed: {e}")))?
+            .iter()
+            .map(Head::hash)
+            .collect();
+        // Everything the space ever referenced, minus what other spaces still use.
+        let mut doomed: HashSet<ChunkId> = library
+            .reachable_chunks_lenient(&early_space, true)
+            .map_err(|e| NodeError::Invalid(format!("the space cannot be traversed: {e}")))?
+            .into_iter()
+            .collect();
+        let others: Vec<(String, Space)> = self
+            .state()
+            .spaces
+            .iter()
+            .filter(|(n, _)| n.as_str() != name)
+            .map(|(n, sp)| (n.clone(), sp.clone()))
+            .collect();
+        // The tip of each space read on demand when it was walked: it is walked again only if it moved.
+        let mut walked: HashMap<String, Option<Hash>> = HashMap::new();
+        for (other_name, other) in &others {
+            self.spare_space(&library, other, &me, &mut doomed)
+                .map_err(|e| not_traversable(&format!("space {other_name}"), e))?;
+            if !other.is_owned_by(&me) {
+                walked.insert(
+                    other_name.clone(),
+                    self.heads
+                        .latest(&other.id())
+                        .ok()
+                        .flatten()
+                        .map(|h| h.hash()),
+                );
+            }
+        }
+
         let (space_id, local_chunks) = {
             let _writers = self.exclusive_guard();
             let mut state = self.state();
@@ -838,30 +920,40 @@ impl Node {
                     "{name} is a space shared with us: forget it instead"
                 )));
             }
-            let library = Library::new(
-                self.local_chunks.clone() as Arc<dyn ChunkStore>,
-                self.heads.clone() as Arc<dyn amana_library::HeadStore>,
-                self.clock.clone(),
-                ChunkingConfig::default(),
-            );
-            // Everything the space ever referenced, minus what other spaces still use.
-            let mut doomed: HashSet<ChunkId> = library
-                .reachable_chunks_lenient(&space, true)
+            // What was written to the space since: its new versions only.
+            let fresh: Vec<Head> = self
+                .heads
+                .history(&space.id())
                 .map_err(|e| NodeError::Invalid(format!("the space cannot be traversed: {e}")))?
                 .into_iter()
+                .filter(|h| !seen.contains(&h.hash()))
                 .collect();
+            doomed.extend(
+                library
+                    .reachable_chunks_of(&space, &fresh, true)
+                    .map_err(|e| {
+                        NodeError::Invalid(format!("the space cannot be traversed: {e}"))
+                    })?,
+            );
+            // The other spaces, as they are now: the ones that did not change cost nothing (their
+            // index is up to date); a space read on demand is walked again only if it moved.
             for (other_name, other) in &state.spaces {
                 if other_name == name {
                     continue;
                 }
-                // Struck off as the folders are read: the chunks of a large space are not listed.
-                library
-                    .spare_reachable(other, true, true, &mut doomed)
-                    .map_err(|e| {
-                        NodeError::Invalid(format!(
-                            "nothing was deleted: space {other_name} cannot be traversed ({e})"
-                        ))
-                    })?;
+                if !other.is_owned_by(&me) {
+                    let tip = self
+                        .heads
+                        .latest(&other.id())
+                        .ok()
+                        .flatten()
+                        .map(|h| h.hash());
+                    if walked.get(other_name) == Some(&tip) {
+                        continue;
+                    }
+                }
+                self.spare_space(&library, other, &me, &mut doomed)
+                    .map_err(|e| not_traversable(&format!("space {other_name}"), e))?;
             }
             state.spaces.remove(name);
             self.persist(state)?;
