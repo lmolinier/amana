@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.4 — 2026-12-12
+
+#### Added
+
+- Web: files uploaded together make **one** version of the space, as on Android (`PUT /api/files/upload-many`): small files are sent in groups of up to 50 files or 64 MB, big ones alone, and a group that fails is sent file by file.
+- Web: the details of a picture give the name of the city (`GET /api/photos/place`, from the list of cities the node carries), and a motion photo has a play button in the viewer that plays its video (`GET /api/photos/motion` finds it, `/api/files/stream?from=` serves it).
+
+#### Changed
+
+- A node under memory pressure lets the writers have the room before the garbage collection lists the chunks of another space, and before the host checks grow the set of chunks of a space.
+- The file browser of the web page hides `.sheets` and `.index` as well as `.thumbnails` and `.albums`.
+- Android: the code that read thumbnails and descriptions from the `.thumbnails` files of nodes older than the sheets is gone (the node still moves such spaces to sheets by itself).
+
 ## 0.10.3 — 2026-12-12
 
 #### Changed

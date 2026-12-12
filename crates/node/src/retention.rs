@@ -255,6 +255,9 @@ impl Node {
         after: Option<Checkpoint>,
     ) -> Result<Snapshot, LibraryError> {
         let kept = self.retained_heads(space)?;
+        // Nothing is held yet: over its memory objective, the node lets what is more urgent have
+        // the room before it grows the set of chunks of a space.
+        amana_shared_kernel::memory::wait_for_room();
         // One lock per space, not one for all of them: a slow read of one space's folders must
         // not hold up the others.
         let index = self

@@ -328,15 +328,15 @@ object Thumbs {
         if (Accounts.activeId(ctx) != first.account) { batch.forEach { done(it.key, null) }; return }
         val size = sizeFor(first.tier)
         val stems = batch.map { it.stem }.distinct()
-        if (System.currentTimeMillis() < batchesDownUntil) return legacy(batch)
+        if (System.currentTimeMillis() < batchesDownUntil) return batch.forEach { done(it.key, null) }
         val result = try {
             Node.client(ctx).thumbnails(first.space, stems, size.toUShort())
         } catch (e: AmanaException.Network) {
             return batch.forEach { done(it.key, null) } // unreachable: the cells ask again when scrolled to
         } catch (e: Exception) {
-            // A node that does not know the grouped request: one file at a time, and not asked again for a while.
+            // A node that does not know the grouped request: not asked again for a while.
             batchesDownUntil = System.currentTimeMillis() + 10 * 60 * 1000L
-            return legacy(batch)
+            return batch.forEach { done(it.key, null) }
         }
         trimSometimes(File(ctx.cacheDir, "thumbs"))
         val byStem = result.found.associateBy { it.hash }
@@ -358,34 +358,6 @@ object Thumbs {
                 r.tries < 3 -> { r.tries++; urgent(r) }
                 else -> done(r.key, null)
             }
-        }
-    }
-
-    /** One file at a time, as before the grouped request. */
-    private fun legacy(batch: List<Req>) {
-        batch.forEach { r ->
-            val bitmap = downloadFull(r.ctx, r.account, r.space, r.stem, r.base)?.let { f -> decode(f, r.tier)?.also { mem.put(r.key, it) } }
-            done(r.key, bitmap)
-        }
-    }
-
-    private fun downloadFull(ctx: Context, account: String, space: String, stem: String, base: String): File? {
-        if (Accounts.activeId(ctx) != account) return null
-        val file = fileFull(ctx, account, space, stem)
-        if (file.exists()) return file
-        file.parentFile?.mkdirs()
-        val part = File.createTempFile(".$stem", ".part", file.parentFile)
-        try {
-            val c = Node.client(ctx)
-            try { c.download(space, thumbPath(stem, "jpg"), part.path) }
-            // Made before the folders: still where it was.
-            catch (e: AmanaException.NotFound) { c.download(space, "$THUMBNAILS/$stem.jpg", part.path) }
-            if (!part.renameTo(file)) part.delete()
-            return file
-        } catch (e: AmanaException.NotFound) {
-            part.delete(); missing[base] = System.currentTimeMillis(); return null
-        } catch (e: Exception) {
-            part.delete(); return null
         }
     }
 

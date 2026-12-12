@@ -17,6 +17,11 @@ const view = ref('library'); // 'library', 'albums' or the id of an album
 const shown = ref(-1);
 const full = ref('');
 const info = ref(false);
+// The video of the motion photo being looked at: where it starts in the file (null: not one), and whether it plays.
+const motion = ref(null);
+const playing = ref(false);
+// The name of the city where the picture was taken, from its position.
+const place = ref('');
 const selected = ref(new Set());
 const picking = ref(false);
 let fullToken = 0;
@@ -26,7 +31,7 @@ let timer;
 
 const writable = computed(() => spaces.value.find((s) => s.name === space.value)?.owned);
 const urlOf = (p) => '/api/files/download?' + query({ space: space.value, path: p.path });
-const streamOf = (p) => '/api/files/stream?' + query({ space: space.value, path: p.path });
+const streamOf = (p, from = 0) => '/api/files/stream?' + query(from ? { space: space.value, path: p.path, from } : { space: space.value, path: p.path });
 const thumbOf = (hash) => '/api/photos/thumbnail?' + query({ space: space.value, hash });
 // When it was taken: the camera's date, else the file's.
 const dateOf = (p) => (p.meta?.taken ? new Date(p.meta.taken) : new Date((p.modified || 0) * 1000));
@@ -63,7 +68,7 @@ const facts = computed(() => {
     ['Exposure', [m.exposure, m.aperture, m.focal_length, m.iso ? 'ISO ' + m.iso : null].filter(Boolean).join(' · ') || null],
     ['Duration', isVideo(p.name, p.meta) ? clock(m.duration) : null],
     ['Size', m.width ? `${m.width} × ${m.height} · ${size(p.size)}` : size(p.size)],
-    ['Place', m.gps ? `${m.gps[0].toFixed(5)}, ${m.gps[1].toFixed(5)}` : null],
+    ['Place', m.gps ? [place.value, `${m.gps[0].toFixed(5)}, ${m.gps[1].toFixed(5)}`].filter(Boolean).join(' · ') : null],
     ['File', p.path],
   ];
   return rows.filter(([, v]) => v);
@@ -203,6 +208,10 @@ async function show(i) {
   const mine = ++fullToken;
   if (full.value) URL.revokeObjectURL(full.value);
   full.value = '';
+  motion.value = null;
+  playing.value = false;
+  place.value = '';
+  lookUp(list.value[i], mine);
   // A video is played where it is, in pieces, by the player: not fetched whole.
   if (isVideo(list.value[i].name, list.value[i].meta)) return;
   try {
@@ -220,8 +229,23 @@ async function show(i) {
   }
 }
 
+// What the node tells of the picture beside its description: the city of its position, and where
+// the video of a motion photo starts. Neither is worth an error: the picture is shown anyway.
+async function lookUp(p, mine) {
+  const gps = p.meta?.gps;
+  if (gps) {
+    const found = await api('GET', '/api/photos/place?' + query({ lat: gps[0], lon: gps[1] })).catch(() => null);
+    if (mine === fullToken && found) place.value = [found.city, found.country].filter(Boolean).join(', ');
+  }
+  if (!isVideo(p.name, p.meta) && /\.jpe?g$/i.test(p.name)) {
+    const found = await api('GET', '/api/photos/motion?' + query({ space: space.value, path: p.path })).catch(() => null);
+    if (mine === fullToken && found?.start) motion.value = found.start;
+  }
+}
+
 function close() {
   shown.value = -1;
+  playing.value = false;
   fullToken++;
   if (full.value) URL.revokeObjectURL(full.value);
   full.value = '';
@@ -338,6 +362,7 @@ onBeforeUnmount(() => { token++; clearTimeout(timer); window.removeEventListener
       <span class="title">{{ current.name }}</span>
       <span class="muted">{{ shown + 1 }} / {{ list.length }}</span>
       <button v-if="album && writable" class="iconbtn" title="Use as the cover" @click="makeCover(current)"><Icon name="image" :size="20" /></button>
+      <button v-if="motion" class="iconbtn" :class="{ on: playing }" title="Play the motion" @click="playing = !playing"><Icon name="play" :size="20" /></button>
       <button class="iconbtn" :class="{ on: info }" title="Details" @click="info = !info"><Icon name="info" :size="20" /></button>
       <a class="iconbtn" :href="urlOf(current)" title="Download" download @click.prevent="download(urlOf(current))"><Icon name="download" :size="20" /></a>
       <button class="iconbtn" title="Close (Esc)" @click="close"><Icon name="x" :size="22" /></button>
@@ -346,6 +371,7 @@ onBeforeUnmount(() => { token++; clearTimeout(timer); window.removeEventListener
       <div class="stage" @mousedown.self="close">
         <button v-if="shown > 0" class="iconbtn nav prev" title="Previous" @click="show(shown - 1)"><Icon name="arrow-left" :size="26" /></button>
         <video v-if="isVideo(current.name, current.meta)" :key="current.content_hash" :src="streamOf(current)" controls autoplay playsinline></video>
+        <video v-else-if="playing && motion" :key="current.content_hash + 'm'" :src="streamOf(current, motion)" controls autoplay loop playsinline @click.stop></video>
         <img v-else-if="full" :src="full" :alt="current.name">
         <span v-else class="spin">Loading…</span>
         <button v-if="shown < list.length - 1" class="iconbtn nav next" title="Next" @click="show(shown + 1)"><Icon name="arrow-right" :size="26" /></button>

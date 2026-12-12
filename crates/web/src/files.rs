@@ -69,6 +69,56 @@ pub(crate) async fn photos(
     node_call(move || photo_list(&node, &t.space)).await
 }
 
+/// Where the video of a motion photo starts in its file, if the file is one (`{"start": null}`
+/// when it is not): the player is then given the file from there (`/api/files/stream?from=`).
+pub(crate) async fn photo_motion(
+    ctx: Ctx,
+    Query(t): Query<Target>,
+) -> ApiResult<serde_json::Value> {
+    let node = ctx.node.clone();
+    node_call(move || {
+        let (dir, name) = t.path.rsplit_once('/').unwrap_or(("", t.path.as_str()));
+        let size = node
+            .list_detailed(&t.space, dir)?
+            .into_iter()
+            .find(|e| !e.is_dir && e.name == name)
+            .and_then(|e| e.size)
+            .unwrap_or(0);
+        let mut head = Vec::new();
+        let want = (amana_photos::motion::HEAD as u64).min(size);
+        node.read_range(&t.space, &t.path, 0, want, &mut head)?;
+        let start = amana_photos::motion::video_start(&head, size);
+        let mut first = Vec::new();
+        let start = match start {
+            Some(at) => {
+                node.read_range(&t.space, &t.path, at, 8, &mut first)?;
+                amana_photos::motion::is_mp4(&first).then_some(at)
+            }
+            None => None,
+        };
+        Ok(serde_json::json!({ "start": start }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PlaceQuery {
+    lat: f64,
+    lon: f64,
+}
+
+/// The name of the city nearest to a position, from the list the node carries (nothing is asked
+/// of any service): `{"city": "Montrouge", "country": "FR", "metro": "Paris"}`, `null` when no city
+/// is near.
+pub(crate) async fn photo_place(Query(q): Query<PlaceQuery>) -> Json<serde_json::Value> {
+    Json(match amana_node::geo::near(q.lat, q.lon) {
+        Some((city, big)) => serde_json::json!({
+            "city": city.name, "country": city.cc, "metro": big.map(|b| b.name.clone()),
+        }),
+        None => serde_json::Value::Null,
+    })
+}
+
 #[derive(Deserialize)]
 pub(crate) struct ThumbnailQuery {
     space: String,
@@ -167,11 +217,8 @@ impl Read for BodyReader {
     }
 }
 
-pub(crate) async fn upload(
-    ctx: Ctx,
-    Query(t): Query<Target>,
-    body: Body,
-) -> ApiResult<amana_node::FileSummary> {
+/// The body of a request as a blocking reader, fed by a task that pumps its chunks.
+fn body_reader(body: Body) -> BodyReader {
     let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(4);
     tokio::spawn(async move {
         let mut stream = body.into_data_stream();
@@ -181,13 +228,65 @@ pub(crate) async fn upload(
             }
         }
     });
-    let reader = BodyReader {
+    BodyReader {
         chunks: rx,
         current: Bytes::new(),
-    };
+    }
+}
+
+pub(crate) async fn upload(
+    ctx: Ctx,
+    Query(t): Query<Target>,
+    body: Body,
+) -> ApiResult<amana_node::FileSummary> {
+    let reader = body_reader(body);
     let node = ctx.node.clone();
     // Only owned spaces accept writes, so this never waits for the network.
     node_call(move || node.add_file(&t.space, &t.path, reader)).await
+}
+
+/// A file of an [`upload_many`] body: where it goes, and how many bytes it has.
+#[derive(Deserialize)]
+struct ManyFile {
+    path: String,
+    size: u64,
+}
+
+/// The longest list of files an [`upload_many`] body may start with.
+const MANY_LIST_LIMIT: usize = 4 << 20;
+
+/// Several files in **one** version of the space (a browser that drops a folder of photos would
+/// otherwise make a version for each). The body is the length of the list (4 bytes, big endian),
+/// the list as JSON (`[{"path": "a/b.jpg", "size": 123}, …]`), then the contents of the files one
+/// after the other, in the order listed. All or nothing.
+pub(crate) async fn upload_many(
+    ctx: Ctx,
+    Query(t): Query<Target>,
+    body: Body,
+) -> ApiResult<Vec<amana_node::FileSummary>> {
+    let mut reader = body_reader(body);
+    let node = ctx.node.clone();
+    node_call(move || {
+        let mut len = [0u8; 4];
+        reader
+            .read_exact(&mut len)
+            .map_err(|e| amana_node::NodeError::Invalid(format!("no list of files: {e}")))?;
+        let len = u32::from_be_bytes(len) as usize;
+        if len > MANY_LIST_LIMIT {
+            return Err(amana_node::NodeError::Invalid(
+                "the list of files is too long".into(),
+            ));
+        }
+        let mut list = vec![0u8; len];
+        reader.read_exact(&mut list).map_err(|e| {
+            amana_node::NodeError::Invalid(format!("the list of files ends early: {e}"))
+        })?;
+        let files: Vec<ManyFile> = serde_json::from_slice(&list)
+            .map_err(|e| amana_node::NodeError::Invalid(format!("the list of files: {e}")))?;
+        let files = files.into_iter().map(|f| (f.path, f.size)).collect();
+        node.add_files_from(&t.space, files, &mut reader)
+    })
+    .await
 }
 
 pub(crate) enum Piece {
@@ -241,11 +340,25 @@ static DOWNLOADS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX
 /// needs (`Range`), the end of the file for its index, then where the viewer jumps to, and the node
 /// reads only the chunks that hold it. Without ranges a browser would have to download the whole
 /// film before playing it, and some (Safari) refuse to play it at all.
+#[derive(Deserialize)]
+pub(crate) struct StreamTarget {
+    space: String,
+    path: String,
+    /// Where the part to play starts in the file (default: the whole file).
+    #[serde(default)]
+    from: u64,
+}
+
 pub(crate) async fn stream(
     ctx: Ctx,
     headers: HeaderMap,
-    Query(t): Query<Target>,
+    Query(t): Query<StreamTarget>,
 ) -> Result<Response, ApiError> {
+    let from = t.from;
+    let t = Target {
+        space: t.space,
+        path: t.path,
+    };
     let node = ctx.node.clone();
     let (space, path) = (t.space.clone(), t.path.clone());
     let size = {
@@ -265,6 +378,15 @@ pub(crate) async fn stream(
         .map_err(ApiError::from)?
     }
     .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "not_found", "no such file"))?;
+    // `from`: the file is taken to start there (the video of a motion photo is the end of it).
+    if from >= size && from > 0 {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "no such part",
+        ));
+    }
+    let size = size - from;
     let asked = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
     let Some((start, len, partial)) = amana_node::media::byte_range(asked, size) else {
         return Ok((
@@ -279,14 +401,18 @@ pub(crate) async fn stream(
         .acquire()
         .await
         .map_err(|_| ApiError::internal())?;
-    let name = path.clone();
+    let name = if from > 0 {
+        "motion.mp4".to_string()
+    } else {
+        path.clone()
+    };
     std::thread::Builder::new()
         .name("amana-web-stream".into())
         .spawn(move || {
             let _permit = permit;
             let mut writer = BodyWriter(tx.clone());
             if len > 0 {
-                if let Err(error) = node.read_range(&space, &path, start, len, &mut writer) {
+                if let Err(error) = node.read_range(&space, &path, from + start, len, &mut writer) {
                     let _ = tx.blocking_send(Piece::Failed(error.into()));
                 }
             }

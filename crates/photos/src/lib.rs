@@ -20,6 +20,7 @@ mod gate;
 pub mod index;
 mod jpeg;
 mod meta;
+pub mod motion;
 mod thumb;
 
 use std::{

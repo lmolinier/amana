@@ -25,16 +25,15 @@ import uniffi.amana_ffi.AmanaException
 
 /**
  * What the web gallery shows, read the same way: the pictures of a space (any folder), their
- * thumbnails and descriptions in `.thumbnails/<first two of the hash>/<content hash>.jpg|json` (made by the node), and the
+ * thumbnails and descriptions (made by the node, asked for by the hash of the content), and the
  * albums in `.albums/<id>.json` (small files of the space).
  */
+/** The folder older nodes kept thumbnails in: still hidden from the file browser. */
 const val THUMBNAILS = ".thumbnails"
 const val ALBUMS = ".albums"
 private val PICTURES = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp")
 
 fun isPicture(name: String) = name.substringAfterLast('.', "").lowercase() in PICTURES
-/** Where the node keeps a thumbnail: in a folder named after the first two characters of the hash. */
-fun thumbPath(stem: String, ext: String) = "$THUMBNAILS/${stem.take(2).ifEmpty { "_" }}/$stem.$ext"
 
 fun isReserved(path: String) = path.substringBefore('/') in setOf(THUMBNAILS, ".sheets", ".index", ALBUMS)
 
@@ -230,10 +229,7 @@ object Library {
     fun meta(ctx: Context, c: AmanaClient, space: String, stem: String): JSONObject? =
         runCatching {
             // The node keeps the description in its thumbnail sheets, and gives it on request.
-            c.pictureMeta(space, stem)?.let { return@runCatching JSONObject(String(it)) }
-            val bytes = try { read(ctx, c, space, thumbPath(stem, "json")) }
-            catch (e: AmanaException.NotFound) { read(ctx, c, space, "$THUMBNAILS/$stem.json") }
-            JSONObject(String(bytes))
+            c.pictureMeta(space, stem)?.let { JSONObject(String(it)) }
         }.getOrNull()
 }
 

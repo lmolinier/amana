@@ -61,6 +61,15 @@ export async function act(work, done) {
 
 export const query = (o) => new URLSearchParams(o).toString();
 
+// Several files in one version of the space: the body is the length of the list (4 bytes), the
+// list (`[{path, size}]`, JSON), then the files one after the other. `items` is [{path, file}].
+export function uploadMany(space, items, onProgress) {
+  const list = new TextEncoder().encode(JSON.stringify(items.map((i) => ({ path: i.path, size: i.file.size }))));
+  const length = new Uint8Array(4);
+  new DataView(length.buffer).setUint32(0, list.length);
+  return upload('/api/files/upload-many?' + query({ space }), new Blob([length, list, ...items.map((i) => i.file)]), onProgress);
+}
+
 // Uploads a file with progress (fetch cannot report it): `onProgress` gets a fraction in [0, 1].
 export function upload(url, file, onProgress) {
   return new Promise((resolve, reject) => {

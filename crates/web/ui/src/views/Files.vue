@@ -1,12 +1,16 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import { act, api, download, query, upload as putFile } from '../api.js';
+import { act, api, download, query, upload as putFile, uploadMany } from '../api.js';
 import { ago, joinPath, kindOf, size, when } from '../format.js';
 import { ask, askText, toast } from '../store.js';
 import Icon from '../components/Icon.vue';
 
 // Folders the applications keep in each space (thumbnails, albums): not shown as files.
-const HIDDEN = ['.thumbnails', '.albums'];
+const HIDDEN = ['.thumbnails', '.sheets', '.index', '.albums'];
+// Files up to this size are sent together, a few at a time, in one version of the space; bigger ones alone.
+const BIG_FILE = 100 * 1024 * 1024;
+const BATCH_FILES = 50;
+const BATCH_BYTES = 64 * 1024 * 1024;
 const spaces = ref([]);
 const space = ref(null);
 const path = ref('');
@@ -100,19 +104,47 @@ async function deleteSpace() {
   await loadSpaces();
 }
 
+// The files, in groups: small ones together (a version for the group, not for each file), big ones alone.
+function batches(files) {
+  const out = [];
+  let group = [];
+  let bytes = 0;
+  const flush = () => { if (group.length) out.push(group); group = []; bytes = 0; };
+  for (const file of files) {
+    if (file.size >= BIG_FILE) { flush(); out.push([file]); continue; }
+    group.push(file); bytes += file.size;
+    if (group.length >= BATCH_FILES || bytes >= BATCH_BYTES) flush();
+  }
+  flush();
+  return out;
+}
+
 async function upload(fileList) {
   const files = [...fileList];
   if (!files.length) return;
   const where = { space: space.value, dir: path.value };
-  for (const file of files) {
-    const t = reactive({ name: file.name, progress: 0, state: 'sending', error: '' });
-    transfers.value.push(t);
-    try {
-      await putFile('/api/files/upload?' + query({ space: where.space, path: joinPath(where.dir, file.name) }), file, (f) => { t.progress = f; });
-      t.progress = 1; t.state = 'done';
-    } catch (e) {
-      t.state = 'failed'; t.error = e.message;
-      toast(`${file.name}: ${e.message}`, true);
+  const pathOf = (file) => joinPath(where.dir, file.name);
+  for (const group of batches(files)) {
+    const rows = group.map((file) => reactive({ name: file.name, progress: 0, state: 'sending', error: '' }));
+    transfers.value.push(...rows);
+    const done = (t) => { t.progress = 1; t.state = 'done'; };
+    const failed = (t, file, e) => { t.state = 'failed'; t.error = e.message; toast(`${file.name}: ${e.message}`, true); };
+    let sent = false;
+    if (group.length > 1) {
+      try {
+        await uploadMany(where.space, group.map((file) => ({ path: pathOf(file), file })), (f) => rows.forEach((t) => { t.progress = f; }));
+        rows.forEach(done);
+        sent = true;
+      } catch { /* all or nothing: nothing was published, the files go one by one */ }
+    }
+    if (sent) continue;
+    for (const [i, file] of group.entries()) {
+      const t = rows[i];
+      t.progress = 0;
+      try {
+        await putFile('/api/files/upload?' + query({ space: where.space, path: pathOf(file) }), file, (f) => { t.progress = f; });
+        done(t);
+      } catch (e) { failed(t, file, e); }
     }
   }
   if (space.value === where.space && path.value === where.dir) await load();

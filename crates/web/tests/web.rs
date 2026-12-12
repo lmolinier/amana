@@ -397,6 +397,134 @@ fn changes_need_the_csrf_token_and_the_right_origin() {
     assert_eq!(client.call("GET", "/api/spaces", None).1, json!([]));
 }
 
+/// The body of `/api/files/upload-many`: the length of the list, the list, the contents.
+fn many_body(files: &[(&str, &[u8])], cut: usize) -> Vec<u8> {
+    let list: Vec<Value> = files
+        .iter()
+        .map(|(path, data)| json!({"path": path, "size": data.len()}))
+        .collect();
+    let list = serde_json::to_vec(&list).unwrap();
+    let mut body = (list.len() as u32).to_be_bytes().to_vec();
+    body.extend(list);
+    for (_, data) in files {
+        body.extend_from_slice(data);
+    }
+    body.truncate(body.len() - cut);
+    body
+}
+
+#[test]
+fn several_files_are_uploaded_in_one_request() {
+    let daemon = Daemon::start();
+    let mut client = daemon.client();
+    assert_eq!(client.login("admin", PASS), 200);
+    assert_eq!(
+        client
+            .call("POST", "/api/spaces", Some(json!({"name": "docs"})))
+            .0,
+        200
+    );
+    let files: [(&str, &[u8]); 3] = [
+        ("a/one.txt", b"first"),
+        ("a/two.txt", b"second file"),
+        ("three.txt", b""),
+    ];
+
+    // A body that ends early publishes nothing.
+    let (status, _) = client.send(
+        "PUT",
+        "/api/files/upload-many?space=docs",
+        Some(many_body(&files, 3)),
+        false,
+        true,
+    );
+    assert_ne!(status, 200);
+    let (_, root) = client.call("GET", "/api/files?space=docs&path=", None);
+    assert_eq!(root, json!([]), "all or nothing");
+
+    let (status, reply) = client.send(
+        "PUT",
+        "/api/files/upload-many?space=docs",
+        Some(many_body(&files, 0)),
+        false,
+        true,
+    );
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
+    let reply: Value = serde_json::from_slice(&reply).unwrap();
+    assert_eq!(reply.as_array().unwrap().len(), 3);
+    let (status, bytes) = client.send(
+        "GET",
+        "/api/files/download?space=docs&path=a/two.txt",
+        None,
+        false,
+        true,
+    );
+    assert_eq!((status, bytes.as_slice()), (200, b"second file".as_slice()));
+}
+
+#[test]
+fn the_video_of_a_motion_photo_is_found_and_played() {
+    let daemon = Daemon::start();
+    let mut client = daemon.client();
+    assert_eq!(client.login("admin", PASS), 200);
+    assert_eq!(
+        client
+            .call("POST", "/api/spaces", Some(json!({"name": "pics"})))
+            .0,
+        200
+    );
+    let video = [b"\0\0\0\x18ftypmp42".as_slice(), &[7u8; 300]].concat();
+    let xmp = format!(
+        r#"<x:xmpmeta GCamera:MotionPhoto="1"><Container:Item Item:Mime="video/mp4" Item:Length="{}"/></x:xmpmeta>"#,
+        video.len()
+    );
+    let mut file = vec![0xFF, 0xD8];
+    file.extend_from_slice(xmp.as_bytes());
+    file.extend(std::iter::repeat_n(1u8, 2000));
+    let start = file.len();
+    file.extend_from_slice(&video);
+    let (status, _) = client.send(
+        "PUT",
+        "/api/files/upload?space=pics&path=m.jpg",
+        Some(file),
+        false,
+        true,
+    );
+    assert_eq!(status, 200);
+    client.send(
+        "PUT",
+        "/api/files/upload?space=pics&path=plain.jpg",
+        Some(vec![0xFF, 0xD8, 1, 2, 3, 4]),
+        false,
+        true,
+    );
+
+    let (_, found) = client.call("GET", "/api/photos/motion?space=pics&path=m.jpg", None);
+    assert_eq!(found["start"], start);
+    let (_, plain) = client.call("GET", "/api/photos/motion?space=pics&path=plain.jpg", None);
+    assert_eq!(plain["start"], Value::Null);
+    let (status, bytes) = client.send(
+        "GET",
+        &format!("/api/files/stream?space=pics&path=m.jpg&from={start}"),
+        None,
+        false,
+        true,
+    );
+    assert_eq!((status, bytes), (200, video));
+}
+
+#[test]
+fn a_position_is_given_the_name_of_its_city() {
+    let daemon = Daemon::start();
+    let mut client = daemon.client();
+    assert_eq!(client.login("admin", PASS), 200);
+    let (status, place) = client.call("GET", "/api/photos/place?lat=48.8566&lon=2.3522", None);
+    assert_eq!(status, 200);
+    assert_eq!(place["city"], "Paris", "{place}");
+    let (_, nowhere) = client.call("GET", "/api/photos/place?lat=-60&lon=-120", None);
+    assert_eq!(nowhere, Value::Null);
+}
+
 #[test]
 fn files_can_be_created_uploaded_moved_downloaded_and_deleted() {
     let daemon = Daemon::start();

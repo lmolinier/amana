@@ -1062,6 +1062,9 @@ impl Node {
             .values()
             .cloned()
             .filter_map(|space| {
+                // The writers still work here: over its memory objective, the node lets them have
+                // the room before it lists the chunks of another space.
+                amana_shared_kernel::memory::wait_for_room();
                 let print = fingerprint(&space)?;
                 let ids = references(&space).ok()?;
                 Some((space.id(), (print, ids)))
