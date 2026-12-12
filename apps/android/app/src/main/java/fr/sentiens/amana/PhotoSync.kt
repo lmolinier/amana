@@ -23,6 +23,7 @@ import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import uniffi.amana_ffi.AmanaClient
 import uniffi.amana_ffi.AmanaException
+import uniffi.amana_ffi.UploadItem
 
 /**
  * What the user chose for one account, and what was done: kept in the app's private preferences.
@@ -456,6 +457,15 @@ private const val PARALLEL = 4
 
 /** From this size, a file is uploaded alone. */
 private const val BIG_FILE = 100L * 1024 * 1024
+
+/**
+ * Smaller files travel together, up to this many and this many bytes: a batch is **one** version of
+ * the space, where a file alone is one each (a phone with tens of thousands of photos would make
+ * tens of thousands of versions, each to be read, replicated and kept). A batch that fails is
+ * sent again, so it is kept short enough to cost little to repeat.
+ */
+private const val BATCH_FILES = 50
+private const val BATCH_BYTES = 64L * 1024 * 1024
 /** The accounts with a pass under way in this process. */
 private val RUNNING: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 private const val CHANNEL = "photo-backup"
@@ -781,6 +791,89 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
             } finally { synchronized(lock) { active.remove(i) }; slots.release(places) }
         }
 
+        /** One file of a batch: its place in the pass, and where it goes in the space. */
+        class Pending(val i: Int, val item: Item, val path: String)
+
+        /**
+         * Small files, in one version. Each is opened first (gone or unreadable: left out, as when
+         * alone); if the batch then fails (a file changed, the node refused one), its files are
+         * sent one by one, which finds the one at fault and sends the others all the same.
+         */
+        fun sendBatch(batch: List<Pending>) {
+            val key = batch.first().i
+            val ready = ArrayList<Pending>()
+            val opened = ArrayList<android.os.ParcelFileDescriptor>()
+            val temps = ArrayList<File>()
+            val sources = ArrayList<String>()
+            try {
+                for (p in batch) {
+                    var fd: android.os.ParcelFileDescriptor? = null
+                    try {
+                        fd = try { context.contentResolver.openFileDescriptor(PhotoSync.original(context, p.item.uri), "r") } catch (_: java.io.FileNotFoundException) { null }
+                        if (fd == null) { synchronized(lock) { settle(p.item.size); publish() }; finish(p.i); continue } // gone since the query
+                        var source = "/proc/self/fd/${fd.fd}"
+                        if (!File(source).canRead() || fd.statSize < 0) {
+                            val copy = File.createTempFile("photo", null, context.cacheDir).also { temps += it }
+                            java.io.FileInputStream(fd.fileDescriptor).use { src -> copy.outputStream().use { src.copyTo(it) } }
+                            source = copy.path
+                        }
+                        opened += fd; fd = null
+                        ready += p; sources += source
+                    } catch (e: java.io.IOException) {
+                        runCatching { fd?.close() }
+                        synchronized(lock) { skipped++; note(SyncFile(p.path, SyncFile.SKIPPED, p.item.size, context.s(R.string.sync_file_unreadable, e.message ?: context.s(R.string.sync_io_error)))); settle(p.item.size); publish() }
+                        finish(p.i)
+                    } catch (e: SecurityException) {
+                        runCatching { fd?.close() }
+                        synchronized(lock) { skipped++; note(SyncFile(p.path, SyncFile.SKIPPED, p.item.size, context.s(R.string.sync_file_denied))); settle(p.item.size); publish() }
+                        finish(p.i)
+                    }
+                }
+                if (ready.isEmpty()) return
+                val stored = try {
+                    node.uploadMany(settings.space, ready.mapIndexed { n, p -> UploadItem(p.path, sources[n]) })
+                } catch (e: AmanaException.NotAuthorized) { throw e
+                } catch (_: AmanaException) { null }
+                if (stored == null) {
+                    // Close what this batch holds before the files go one by one.
+                    opened.forEach { runCatching { it.close() } }; opened.clear()
+                    temps.forEach { it.delete() }; temps.clear()
+                    for (p in ready) {
+                        if (isStopped || synchronized(lock) { failure != null }) return
+                        send(p.i, p.item, p.path, p.path, 0)
+                    }
+                    return
+                }
+                synchronized(lock) {
+                    for (p in ready) {
+                        val length = p.item.size
+                        uploaded++; bytes += length; note(SyncFile(p.path, SyncFile.UPLOADED, length, ""))
+                        lately.addFirst(SyncProgress.Sent(p.path, length, System.currentTimeMillis())); if (lately.size > 6) lately.removeLast()
+                        settle(length)
+                    }
+                    publish()
+                }
+                ready.forEach { finish(it.i) }
+            } catch (e: Throwable) {
+                synchronized(lock) { if (failure == null) { failure = e; current = batch.first().path } }
+            } finally {
+                opened.forEach { runCatching { it.close() } }
+                temps.forEach { it.delete() }
+                synchronized(lock) { active.remove(key) }
+                slots.release(1)
+            }
+        }
+
+        val waiting = ArrayList<Pending>()
+        var waitingBytes = 0L
+        fun flush() {
+            if (waiting.isEmpty()) return
+            val batch = ArrayList(waiting); waiting.clear(); waitingBytes = 0
+            slots.acquire(1) // wait for a free place
+            synchronized(lock) { active[batch.first().i] = if (batch.size == 1) batch.first().path else "${batch.first().path} (+${batch.size - 1})"; publish(force = true) }
+            pool.execute { sendBatch(batch) }
+        }
+
         // The speed and the bar move while the files travel, not only when one is complete.
         val ticker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor()
         ticker.scheduleWithFixedDelay({ synchronized(lock) { sampled(); publish(force = true) } }, 1, 1, java.util.concurrent.TimeUnit.SECONDS)
@@ -806,13 +899,19 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                     if (samples.isEmpty()) samples.addLast(System.currentTimeMillis() to sent()) // the speed counts from the first upload
                     publish(force = true) // the upload may take a while: say which file it is
                 }
-                // A long video takes every place: it goes alone (the phone's storage, processor and
-                // link are all it needs); small files go four at a time.
-                val places = if (item.size >= BIG_FILE) PARALLEL else 1
-                slots.acquire(places) // wait for free places
-                synchronized(lock) { active[i] = path }
-                pool.execute { send(i, item, path, path, places) }
+                if (item.size >= BIG_FILE) {
+                    // A long video takes every place: it goes alone (the phone's storage, processor and
+                    // link are all it needs), and makes a version of its own.
+                    slots.acquire(PARALLEL) // wait for free places
+                    synchronized(lock) { active[i] = path }
+                    pool.execute { send(i, item, path, path, PARALLEL) }
+                } else {
+                    // Small files wait for each other: they go together, a version for all.
+                    waiting += Pending(i, item, path); waitingBytes += item.size
+                    if (waiting.size >= BATCH_FILES || waitingBytes >= BATCH_BYTES) flush()
+                }
             }
+            if (!isStopped && !settings.paused && synchronized(lock) { failure == null }) flush()
         } finally {
             pool.shutdown()
             pool.awaitTermination(1, java.util.concurrent.TimeUnit.DAYS)

@@ -229,6 +229,16 @@ impl ReachableIndex {
             .to_vec()
     }
 
+    /// Takes out of `doomed` every chunk this index knows, without copying them.
+    pub fn spare(&self, doomed: &mut HashSet<ChunkId>) {
+        for id in self.chunks.as_slice() {
+            if doomed.is_empty() {
+                break;
+            }
+            doomed.remove(id);
+        }
+    }
+
     pub fn len(&self) -> usize {
         self.chunks.len()
     }

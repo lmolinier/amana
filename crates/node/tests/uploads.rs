@@ -91,3 +91,57 @@ fn a_stalled_upload_does_not_block_the_other_writers_and_keeps_its_chunks() {
     node.read_file("docs", "fast.txt", &mut out).unwrap();
     assert_eq!(out, b"hello");
 }
+
+fn node_with_docs() -> (tempfile::TempDir, Node) {
+    let dir = tempfile::tempdir().unwrap();
+    let (node, _) = Node::init(
+        dir.path(),
+        "correct horse battery",
+        KdfParams::INSECURE_FAST,
+    )
+    .unwrap();
+    node.create_space("docs").unwrap();
+    (dir, node)
+}
+
+#[test]
+fn files_uploaded_together_make_one_version() {
+    let (_dir, node) = node_with_docs();
+    let mut body = Vec::new();
+    body.extend_from_slice(&[1u8; 5000]);
+    body.extend_from_slice(&[2u8; 3]);
+    body.extend_from_slice(&[3u8; 700]);
+    let files = vec![
+        ("a/one.jpg".to_string(), 5000),
+        ("a/two.jpg".to_string(), 3),
+        ("b/three.jpg".to_string(), 700),
+    ];
+    let summaries = node
+        .add_files_from("docs", files, &mut body.as_slice())
+        .unwrap();
+    assert_eq!(
+        summaries.iter().map(|s| s.size).collect::<Vec<_>>(),
+        [5000, 3, 700]
+    );
+    assert_eq!(node.history("docs").unwrap().len(), 1, "one version");
+
+    let mut out = Vec::new();
+    node.read_file("docs", "a/two.jpg", &mut out).unwrap();
+    assert_eq!(out, [2u8; 3]);
+    let mut out = Vec::new();
+    node.read_file("docs", "b/three.jpg", &mut out).unwrap();
+    assert_eq!(out, [3u8; 700]);
+}
+
+#[test]
+fn a_batch_that_ends_early_publishes_nothing() {
+    let (_dir, node) = node_with_docs();
+    let body = [9u8; 100];
+    let files = vec![("a.bin".to_string(), 60), ("b.bin".to_string(), 60)];
+    let error = node
+        .add_files_from("docs", files, &mut body.as_slice())
+        .unwrap_err();
+    assert!(error.to_string().contains("b.bin"), "{error}");
+    assert!(node.history("docs").unwrap().is_empty(), "no version");
+    assert!(node.read_file("docs", "a.bin", &mut Vec::new()).is_err());
+}

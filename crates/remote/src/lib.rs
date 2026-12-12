@@ -475,6 +475,23 @@ pub enum RemoteRequest {
     JobsRebuild {
         kind: String,
     },
+    /// Uploads several files in **one** version of the space: a version is a file to read,
+    /// replicate and keep for ever, and a phone that backs up thousands of small photos would
+    /// make one for each. The body of the call is the content of the files one after the other,
+    /// `size` bytes for each, in the order listed; the reply is `Files`. All or nothing: if the
+    /// body ends early or a file cannot be stored, no version is published. Added after the others.
+    FilesPutMany {
+        space: String,
+        files: Vec<PutFile>,
+    },
+}
+
+/// A file of a [`RemoteRequest::FilesPutMany`]: where it goes and how many bytes of the body are
+/// its content.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PutFile {
+    pub path: String,
+    pub size: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -522,6 +539,8 @@ pub enum RemoteReply {
     /// The number of the newest version, `None` if the space has none.
     Latest(Option<u64>),
     IndexStatus(Vec<IndexStat>),
+    /// The files of a `FilesPutMany`, in the order asked.
+    Files(Vec<FileSummary>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -702,6 +721,17 @@ mod tests {
         let back: RemoteRequest = decode(&encode(&request)).unwrap();
         assert!(matches!(back, RemoteRequest::FilesPut { space, path }
             if space == "docs" && path == "a/b.txt"));
+
+        let request = RemoteRequest::FilesPutMany {
+            space: "docs".into(),
+            files: vec![PutFile {
+                path: "a.jpg".into(),
+                size: 12,
+            }],
+        };
+        let back: RemoteRequest = decode(&encode(&request)).unwrap();
+        assert!(matches!(back, RemoteRequest::FilesPutMany { space, files }
+            if space == "docs" && files == [PutFile { path: "a.jpg".into(), size: 12 }]));
 
         let response = RemoteResponse::Err("nope".into());
         let back: RemoteResponse = decode(&encode(&response)).unwrap();

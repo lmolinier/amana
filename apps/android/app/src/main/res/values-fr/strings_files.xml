@@ -163,6 +163,7 @@
     <string name="jobs_state_paused">En pause</string>
     <string name="jobs_state_failed">Problème</string>
     <string name="jobs_pause_all">Tout suspendre</string>
+    <string name="jobs_rebuild_menu">Reconstruire un index…</string>
     <string name="jobs_run">Lancer maintenant</string>
     <string name="jobs_rebuild">Reconstruire %1$s</string>
     <string name="jobs_rebuild_title">Reconstruire %1$s ?</string>

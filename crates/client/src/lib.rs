@@ -28,8 +28,8 @@ pub use amana_remote::{
     RelayInfo, ShareReport, UsageInfo,
 };
 use amana_remote::{
-    EntryDto, FileSummary, RemoteReply, RemoteRequest, RemoteResponse, Session, SpaceSummary,
-    StatusInfo, TreeEntryDto, VersionDto,
+    EntryDto, FileSummary, PutFile, RemoteReply, RemoteRequest, RemoteResponse, Session,
+    SpaceSummary, StatusInfo, TreeEntryDto, VersionDto,
 };
 use tokio::runtime::Runtime;
 
@@ -726,6 +726,41 @@ impl Client {
         }
     }
 
+    /// Uploads several files in **one** version of the space (see [`RemoteRequest::FilesPutMany`]):
+    /// each is `(path, size, content)`, and its content must be exactly `size` bytes. All or
+    /// nothing: if a content is shorter (the file changed since its size was read) or fails, the
+    /// call fails and no version is published.
+    pub fn put_many(
+        &self,
+        space: &str,
+        files: Vec<(String, u64, Box<dyn Read + Send>)>,
+    ) -> Result<Vec<FileSummary>, ClientError> {
+        let request = RemoteRequest::FilesPutMany {
+            space: space.into(),
+            files: files
+                .iter()
+                .map(|(path, size, _)| PutFile {
+                    path: path.clone(),
+                    size: *size,
+                })
+                .collect(),
+        };
+        let body = OneAfterTheOther {
+            parts: files
+                .into_iter()
+                .map(|(path, size, content)| Part {
+                    path,
+                    left: size,
+                    content,
+                })
+                .collect(),
+        };
+        match self.call(&request, Some(Box::new(body)))? {
+            RemoteReply::Files(f) => Ok(f),
+            other => unexpected(other),
+        }
+    }
+
     /// Downloads a file from **every peer that has its chunks**, writing it to `out`.
     ///
     /// The file is verified (every chunk, then size and hash of the whole) as it is written;
@@ -822,5 +857,43 @@ fn refine(e: NetError) -> ClientError {
     match e {
         NetError::Connect(_) | NetError::Io(_) | NetError::Protocol(_) => ClientError::Refused,
         other => ClientError::Net(other),
+    }
+}
+
+/// One file of a batch upload: `left` bytes of `content` are still to be read.
+struct Part {
+    path: String,
+    left: u64,
+    content: Box<dyn Read + Send>,
+}
+
+/// The contents of the files of a batch upload, one after the other, each cut at the size that was
+/// announced to the node. A content that ends before its size is an error: the node would
+/// otherwise take the start of the next file for the end of this one.
+struct OneAfterTheOther {
+    parts: std::collections::VecDeque<Part>,
+}
+
+impl Read for OneAfterTheOther {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        while let Some(part) = self.parts.front_mut() {
+            if part.left == 0 {
+                self.parts.pop_front();
+                continue;
+            }
+            let ask = buf
+                .len()
+                .min(usize::try_from(part.left).unwrap_or(usize::MAX));
+            let n = part.content.read(&mut buf[..ask])?;
+            if n == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    format!("{} is shorter than when it was listed", part.path),
+                ));
+            }
+            part.left -= n as u64;
+            return Ok(n);
+        }
+        Ok(0)
     }
 }

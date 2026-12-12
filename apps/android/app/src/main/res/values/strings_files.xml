@@ -159,6 +159,7 @@
     <string name="jobs_state_paused">Paused</string>
     <string name="jobs_state_failed">Problem</string>
     <string name="jobs_pause_all">Pause all</string>
+    <string name="jobs_rebuild_menu">Rebuild an index…</string>
     <string name="jobs_run">Build now</string>
     <string name="jobs_rebuild">Rebuild %1$s</string>
     <string name="jobs_rebuild_title">Rebuild %1$s?</string>

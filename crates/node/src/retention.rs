@@ -224,6 +224,27 @@ impl Node {
         Ok(self.retained_snapshot(library, space, None)?.chunks)
     }
 
+    /// Takes out of `doomed` the chunks retention keeps of this space, through the index that is
+    /// remembered between calls: up to date, it costs the versions written since, not the history.
+    pub(crate) fn spare_retained(
+        &self,
+        library: &amana_library::Library,
+        space: &Space,
+        doomed: &mut std::collections::HashSet<ChunkId>,
+    ) -> Result<(), LibraryError> {
+        let kept = self.retained_heads(space)?;
+        let index = self
+            .reachable
+            .locked()
+            .entry(space.id())
+            .or_default()
+            .clone();
+        let mut index = index.locked();
+        library.extend_reachable(space, &kept, &mut index)?;
+        index.spare(doomed);
+        Ok(())
+    }
+
     /// The chunks retention keeps, or only those found since `after` when it is still valid (the
     /// same index, not started again since): what a host that was checked at that point is
     /// missing can only be among them.

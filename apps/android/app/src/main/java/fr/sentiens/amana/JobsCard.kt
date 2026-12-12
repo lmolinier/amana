@@ -175,24 +175,27 @@ class JobsCard(private val ctx: MainActivity) {
             }
         }
         val any = v.pausedAll || v.paused.isNotEmpty()
-        // Build now: looks for the work that is waiting, without waiting for the next change.
-        buttons.addView(
-            ctx.pill(ctx.s(R.string.jobs_run), true) { act { c -> c.jobsRun() } },
-            LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = ctx.dp(8) },
-        )
-        indexes.filter { it.enabled }.map { it.kind }.distinct().sorted().forEach { kind ->
-            buttons.addView(
-                ctx.pill(ctx.s(R.string.jobs_rebuild, kindName(kind)), false) {
-                    ctx.confirm(ctx.s(R.string.jobs_rebuild_title, kindName(kind)), ctx.s(R.string.jobs_rebuild_message), ctx.s(R.string.jobs_rebuild_go)) {
-                        act { c -> c.jobsRebuild(kind) }
-                    }
-                },
-                LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = ctx.dp(8) },
-            )
-        }
-        if (v.jobs.isNotEmpty()) buttons.addView(
+        // Two actions side by side: build now (looks for the work that is waiting, without waiting for
+        // the next change) and pause; the rebuilds, rarer and heavier, are behind one more button.
+        val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        row.addView(ctx.pill(ctx.s(R.string.jobs_run), true) { act { c -> c.jobsRun() } }, LinearLayout.LayoutParams(0, -2, 1f))
+        if (v.jobs.isNotEmpty()) row.addView(
             ctx.pill(ctx.s(if (any) R.string.jobs_resume_all else R.string.jobs_pause_all), any) { act { c -> if (any) c.jobsResume(null) else c.jobsPause(null) } },
-            LinearLayout.LayoutParams(-2, -2),
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ctx.dp(8) },
+        )
+        buttons.addView(row, LinearLayout.LayoutParams(-1, -2))
+        val kinds = indexes.filter { it.enabled }.map { it.kind }.distinct().sorted()
+        if (kinds.isNotEmpty()) buttons.addView(
+            ctx.pill(ctx.s(R.string.jobs_rebuild_menu), false) {
+                ctx.menu(ctx.s(R.string.jobs_rebuild_menu), kinds.map { kind ->
+                    ctx.s(R.string.jobs_rebuild, kindName(kind)) to {
+                        ctx.confirm(ctx.s(R.string.jobs_rebuild_title, kindName(kind)), ctx.s(R.string.jobs_rebuild_message), ctx.s(R.string.jobs_rebuild_go)) {
+                            act { c -> c.jobsRebuild(kind) }
+                        }
+                    }
+                })
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) },
         )
     }
 }

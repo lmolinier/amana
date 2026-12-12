@@ -47,6 +47,8 @@ const DEFAULT_REPLICATION_FACTOR: usize = 2;
 const STATE_LABEL: &str = "state";
 const STATE_AAD: &[u8] = b"amana/v1/node-state";
 const MAX_NAME_CHARS: usize = 64;
+/// Files one upload may put in a single version.
+const MAX_FILES_PER_VERSION: usize = 1000;
 const MIN_INVITATION_SECS: u64 = 60;
 const MAX_INVITATION_SECS: u64 = 30 * 24 * 3600;
 const MAX_ROSTER_UPDATES: usize = 10_000;
@@ -474,6 +476,67 @@ impl Node {
                 .collect::<Vec<_>>()
         };
         self.note_stored(stored);
+        self.kick_sync();
+        for (path, _) in files {
+            self.emit(FileEvent::Added {
+                space: space_name.to_string(),
+                path,
+            });
+        }
+        Ok(summaries)
+    }
+
+    /// Adds or replaces files whose contents come one after the other from `source` (`size` bytes
+    /// for each, in the order given), in **one** version of the space: what a client with
+    /// thousands of small files uploads, instead of a version for each. All or nothing: if the
+    /// source ends early, or a file cannot be stored, no version is published (the chunks already
+    /// stored are unreferenced, and the next garbage collection takes them).
+    pub fn add_files_from(
+        &self,
+        space: &str,
+        files: Vec<(String, u64)>,
+        source: &mut dyn Read,
+    ) -> Result<Vec<FileSummary>, NodeError> {
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        if files.len() > MAX_FILES_PER_VERSION {
+            return Err(NodeError::Invalid(format!(
+                "too many files for one version: {} (at most {MAX_FILES_PER_VERSION})",
+                files.len()
+            )));
+        }
+        let space_name = space;
+        let space = self.space(space)?;
+        // One meter for the whole body: the quota counts everything that is read.
+        let (mut body, meter) = self.storage_meter(source);
+        let summaries = {
+            let _gate = self.ingest_gate.reading();
+            let mut records = Vec::with_capacity(files.len());
+            for (path, size) in &files {
+                let mut part = (&mut body).take(*size);
+                let record = match self
+                    .library
+                    .ingest_file(&space, &self.identity, path, &mut part)
+                {
+                    Ok(record) => record,
+                    Err(error) => return Err(meter.explain(error)),
+                };
+                if part.limit() != 0 {
+                    return Err(NodeError::Invalid(format!(
+                        "the upload ended inside {path}: {} bytes missing",
+                        part.limit()
+                    )));
+                }
+                records.push((path.clone(), record));
+            }
+            let _guard = self.write_guard();
+            match self.library.publish_files(&space, &self.identity, records) {
+                Ok(infos) => infos.into_iter().map(file_summary).collect::<Vec<_>>(),
+                Err(error) => return Err(meter.explain(error)),
+            }
+        };
+        self.note_stored(meter.bytes());
         self.kick_sync();
         for (path, _) in files {
             self.emit(FileEvent::Added {
