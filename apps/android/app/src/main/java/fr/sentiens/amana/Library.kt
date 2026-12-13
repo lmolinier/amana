@@ -78,7 +78,17 @@ fun monthLabel(month: Int): String {
     return (c.getDisplayName(Calendar.MONTH, Calendar.LONG, Locale.getDefault()) ?: "") + " " + (month / 100)
 }
 
-data class Album(val id: String, val name: String, val created: Long, val cover: String?, val items: List<String>) {
+data class Album(
+    val id: String, val name: String, val created: Long, val cover: String?, val items: List<String>,
+    /** A person, not a file of the space: where the face is in the cover (x, y, width, height as fractions)… */
+    val focus: List<Float>? = null,
+    /** …and the keys of its faces in each picture (by hash of the picture), for the corrections. */
+    val faces: Map<String, List<String>> = emptyMap(),
+    /** The key of its surest face: names the person in a correction. */
+    val face: String? = null,
+    /** A person somebody gave a name to (else [name] is only a number). */
+    val named: Boolean = false,
+) {
     fun json() = JSONObject()
         .put("name", name).put("created", created).put("cover", cover ?: JSONObject.NULL)
         .put("items", JSONArray(items)).toString()
@@ -134,23 +144,42 @@ object Library {
     const val PERSON = "person:"
 
     /**
-     * The persons of a space, as the node's `faces` index and the grouping of its vectors give them:
-     * one pseudo-album each, the biggest first, with the pictures they are in (in the order of
-     * `photos`) and, as the cover, the picture of their surest face. Persons are not kept: their
-     * numbers change when the node finds more faces, so no name is attached to them yet. Empty when
-     * the node has no such index.
+     * The persons of a space, as the node's `faces` index, the grouping of its vectors and what was
+     * corrected give them: one pseudo-album each (see [Album.face]), the biggest first, with the
+     * pictures they are in (in the order of `photos`). The cover is a recent picture of the person
+     * with a sure face, and [Album.focus] says where the face is in it. Empty when the node has no
+     * such index.
      */
-    fun people(c: AmanaClient, space: String, photos: List<Photo>, name: (Int) -> String): List<Album> {
+    fun people(c: AmanaClient, space: String, photos: List<Photo>, limit: Int, name: (Int) -> String): List<Album> {
         val byStem = photos.associateBy { it.stem }
-        return c.people(space, MIN_FACES.toUInt()).mapIndexedNotNull { i, person ->
-            val stems = person.faces.map { f -> f.picture.filter { it.isLetterOrDigit() } }
-            val inside = stems.toSet()
-            val pictures = photos.filter { it.stem in inside }
-            val cover = stems.firstNotNullOfOrNull { byStem[it] }
-            if (pictures.size < MIN_FACES || cover == null) null
-            else Album("$PERSON$i", name(i + 1), 0, cover.hash, pictures.map { it.hash })
+        return c.people(space, MIN_FACES.toUInt(), limit.toUInt()).mapIndexedNotNull { i, person ->
+            val here = person.faces.mapNotNull { f -> byStem[f.picture.filter { it.isLetterOrDigit() }]?.let { it to f } }
+            if (here.isEmpty()) return@mapIndexedNotNull null
+            val sure = here.filter { it.second.score >= SURE_FACE }.ifEmpty { here }
+            val (coverPhoto, coverFace) = sure.maxByOrNull { it.first.taken } ?: here.first()
+            val inside = here.map { it.first.stem }.toSet()
+            Album(
+                "$PERSON${person.faces.first().key}", person.name ?: name(i + 1), 0, coverPhoto.hash,
+                photos.filter { it.stem in inside }.map { it.hash },
+                focus = listOf(coverFace.x, coverFace.y, coverFace.width, coverFace.height),
+                faces = here.groupBy({ it.first.hash }, { it.second.key }),
+                face = person.faces.first().key,
+                named = person.name != null,
+            )
         }
     }
+
+    /** Names the person `face` is in (empty: takes the name away). */
+    fun nameFace(c: AmanaClient, space: String, face: String, name: String) = c.peopleName(space, face, name)
+
+    /** One person of the persons `a` and `b` are in. */
+    fun mergeFaces(c: AmanaClient, space: String, a: String, b: String) = c.peopleMerge(space, a, b)
+
+    /** Puts faces in the person `to` is in, or in nobody's (`null`). */
+    fun moveFaces(c: AmanaClient, space: String, faces: List<String>, to: String?) = faces.forEach { c.peopleMove(space, it, to) }
+
+    /** A face counts for the cover from this score of the detector. */
+    private const val SURE_FACE = 0.9f
 
     /** A person is at least this many faces: a face seen once or twice is more often a mistake than somebody. */
     private const val MIN_FACES = 3

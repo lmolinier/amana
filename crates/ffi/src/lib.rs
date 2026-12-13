@@ -111,11 +111,12 @@ pub struct IndexRecord {
     pub body: Vec<u8>,
 }
 
-/// A face of a person: the picture it is in (the hash of its content) and where, as fractions of
-/// the upright picture.
+/// A face of a person: the picture it is in (the hash of its content), where, as fractions of the
+/// upright picture, and the key that names it in the corrections.
 #[derive(uniffi::Record)]
 pub struct PersonFace {
     pub picture: String,
+    pub key: String,
     pub x: f32,
     pub y: f32,
     pub width: f32,
@@ -123,9 +124,11 @@ pub struct PersonFace {
     pub score: f32,
 }
 
-/// A person found in a space: the faces that are the same, the surest first.
+/// A person found in a space: the faces that are the same, the surest first, and the name somebody
+/// gave it.
 #[derive(uniffi::Record)]
 pub struct Person {
+    pub name: Option<String>,
     pub faces: Vec<PersonFace>,
 }
 
@@ -706,26 +709,64 @@ impl AmanaClient {
             .collect())
     }
 
-    /// The persons of a space, from its `faces` index: groups of at least `min_faces` faces, the
-    /// biggest first. Empty when the node has no such index (it is off, or the node is older).
-    pub fn people(&self, space: String, min_faces: u32) -> Result<Vec<Person>, AmanaError> {
+    /// The persons of a space, from its `faces` index and what was corrected on it
+    /// (`.index/_user/faces/`): the persons with a name and the `limit` biggest of the others, the
+    /// biggest first; one is a group of at least `min_faces` faces, or has a name. Empty when the
+    /// node has no such index (it is off, or the node is older).
+    pub fn people(
+        &self,
+        space: String,
+        min_faces: u32,
+        limit: u32,
+    ) -> Result<Vec<Person>, AmanaError> {
         let records = self.inner.index_records(&space, "faces")?;
-        Ok(amana_faces::people(&records, min_faces as usize)
-            .into_iter()
-            .map(|group| Person {
-                faces: group
-                    .into_iter()
-                    .map(|a| PersonFace {
-                        picture: a.picture,
-                        x: a.bbox[0],
-                        y: a.bbox[1],
-                        width: a.bbox[2],
-                        height: a.bbox[3],
-                        score: a.score,
-                    })
-                    .collect(),
-            })
-            .collect())
+        let corrections = self.face_corrections(&space)?;
+        Ok(
+            amana_faces::people(&records, &corrections, min_faces as usize, limit as usize)
+                .into_iter()
+                .map(|person| Person {
+                    name: person.name,
+                    faces: person
+                        .faces
+                        .into_iter()
+                        .map(|a| PersonFace {
+                            key: a.key(),
+                            picture: a.picture,
+                            x: a.bbox[0],
+                            y: a.bbox[1],
+                            width: a.bbox[2],
+                            height: a.bbox[3],
+                            score: a.score,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        )
+    }
+
+    /// Gives a name to the person `face` (a key of [`PersonFace`]) is in; an empty name takes it away.
+    pub fn people_name(&self, space: String, face: String, name: String) -> Result<(), AmanaError> {
+        self.correct(
+            &space,
+            "name",
+            serde_json::json!({"face": face, "name": name}),
+        )
+    }
+
+    /// Makes one person of the persons `a` and `b` are in.
+    pub fn people_merge(&self, space: String, a: String, b: String) -> Result<(), AmanaError> {
+        self.correct(&space, "merge", serde_json::json!({"a": a, "b": b}))
+    }
+
+    /// Puts `face` in the person `to` is in, or in nobody's when `to` is `None` (a mistake of the
+    /// detector, or a face one does not want to see).
+    pub fn people_move(
+        &self,
+        space: String,
+        face: String,
+        to: Option<String>,
+    ) -> Result<(), AmanaError> {
+        self.correct(&space, "move", serde_json::json!({"face": face, "to": to}))
     }
 
     /// What the background work of the node is doing (all of it for the administrator).
@@ -912,6 +953,59 @@ impl AmanaClient {
 
     pub fn delete(&self, space: String, path: String) -> Result<(), AmanaError> {
         Ok(self.inner.rm(&space, &path)?)
+    }
+}
+
+impl AmanaClient {
+    /// The corrections made on the faces of a space, as they are in its files.
+    fn face_corrections(&self, space: &str) -> Result<Vec<amana_faces::Correction>, AmanaError> {
+        let entries = match self.inner.ls(space, amana_faces::DIR) {
+            Ok(entries) => entries,
+            Err(e) => {
+                return match AmanaError::from(e) {
+                    AmanaError::NotFound(_) => Ok(Vec::new()),
+                    other => Err(other),
+                }
+            }
+        };
+        let mut found = Vec::new();
+        for entry in entries
+            .iter()
+            .filter(|e| e.kind != "dir" && e.name.ends_with(".json"))
+        {
+            let mut bytes = Vec::new();
+            self.inner.get(
+                space,
+                &format!("{}/{}", amana_faces::DIR, entry.name),
+                &mut bytes,
+            )?;
+            // A file that is not a correction (or of a later version) is left out, not an error.
+            if let Ok(c) = serde_json::from_slice::<amana_faces::Correction>(&bytes) {
+                found.push(c);
+            }
+        }
+        Ok(found)
+    }
+
+    /// Records a correction of the faces: a small file of its own, so that two devices correcting
+    /// at once never overwrite each other.
+    fn correct(&self, space: &str, op: &str, args: serde_json::Value) -> Result<(), AmanaError> {
+        use std::sync::atomic::{AtomicU32, Ordering};
+        static N: AtomicU32 = AtomicU32::new(0);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let salt = now.subsec_nanos()
+            ^ N.fetch_add(1, Ordering::Relaxed).rotate_left(16)
+            ^ std::process::id();
+        let c = amana_faces::Correction::new(now.as_millis() as u64, salt, op, args);
+        let json = serde_json::to_vec(&c).map_err(|e| AmanaError::Other(e.to_string()))?;
+        self.inner.put(
+            space,
+            &amana_faces::Correction::path(&c.id),
+            std::io::Cursor::new(json),
+        )?;
+        Ok(())
     }
 }
 

@@ -322,7 +322,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         } else {
             if (album != null || view == "place") title.addView(ctx.iconButton(R.drawable.ic_back) { onBack() })
             title.addView(ctx.heading(album?.name ?: if (view == "place") ctx.s(R.string.photos_place) else ctx.s(R.string.tab_photos)), LinearLayout.LayoutParams(0, -2, 1f))
-            if (album != null && !person) title.addView(ctx.iconButton(R.drawable.ic_more) { albumMenu(album!!) })
+            if (album != null) title.addView(ctx.iconButton(R.drawable.ic_more) { if (person) personMenu(album!!) else albumMenu(album!!) })
             else if (view == "albums") title.addView(ctx.iconButton(R.drawable.ic_plus, R.color.accent) { newAlbum() })
         }
         head.addView(title)
@@ -332,7 +332,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             row.addView(ctx.chips(tabs) { i -> clearSearch(); view = when (i) { 0 -> null; 1 -> "albums"; 2 -> "places"; else -> "people" }; draw() }, LinearLayout.LayoutParams(0, -2, 1f))
             if (loaded) {
                 val count = if (view == "albums") ctx.resources.getQuantityString(R.plurals.photos_album_count, albums.size, albums.size)
-                    else if (view == "people") ctx.resources.getQuantityString(R.plurals.photos_count, people?.size ?: 0, people?.size ?: 0)
+                    else if (view == "people") ctx.resources.getQuantityString(R.plurals.photos_people_count, people?.size ?: 0, people?.size ?: 0)
                     else if (view == "places") ctx.resources.getQuantityString(R.plurals.photos_count, spots?.size ?: 0, spots?.size ?: 0)
                     else ctx.resources.getQuantityString(R.plurals.photos_count, shownList.size, shownList.size)
                 // Under the tabs: next to them it would push the last tab out of the screen.
@@ -359,7 +359,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             view == "albums" && albums.isEmpty() -> message(ctx.empty(R.drawable.ic_album, ctx.s(R.string.photos_no_album_title), ctx.s(R.string.photos_no_album_hint),
                 ctx.pill(ctx.s(R.string.photos_new_album), true) { newAlbum() }))
             view == "places" -> drawPlaces()
-            view == "people" && drawPeopleState() -> Unit
+            (view == "people" || view?.startsWith(Library.PERSON) == true) && drawPeopleState() -> Unit
             view == "search" && list().isEmpty() -> message(ctx.empty(R.drawable.ic_search, ctx.s(R.string.photos_search_none_title), ctx.s(R.string.photos_search_none_hint)))
             view == null && photos.isEmpty() -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_pictures_title), ctx.s(R.string.photos_no_pictures_hint),
                 ctx.pill(ctx.s(R.string.photos_photo_backup), true) { act.show(MainActivity.SETTINGS) }))
@@ -389,7 +389,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 val use = space!!
                 val all = photos
                 val name = { n: Int -> ctx.getString(R.string.photos_person, n) }
-                Node.async(ctx, { c -> Library.people(c, use, all, name) }) { r ->
+                Node.async(ctx, { c -> Library.people(c, use, all, PeopleSettings.limit(ctx), name) }) { r ->
                     peopleLoading = false
                     if (use != space) return@async
                     r.onSuccess { people = it; peopleAt = System.currentTimeMillis() }
@@ -441,7 +441,10 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         if (actionBar.visibility == View.GONE) return
         val any = selected.isNotEmpty()
         actionBar.addView(action(R.drawable.ic_album, ctx.s(R.string.photos_action_album), R.color.accent, any) { addToAlbum() })
-        if (album != null && !person) actionBar.addView(action(R.drawable.ic_close, ctx.s(R.string.photos_action_remove), R.color.text, any) { removeFromAlbum() })
+        if (person) {
+            actionBar.addView(action(R.drawable.ic_people, ctx.s(R.string.person_move), R.color.text, any) { moveSelectedFaces() })
+            actionBar.addView(action(R.drawable.ic_close, ctx.s(R.string.person_remove), R.color.text, any) { removeSelectedFaces() })
+        } else if (album != null) actionBar.addView(action(R.drawable.ic_close, ctx.s(R.string.photos_action_remove), R.color.text, any) { removeFromAlbum() })
         actionBar.addView(action(R.drawable.ic_delete, ctx.s(R.string.photos_action_delete), R.color.bad, any) { deleteSelected() })
     }
 
@@ -462,7 +465,8 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             ?: when (view) {
                 "place" -> photos.filter { it.stem in placeStems }
                 "search" -> photos.filter { it.stem in found }
-                else -> photos
+                // A person that is not there (any more, or not yet): nothing, not the whole library.
+                else -> if (view?.startsWith(Library.PERSON) == true) emptyList() else photos
             }
 
     private fun buildItems() {
@@ -502,7 +506,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             addView(FrameLayout(ctx).apply {
                 background = ctx.shape(ctx.col(R.color.panel2), 14)
                 clipToOutline = true; outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-                addView(ImageView(ctx).apply { id = 1; scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(-1, -1))
+                addView(FaceImageView(ctx).apply { id = 1 }, FrameLayout.LayoutParams(-1, -1))
             }, LinearLayout.LayoutParams(-1, ctx.dp(130)))
             addView(ctx.text("", 14f, weight = 600).apply { id = 2; setSingleLine(); setPadding(ctx.dp(4), ctx.dp(6), 0, 0) })
             addView(ctx.muted("").apply { id = 3; setPadding(ctx.dp(4), 0, 0, 0) })
@@ -544,8 +548,9 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 val a = item.album
                 val by = byHash
                 val cover = by[a.cover] ?: a.items.firstNotNullOfOrNull { by[it] }
-                val img = v.findViewById<ImageView>(1)
-                img.scaleType = ImageView.ScaleType.CENTER_CROP
+                val img = v.findViewById<FaceImageView>(1)
+                img.focus = a.focus
+                if (img.scaleType != ImageView.ScaleType.MATRIX) img.scaleType = ImageView.ScaleType.CENTER_CROP
                 img.clearColorFilter()
                 if (cover != null) Thumbs.load(ctx, s, cover.stem, img, ctx.getDrawable(R.drawable.ic_image)?.also { it.setTint(ctx.col(R.color.muted)) }, ctx.dp(180))
                 else { img.tag = null; img.setImageResource(R.drawable.ic_album); img.scaleType = ImageView.ScaleType.CENTER; img.setColorFilter(ctx.col(R.color.muted)) }
@@ -861,6 +866,100 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 }
             },
         ))
+    }
+
+    /** What was said about the persons is written; they are read again, and the screen goes back to the list. */
+    private fun corrected(work: (AmanaClient, String) -> Unit, back: Boolean = true) {
+        val s = space ?: return
+        Node.async(ctx, { c -> work(c, s) }) { r ->
+            r.onFailure { ctx.toast(Node.message(it)) }
+            people = null
+            if (back && view?.startsWith(Library.PERSON) == true) view = "people"
+            draw()
+        }
+    }
+
+    private fun personMenu(a: Album) {
+        val face = a.face ?: return
+        ctx.menu(a.name, listOf(
+            ctx.s(R.string.person_menu_rename) to {
+                ctx.askText(ctx.s(R.string.person_rename_title), if (a.named) a.name else "", ctx.s(R.string.photos_menu_rename)) { n ->
+                    corrected({ c, s -> Library.nameFace(c, s, face, n) }, back = false)
+                }
+            },
+            ctx.s(R.string.person_menu_merge) to {
+                choosePerson(ctx.s(R.string.person_merge_title), a) { other -> corrected({ c, s -> Library.mergeFaces(c, s, face, other.face ?: return@corrected) }) }
+            },
+        ))
+    }
+
+    /** The persons, with their covers, to choose one (not `except`). */
+    private fun choosePerson(title: String, except: Album, onPick: (Album) -> Unit) {
+        val s = space ?: return
+        val dialog = Dialog(ctx).apply { requestWindowFeature(Window.FEATURE_NO_TITLE) }
+        val sheet = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(ctx.dp(8), ctx.dp(14), ctx.dp(8), ctx.dp(20))
+            background = ctx.shape(ctx.col(R.color.panel), 24)
+        }
+        sheet.addView(ctx.muted(title, 12f).apply { setPadding(ctx.dp(14), 0, 0, ctx.dp(6)) })
+        val by = byHash
+        people.orEmpty().filter { it.id != except.id }.forEach { p ->
+            val thumb = FaceImageView(ctx).apply {
+                background = ctx.shape(ctx.col(R.color.panel2), 26)
+                clipToOutline = true; outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+                layoutParams = LinearLayout.LayoutParams(ctx.dp(52), ctx.dp(52))
+                focus = p.focus
+            }
+            by[p.cover]?.let { Thumbs.load(ctx, s, it.stem, thumb, null, 160) }
+            sheet.addView(LinearLayout(ctx).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(ctx.dp(14), ctx.dp(8), ctx.dp(14), ctx.dp(8))
+                background = ctx.pressable(0, 14); isClickable = true
+                setOnClickListener { dialog.dismiss(); onPick(p) }
+                addView(thumb)
+                addView(LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(ctx.text(p.name, 15f))
+                    addView(ctx.muted(ctx.resources.getQuantityString(R.plurals.photos_count, p.items.size, p.items.size), 12f))
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = ctx.dp(12) })
+            })
+        }
+        dialog.setContentView(ScrollViewOf(sheet))
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setGravity(Gravity.BOTTOM)
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+        dialog.show()
+    }
+
+    /** The faces of the open person in the chosen pictures. */
+    private fun selectedFaces(): List<String> {
+        val a = album ?: return emptyList()
+        return selected.flatMap { a.faces[it].orEmpty() }
+    }
+
+    /** The faces of the chosen pictures are another person's. */
+    private fun moveSelectedFaces() {
+        val a = album ?: return
+        val faces = selectedFaces()
+        if (faces.isEmpty()) return
+        choosePerson(ctx.s(R.string.person_move_title), a) { to ->
+            val target = to.face ?: return@choosePerson
+            selected.clear(); selecting = false
+            corrected({ c, s -> Library.moveFaces(c, s, faces, target) })
+        }
+    }
+
+    /** The faces of the chosen pictures are nobody's (a mistake of the detector, or not wanted). */
+    private fun removeSelectedFaces() {
+        val faces = selectedFaces()
+        if (faces.isEmpty()) return
+        ctx.confirm(ctx.s(R.string.person_remove_title), ctx.s(R.string.person_remove_message), ctx.s(R.string.person_remove)) {
+            selected.clear(); selecting = false
+            corrected({ c, s -> Library.moveFaces(c, s, faces, null) })
+        }
     }
 
     private fun deleteSelected() {

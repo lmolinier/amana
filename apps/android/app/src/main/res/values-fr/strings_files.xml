@@ -50,6 +50,18 @@
     <string name="photos_person">Personne %d</string>
     <string name="photos_no_people_title">Aucune personne pour le moment</string>
     <string name="photos_no_people_hint">Le nœud cherche les visages quand son index des visages est activé (réglage faces de l\'espace) ; les personnes trouvées apparaîtront ici.</string>
+    <string name="settings_people_limit">Personnes affichées</string>
+    <string name="settings_people_limit_value">Les %1$d plus nombreuses, et celles qui ont un nom</string>
+    <string name="person_menu_rename">Nommer cette personne</string>
+    <string name="person_rename_title">Qui est-ce ?</string>
+    <string name="person_menu_merge">Même personne que…</string>
+    <string name="person_merge_title">Même personne que…</string>
+    <string name="person_move">Une autre personne</string>
+    <string name="person_move_title">C\'est…</string>
+    <string name="person_remove">Pas un visage</string>
+    <string name="person_remove_title">Retirer ces visages ?</string>
+    <string name="person_remove_message">Les photos restent ; leur visage n\'est plus rangé dans une personne.</string>
+    <string name="person_done">Fait</string>
     <string name="photos_tab_places">Lieux</string>
     <string name="photos_place">Lieu</string>
     <string name="photos_no_places_title">Aucun lieu pour le moment</string>
@@ -67,6 +79,11 @@
         <item quantity="one">%d photo</item>
         <item quantity="many">%d photos</item>
         <item quantity="other">%d photos</item>
+    </plurals>
+    <plurals name="photos_people_count">
+        <item quantity="one">%d personne</item>
+        <item quantity="many">%d personnes</item>
+        <item quantity="other">%d personnes</item>
     </plurals>
     <plurals name="photos_album_count">
         <item quantity="one">%d album</item>

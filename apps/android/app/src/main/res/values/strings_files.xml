@@ -50,6 +50,18 @@
     <string name="photos_person">Person %d</string>
     <string name="photos_no_people_title">No people yet</string>
     <string name="photos_no_people_hint">Faces are looked for by the node when its face index is on (setting faces of the space); the persons found will appear here.</string>
+    <string name="settings_people_limit">People shown</string>
+    <string name="settings_people_limit_value">The %1$d biggest, and those with a name</string>
+    <string name="person_menu_rename">Name this person</string>
+    <string name="person_rename_title">Who is this?</string>
+    <string name="person_menu_merge">Same person as…</string>
+    <string name="person_merge_title">Same person as…</string>
+    <string name="person_move">Someone else</string>
+    <string name="person_move_title">This is…</string>
+    <string name="person_remove">Not a face</string>
+    <string name="person_remove_title">Remove these faces?</string>
+    <string name="person_remove_message">The pictures stay; their face is no longer put in a person.</string>
+    <string name="person_done">Done</string>
     <string name="photos_tab_places">Places</string>
     <string name="photos_place">Place</string>
     <string name="photos_no_places_title">No places yet</string>
@@ -65,6 +77,10 @@
     <plurals name="photos_count">
         <item quantity="one">%d photo</item>
         <item quantity="other">%d photos</item>
+    </plurals>
+    <plurals name="photos_people_count">
+        <item quantity="one">%d person</item>
+        <item quantity="other">%d people</item>
     </plurals>
     <plurals name="photos_album_count">
         <item quantity="one">%d album</item>

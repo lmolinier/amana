@@ -52,6 +52,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             },
             localCount,
             cacheRow(CacheSettings.Kind.ORIGINALS, R.string.settings_cache_originals),
+            peopleRow(),
         ), gap())
 
         // --- Files app ---
@@ -116,6 +117,24 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     })
 
     /** One cache: what it holds and how far it may grow (a tap changes it), and a button to empty it. */
+    /** How many persons the gallery shows at most. */
+    private fun peopleRow(): View {
+        val line = ctx.muted("", 12f)
+        fun show() { line.text = ctx.s(R.string.settings_people_limit_value, PeopleSettings.limit(ctx)) }
+        show()
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, ctx.dp(8), 0, ctx.dp(8))
+            addView(ctx.text(ctx.s(R.string.settings_people_limit), 15f))
+            addView(line)
+            setOnClickListener {
+                ctx.menu(ctx.s(R.string.settings_people_limit), PeopleSettings.choices.map { n ->
+                    n.toString() + (if (n == PeopleSettings.limit(ctx)) "  ✓" else "") to { PeopleSettings.setLimit(ctx, n); show() }
+                })
+            }
+        }
+    }
+
     private fun cacheRow(kind: CacheSettings.Kind, name: Int): View {
         val line = ctx.muted("", 12f).also { cacheLines[kind] = it }
         return LinearLayout(ctx).apply {

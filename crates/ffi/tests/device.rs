@@ -108,6 +108,21 @@ fn a_phone_pairs_with_a_code_then_works_on_its_files() {
 
     app.delete("docs".into(), "notes/hi.txt".into()).unwrap();
     assert!(app.tree("docs".into()).unwrap().is_empty());
+    // The persons: none without a face index, and what is said about them is kept as one small
+    // file for each correction (two devices correcting at once do not overwrite each other).
+    assert!(app.people("docs".into(), 3, 50).unwrap().is_empty());
+    app.people_name("docs".into(), "ab12@40,40".into(), "Léa".into())
+        .unwrap();
+    app.people_move("docs".into(), "ab12@40,40".into(), None)
+        .unwrap();
+    app.people_merge("docs".into(), "ab12@40,40".into(), "cd34@50,50".into())
+        .unwrap();
+    let fixes = app
+        .list("docs".into(), ".index/_user/faces".into())
+        .unwrap();
+    assert_eq!(fixes.len(), 3);
+    assert!(fixes.iter().all(|f| f.name.ends_with(".json")));
+    assert!(app.people("docs".into(), 3, 50).unwrap().is_empty());
     // The account is unlocked: unlocking it again with the right passphrase is harmless.
     let _ = app.unlock(PASS.into());
     node.stop_network();

@@ -287,3 +287,37 @@ fun RecyclerView.onPullDown(action: () -> Unit) {
         }
     })
 }
+
+/**
+ * A picture that shows its cover cropped around a face, when it is told where the face is
+ * (`focus`: x, y, width, height as fractions of the picture): the face centred and about 40% of
+ * the width. Without a focus, or for what is not a photo (a placeholder), it crops at the centre.
+ */
+class FaceImageView(ctx: Context) : android.widget.ImageView(ctx) {
+    var focus: List<Float>? = null
+        set(value) { field = value; fit() }
+
+    init { scaleType = ScaleType.CENTER_CROP }
+
+    override fun setImageDrawable(d: android.graphics.drawable.Drawable?) { super.setImageDrawable(d); fit() }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); fit() }
+
+    private fun fit() {
+        val f = focus
+        val d = drawable
+        if (f == null || f.size < 4 || d !is android.graphics.drawable.BitmapDrawable || width == 0 || height == 0 || d.intrinsicWidth <= 0 || d.intrinsicHeight <= 0) {
+            if (scaleType == ScaleType.MATRIX) scaleType = ScaleType.CENTER_CROP
+            return
+        }
+        val dw = d.intrinsicWidth.toFloat(); val dh = d.intrinsicHeight.toFloat()
+        val vw = width.toFloat(); val vh = height.toFloat()
+        val cover = maxOf(vw / dw, vh / dh)
+        val window = maxOf(f[2] * dw, f[3] * dh) * 2.6f
+        val scale = maxOf(cover, maxOf(vw, vh) / window)
+        val tx = (vw / 2 - (f[0] + f[2] / 2) * dw * scale).coerceIn(vw - dw * scale, 0f)
+        val ty = (vh / 2 - (f[1] + f[3] / 2) * dh * scale).coerceIn(vh - dh * scale, 0f)
+        scaleType = ScaleType.MATRIX
+        imageMatrix = android.graphics.Matrix().apply { setScale(scale, scale); postTranslate(tx, ty) }
+    }
+}
