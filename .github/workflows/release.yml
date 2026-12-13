@@ -91,10 +91,17 @@ jobs:
           shopt -s nullglob
           cat dist/*.sha256 > dist/SHA256SUMS
           # An app that was not built has no file: only what exists is attached.
-          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/*.zip dist/*.apk dist/SHA256SUMS \
-            --title "$GITHUB_REF_NAME" \
-            --notes-file CHANGELOG.md \
-            --verify-tag
+          files=(dist/*.tar.gz dist/*.zip dist/*.apk dist/SHA256SUMS)
+          # A re-run (after a failed job) finds the release already there: it is completed, not
+          # created again, and the files it already holds are replaced.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+              --title "$GITHUB_REF_NAME" \
+              --notes-file CHANGELOG.md \
+              --verify-tag
+          fi
 
   homebrew:
     name: Update the Homebrew formula
