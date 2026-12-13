@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+#### Fixed
+
+- Android: the photos are ordered by **the date they were taken**: the camera's date (EXIF) when the node has it, else a date found in the file name (`PXL_20261201_…`), else the file date, the least reliable. They were ordered by the file date, which is when the backup sent them: a video filmed on the 1st and sent late came before the pictures of the 9th.
+
 ## 0.10.7 — 2026-12-13
 
 #### Changed

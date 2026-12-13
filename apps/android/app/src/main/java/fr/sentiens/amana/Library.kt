@@ -42,7 +42,10 @@ private val BACKUP_MONTH = Regex("(?:^|/)(\\d{4})/(\\d{2})/")
 /** The extensions of the videos the node makes thumbnails of (its own list is in `media.rs`). */
 private val VIDEO_EXTENSIONS = setOf("mp4", "m4v", "mov", "mkv", "webm", "avi", "3gp", "3g2", "mts", "m2ts", "mpg", "mpeg")
 
-data class Photo(val path: String, val size: Long, val modified: Long, val hash: String) {
+/** The date a camera puts in a file name: `PXL_20261201_141559867.jpg`, `IMG_20261201_141559.jpg`, `20261201-141559.mp4`. */
+private val NAME_DATE = Regex("(?:^|[^0-9])((?:19|20)\\d{2})(0[1-9]|1[0-2])(0[1-9]|[12]\\d|3[01])[_-]?([01]\\d|2[0-3])([0-5]\\d)([0-5]\\d)")
+
+data class Photo(val path: String, val size: Long, val modified: Long, val hash: String, val exif: Long = 0) {
     val name get() = path.substringAfterLast('/')
     /** A video: shown with its picture, played by the system rather than looked at here. */
     val video: Boolean = path.substringAfterLast('.', "").lowercase() in VIDEO_EXTENSIONS
@@ -50,12 +53,24 @@ data class Photo(val path: String, val size: Long, val modified: Long, val hash:
     val stem: String = hash.filter { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
 
     /**
+     * When it was taken, as `YYYYMMDDHHMMSS`, for ordering: the camera's date (EXIF, from the `facts`
+     * index of the node), else a date found in the name the camera gave the file, else the file
+     * date, the least reliable (it is when the backup sent it: a video filmed on the 1st and sent
+     * late would come before the pictures of the 9th).
+     */
+    val taken: Long = exif.takeIf { it > 0 } ?: NAME_DATE.find(name)?.groupValues?.let { g -> (g[1] + g[2] + g[3] + g[4] + g[5] + g[6]).toLong() }
+        ?: Calendar.getInstance().apply { timeInMillis = modified * 1000 }.let {
+            (((it.get(Calendar.YEAR) * 100L + it.get(Calendar.MONTH) + 1) * 100 + it.get(Calendar.DAY_OF_MONTH)) * 100 + it.get(Calendar.HOUR_OF_DAY)) * 10000 +
+                it.get(Calendar.MINUTE) * 100 + it.get(Calendar.SECOND)
+        }
+
+    /**
      * Year and month it belongs to: the folders of the photo backup (`album/2026/05/…`), else the
-     * file date. Worked out once: a library of tens of thousands of pictures is sorted and grouped
-     * by it at each redraw.
+     * date it was taken. Worked out once: a library of tens of thousands of pictures is sorted and
+     * grouped by it at each redraw.
      */
     val month: Int = BACKUP_MONTH.find(path)?.let { it.groupValues[1].toInt() * 100 + it.groupValues[2].toInt() }
-        ?: Calendar.getInstance().apply { timeInMillis = modified * 1000 }.let { it.get(Calendar.YEAR) * 100 + it.get(Calendar.MONTH) + 1 }
+        ?: (taken / 100_000_000).toInt()
 }
 
 fun monthLabel(month: Int): String {
@@ -70,11 +85,26 @@ data class Album(val id: String, val name: String, val created: Long, val cover:
 }
 
 object Library {
-    fun photos(c: AmanaClient, space: String): List<Photo> =
-        c.pictures(space)
+    /**
+     * The date each picture was taken, from the `facts` index (`{"t":"2026-06-14T12:00:00",…}`), by
+     * the picture's hash. Empty when the node has no such index (an older one) or cannot be asked:
+     * the pictures are then ordered by the date in their name, else by their file date.
+     */
+    private fun takenDates(c: AmanaClient, space: String): Map<String, Long> = runCatching {
+        c.indexRecords(space, "facts").mapNotNull { r ->
+            val t = org.json.JSONObject(String(r.body, Charsets.UTF_8)).optString("t")
+            val digits = t.filter { it.isDigit() }.take(14).padEnd(14, '0')
+            if (t.length < 10 || digits.length != 14) null else r.hash.filter { it.isLetterOrDigit() } to digits.toLong()
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    fun photos(c: AmanaClient, space: String): List<Photo> {
+        val taken = takenDates(c, space)
+        return c.pictures(space)
             .filter { isPicture(it.path) && !isReserved(it.path) }
-            .map { Photo(it.path, it.size.toLong(), it.modified.toLong(), it.contentHash) }
-            .sortedWith(compareByDescending<Photo> { it.month }.thenByDescending { it.modified }.thenByDescending { it.path })
+            .map { Photo(it.path, it.size.toLong(), it.modified.toLong(), it.contentHash, taken[it.contentHash.filter { ch -> ch.isLetterOrDigit() }] ?: 0) }
+            .sortedWith(compareByDescending<Photo> { it.month }.thenByDescending { it.taken }.thenByDescending { it.path })
+    }
 
     /**
      * Deletes pictures, four at a time (each is a round trip to the node). A picture that cannot be
@@ -145,13 +175,13 @@ object Library {
 
     fun cachedPhotos(ctx: Context, account: String, space: String): List<Photo>? = runCatching {
         val rows = JSONArray(cacheFile(ctx, account, space, "photos").readText())
-        (0 until rows.length()).map { val r = rows.getJSONArray(it); Photo(r.getString(0), r.getLong(1), r.getLong(2), r.getString(3)) }
+        (0 until rows.length()).map { val r = rows.getJSONArray(it); Photo(r.getString(0), r.getLong(1), r.getLong(2), r.getString(3), r.optLong(4, 0)) }
     }.getOrNull()
 
     fun storePhotos(ctx: Context, account: String, space: String, photos: List<Photo>) = runCatching {
         val f = cacheFile(ctx, account, space, "photos").also { it.parentFile?.mkdirs() }
         val rows = JSONArray()
-        photos.forEach { rows.put(JSONArray().put(it.path).put(it.size).put(it.modified).put(it.hash)) }
+        photos.forEach { rows.put(JSONArray().put(it.path).put(it.size).put(it.modified).put(it.hash).put(it.exif)) }
         val tmp = File(f.path + ".tmp"); tmp.writeText(rows.toString()); tmp.renameTo(f)
     }
 
