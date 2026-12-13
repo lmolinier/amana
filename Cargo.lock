@@ -155,11 +155,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "amana-faces"
+version = "0.10.8"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "amana-ffi"
 version = "0.10.8"
 dependencies = [
  "amana-client",
  "amana-crypto",
+ "amana-faces",
  "amana-node",
  "tempfile",
  "thiserror 2.0.21",
@@ -262,9 +272,9 @@ name = "amana-photos"
 version = "0.10.8"
 dependencies = [
  "amana-crypto",
+ "amana-faces",
  "amana-node",
  "amana-shared-kernel",
- "base64 0.22.1",
  "image",
  "jpeg-decoder",
  "jpeg-encoder",

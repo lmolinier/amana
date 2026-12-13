@@ -111,6 +111,24 @@ pub struct IndexRecord {
     pub body: Vec<u8>,
 }
 
+/// A face of a person: the picture it is in (the hash of its content) and where, as fractions of
+/// the upright picture.
+#[derive(uniffi::Record)]
+pub struct PersonFace {
+    pub picture: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub score: f32,
+}
+
+/// A person found in a space: the faces that are the same, the surest first.
+#[derive(uniffi::Record)]
+pub struct Person {
+    pub faces: Vec<PersonFace>,
+}
+
 /// One piece of background work of the node, in one space.
 #[derive(uniffi::Record)]
 pub struct JobDto {
@@ -685,6 +703,28 @@ impl AmanaClient {
             .index_records(&space, &kind)?
             .into_iter()
             .map(|(hash, body)| IndexRecord { hash, body })
+            .collect())
+    }
+
+    /// The persons of a space, from its `faces` index: groups of at least `min_faces` faces, the
+    /// biggest first. Empty when the node has no such index (it is off, or the node is older).
+    pub fn people(&self, space: String, min_faces: u32) -> Result<Vec<Person>, AmanaError> {
+        let records = self.inner.index_records(&space, "faces")?;
+        Ok(amana_faces::people(&records, min_faces as usize)
+            .into_iter()
+            .map(|group| Person {
+                faces: group
+                    .into_iter()
+                    .map(|a| PersonFace {
+                        picture: a.picture,
+                        x: a.bbox[0],
+                        y: a.bbox[1],
+                        width: a.bbox[2],
+                        height: a.bbox[3],
+                        score: a.score,
+                    })
+                    .collect(),
+            })
             .collect())
     }
 

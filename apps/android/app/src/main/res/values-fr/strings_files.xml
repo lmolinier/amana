@@ -46,6 +46,10 @@
     <string name="photos_no_pictures_hint">Activez la sauvegarde des photos dans les Réglages, ou ajoutez des images à cet espace.</string>
     <string name="photos_photo_backup">Sauvegarde des photos</string>
     <string name="photos_tab_library">Photothèque</string>
+    <string name="photos_tab_people">Personnes</string>
+    <string name="photos_person">Personne %d</string>
+    <string name="photos_no_people_title">Aucune personne pour le moment</string>
+    <string name="photos_no_people_hint">Le nœud cherche les visages quand son index des visages est activé (réglage faces de l\'espace) ; les personnes trouvées apparaîtront ici.</string>
     <string name="photos_tab_places">Lieux</string>
     <string name="photos_place">Lieu</string>
     <string name="photos_no_places_title">Aucun lieu pour le moment</string>

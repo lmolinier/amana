@@ -45,6 +45,10 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     private var spotsAt = 0L
     private var spotsLoading = false
     private var placeStems: Set<String> = emptySet()
+    /** The persons the node's `faces` index found, shown like albums (`null`: not asked yet). */
+    private var people: List<Album>? = null
+    private var peopleAt = 0L
+    private var peopleLoading = false
     private var error: String? = null
     private var loaded = false
     /** The node is being asked, behind what is already shown. */
@@ -109,7 +113,9 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     private val rows = Rows<Item>(::cell, ::bindCell, { if (it is Item.Month) 1 else if (it is Item.Alb) 2 else 0 })
     override val root: View = column
 
-    private val album get() = albums.find { it.id == view }
+    private val album get() = albums.find { it.id == view } ?: people?.find { it.id == view }
+    /** The open album is a person: it is the node's grouping of faces, not a file of the space. */
+    private val person get() = album?.id?.startsWith(Library.PERSON) == true
     /** The pictures by hash, made once for each list of pictures: every album cell asks for it at each bind. */
     private val byHash: Map<String, Photo> get() = byHashCache ?: photos.associateBy { it.hash }.also { byHashCache = it }
 
@@ -201,7 +207,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
 
     override fun onBack(): Boolean {
         if (inSelection) { endSelection(); return true }
-        if (album != null) { view = "albums"; draw(); return true }
+        if (album != null) { view = if (person) "people" else "albums"; draw(); return true }
         if (view == "place") { view = "places"; draw(); return true }
         if (view == "search") { clearSearch(); view = null; draw(); return true }
         return false
@@ -316,23 +322,24 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         } else {
             if (album != null || view == "place") title.addView(ctx.iconButton(R.drawable.ic_back) { onBack() })
             title.addView(ctx.heading(album?.name ?: if (view == "place") ctx.s(R.string.photos_place) else ctx.s(R.string.tab_photos)), LinearLayout.LayoutParams(0, -2, 1f))
-            if (album != null) title.addView(ctx.iconButton(R.drawable.ic_more) { albumMenu(album!!) })
+            if (album != null && !person) title.addView(ctx.iconButton(R.drawable.ic_more) { albumMenu(album!!) })
             else if (view == "albums") title.addView(ctx.iconButton(R.drawable.ic_plus, R.color.accent) { newAlbum() })
         }
         head.addView(title)
         if (!inSelection && album == null && view != "place") {
-            val tabs = mutableListOf(ctx.s(R.string.photos_tab_library) to (view == null), ctx.s(R.string.photos_tab_albums) to (view == "albums"), ctx.s(R.string.photos_tab_places) to (view == "places"))
+            val tabs = mutableListOf(ctx.s(R.string.photos_tab_library) to (view == null), ctx.s(R.string.photos_tab_albums) to (view == "albums"), ctx.s(R.string.photos_tab_places) to (view == "places"), ctx.s(R.string.photos_tab_people) to (view == "people"))
             val row = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
-            row.addView(ctx.chips(tabs) { i -> clearSearch(); view = when (i) { 0 -> null; 1 -> "albums"; else -> "places" }; draw() }, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(ctx.chips(tabs) { i -> clearSearch(); view = when (i) { 0 -> null; 1 -> "albums"; 2 -> "places"; else -> "people" }; draw() }, LinearLayout.LayoutParams(0, -2, 1f))
             if (loaded) {
                 val count = if (view == "albums") ctx.resources.getQuantityString(R.plurals.photos_album_count, albums.size, albums.size)
+                    else if (view == "people") ctx.resources.getQuantityString(R.plurals.photos_count, people?.size ?: 0, people?.size ?: 0)
                     else if (view == "places") ctx.resources.getQuantityString(R.plurals.photos_count, spots?.size ?: 0, spots?.size ?: 0)
                     else ctx.resources.getQuantityString(R.plurals.photos_count, shownList.size, shownList.size)
                 // Under the tabs: next to them it would push the last tab out of the screen.
                 head.addView(ctx.muted(if (refreshing) "$count · ${ctx.s(R.string.photos_updating)}" else count, 13f).apply { setPadding(ctx.dp(2), ctx.dp(8), 0, 0) })
             }
             head.addView(row, 1, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
-            if (spaces.size > 1) head.addView(ctx.chips(spaces.map { it to (it == space) }) { i -> clearSearch(); space = spaces[i]; view = null; loaded = false; photos = emptyList(); albums = emptyList(); spots = null; load(true) },
+            if (spaces.size > 1) head.addView(ctx.chips(spaces.map { it to (it == space) }) { i -> clearSearch(); space = spaces[i]; view = null; loaded = false; photos = emptyList(); albums = emptyList(); spots = null; people = null; load(true) },
                 LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
         } else if (loaded && !inSelection) {
             head.addView(ctx.muted(ctx.resources.getQuantityString(R.plurals.photos_count, shownList.size, shownList.size), 13f).apply { setPadding(0, ctx.dp(8), 0, 0) })
@@ -352,6 +359,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             view == "albums" && albums.isEmpty() -> message(ctx.empty(R.drawable.ic_album, ctx.s(R.string.photos_no_album_title), ctx.s(R.string.photos_no_album_hint),
                 ctx.pill(ctx.s(R.string.photos_new_album), true) { newAlbum() }))
             view == "places" -> drawPlaces()
+            view == "people" && drawPeopleState() -> Unit
             view == "search" && list().isEmpty() -> message(ctx.empty(R.drawable.ic_search, ctx.s(R.string.photos_search_none_title), ctx.s(R.string.photos_search_none_hint)))
             view == null && photos.isEmpty() -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_pictures_title), ctx.s(R.string.photos_no_pictures_hint),
                 ctx.pill(ctx.s(R.string.photos_photo_backup), true) { act.show(MainActivity.SETTINGS) }))
@@ -366,6 +374,36 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 scrubber.visibility = if (view == null && photos.size > 60) View.VISIBLE else View.GONE
             }
         }
+    }
+
+    /**
+     * The persons, asked of the node when they were not, or a while ago. Returns true when what is
+     * shown is a message (still loading, none, or an error); false when the persons are there and the
+     * grid shows them.
+     */
+    private fun drawPeopleState(): Boolean {
+        val known = people
+        if (known == null || System.currentTimeMillis() - peopleAt > 60_000) {
+            if (!peopleLoading) {
+                peopleLoading = true
+                val use = space!!
+                val all = photos
+                val name = { n: Int -> ctx.getString(R.string.photos_person, n) }
+                Node.async(ctx, { c -> Library.people(c, use, all, name) }) { r ->
+                    peopleLoading = false
+                    if (use != space) return@async
+                    r.onSuccess { people = it; peopleAt = System.currentTimeMillis() }
+                        .onFailure { ctx.toast(Node.message(it)); if (people == null) people = emptyList() }
+                    draw()
+                }
+            }
+            if (known == null) { body.removeAllViews(); body.addView(ctx.loadingView(), FrameLayout.LayoutParams(-1, -1)); return true }
+        }
+        if (known.isEmpty()) {
+            message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_people_title), ctx.s(R.string.photos_no_people_hint)))
+            return true
+        }
+        return false
     }
 
     /** The map of the places; the node's `places` index is asked for when it was not, or a while ago. */
@@ -403,7 +441,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         if (actionBar.visibility == View.GONE) return
         val any = selected.isNotEmpty()
         actionBar.addView(action(R.drawable.ic_album, ctx.s(R.string.photos_action_album), R.color.accent, any) { addToAlbum() })
-        if (album != null) actionBar.addView(action(R.drawable.ic_close, ctx.s(R.string.photos_action_remove), R.color.text, any) { removeFromAlbum() })
+        if (album != null && !person) actionBar.addView(action(R.drawable.ic_close, ctx.s(R.string.photos_action_remove), R.color.text, any) { removeFromAlbum() })
         actionBar.addView(action(R.drawable.ic_delete, ctx.s(R.string.photos_action_delete), R.color.bad, any) { deleteSelected() })
     }
 
@@ -428,7 +466,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             }
 
     private fun buildItems() {
-        items = if (view == "albums") albums.map { Item.Alb(it) } else {
+        items = if (view == "albums") albums.map { Item.Alb(it) } else if (view == "people") people.orEmpty().map { Item.Alb(it) } else {
             val shown = list()
             val out = mutableListOf<Item>()
             if (album != null) shown.forEachIndexed { i, p -> out += Item.Pic(p, i) }

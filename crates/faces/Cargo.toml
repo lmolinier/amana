@@ -1,0 +1,15 @@
+[package]
+name = "amana-faces"
+version = "0.10.8"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What the face index of a space holds, and how its vectors are grouped into persons: the part the node and the apps share"
+
+[dependencies]
+base64 = "0.22"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[lints]
+workspace = true

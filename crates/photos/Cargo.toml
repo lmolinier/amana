@@ -7,10 +7,10 @@ rust-version.workspace = true
 description = "Thumbnails and metadata of the pictures of a space, kept up to date by a node hook"
 
 [dependencies]
+amana-faces = { version = "0.10.0", path = "../faces" }
 amana-crypto = { version = "0.10.0", path = "../crypto" }
 amana-node = { version = "0.10.0", path = "../node" }
 amana-shared-kernel = { version = "0.10.0", path = "../shared-kernel" }
-base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 jpeg-decoder = { version = "0.3", default-features = false }
 jpeg-encoder = "0.7"

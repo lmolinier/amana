@@ -130,6 +130,31 @@ object Library {
         photos(c, space).sortedByDescending { it.modified }.take(count)
     }
 
+    /** Prefix of the ids of the persons, which are shown like albums but are not files of the space. */
+    const val PERSON = "person:"
+
+    /**
+     * The persons of a space, as the node's `faces` index and the grouping of its vectors give them:
+     * one pseudo-album each, the biggest first, with the pictures they are in (in the order of
+     * `photos`) and, as the cover, the picture of their surest face. Persons are not kept: their
+     * numbers change when the node finds more faces, so no name is attached to them yet. Empty when
+     * the node has no such index.
+     */
+    fun people(c: AmanaClient, space: String, photos: List<Photo>, name: (Int) -> String): List<Album> {
+        val byStem = photos.associateBy { it.stem }
+        return c.people(space, MIN_FACES.toUInt()).mapIndexedNotNull { i, person ->
+            val stems = person.faces.map { f -> f.picture.filter { it.isLetterOrDigit() } }
+            val inside = stems.toSet()
+            val pictures = photos.filter { it.stem in inside }
+            val cover = stems.firstNotNullOfOrNull { byStem[it] }
+            if (pictures.size < MIN_FACES || cover == null) null
+            else Album("$PERSON$i", name(i + 1), 0, cover.hash, pictures.map { it.hash })
+        }
+    }
+
+    /** A person is at least this many faces: a face seen once or twice is more often a mistake than somebody. */
+    private const val MIN_FACES = 3
+
     /** Where the pictures were taken, as the node worked it out (the `places` index): those with a position. */
     fun places(c: AmanaClient, space: String): List<Spot> =
         c.indexRecords(space, "places").mapNotNull { r ->

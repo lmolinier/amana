@@ -32,7 +32,6 @@
 //! decision, which is why no model is bundled, and why it is not the default.
 
 pub mod align;
-pub mod cluster;
 pub mod recognizer;
 pub mod yunet;
 
@@ -41,12 +40,12 @@ use std::{
     sync::OnceLock,
 };
 
-use base64::Engine as _;
 use image::{DynamicImage, RgbImage};
-use serde::{Deserialize, Serialize};
 
 use super::{Indexer, Input};
 use recognizer::{Pixels, Recognizer};
+
+pub use amana_faces::{cluster, parse, FaceRecord, Faced};
 
 /// The longest side of the picture the faces are looked for in (the original is reduced to it
 /// when it is decoded: a 12 MP photo costs a fraction of its full decoding).
@@ -206,49 +205,6 @@ impl Faces {
     }
 }
 
-/// What the record of a picture says of one face.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct FaceRecord {
-    /// `[x, y, w, h]`, fractions of the upright picture.
-    pub b: [f32; 4],
-    /// The detector's score.
-    pub s: f32,
-    /// The vector, one signed byte per number, in base 64.
-    pub e: String,
-}
-
-impl FaceRecord {
-    /// The vector, unit again.
-    pub fn embedding(&self) -> Option<Vec<f32>> {
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(&self.e)
-            .ok()?;
-        let v: Vec<f32> = bytes.iter().map(|b| f32::from(*b as i8) / 127.0).collect();
-        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
-        (norm > 0.0).then(|| v.into_iter().map(|x| x / norm).collect())
-    }
-}
-
-/// The record of a picture.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Faced {
-    /// The engine that made the vectors: those of two engines are not comparable.
-    pub engine: String,
-    pub faces: Vec<FaceRecord>,
-}
-
-pub fn parse(body: &[u8]) -> Option<Faced> {
-    serde_json::from_slice(body).ok()
-}
-
-fn quantize(v: &[f32]) -> String {
-    let bytes: Vec<u8> = v
-        .iter()
-        .map(|x| ((x * 127.0).round().clamp(-127.0, 127.0) as i8) as u8)
-        .collect();
-    base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
 fn round4(x: f32) -> f32 {
     (x * 10_000.0).round() / 10_000.0
 }
@@ -320,7 +276,7 @@ impl Indexer for Faces {
                     round4(d.bbox[3] / h),
                 ],
                 s: round4(d.score),
-                e: quantize(&v),
+                e: amana_faces::encode(&v),
             })
             .collect();
         if faces.is_empty() {
@@ -342,23 +298,6 @@ pub fn default_models(data_dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_vector_survives_the_record() {
-        let raw: Vec<f32> = (0..128)
-            .map(|i| ((i * 37 % 101) as f32 - 50.0) / 50.0)
-            .collect();
-        let norm = raw.iter().map(|x| x * x).sum::<f32>().sqrt();
-        let v: Vec<f32> = raw.iter().map(|x| x / norm).collect();
-        let record = FaceRecord {
-            b: [0.0; 4],
-            s: 1.0,
-            e: quantize(&v),
-        };
-        let back = record.embedding().unwrap();
-        let cosine: f32 = v.iter().zip(&back).map(|(a, b)| a * b).sum();
-        assert!(cosine > 0.999, "cosine {cosine}");
-    }
 
     #[test]
     fn the_engine_is_in_the_version_and_known_by_its_name() {

@@ -46,6 +46,10 @@
     <string name="photos_no_pictures_hint">Turn on photo backup in Settings, or add pictures to this space.</string>
     <string name="photos_photo_backup">Photo backup</string>
     <string name="photos_tab_library">Library</string>
+    <string name="photos_tab_people">People</string>
+    <string name="photos_person">Person %d</string>
+    <string name="photos_no_people_title">No people yet</string>
+    <string name="photos_no_people_hint">Faces are looked for by the node when its face index is on (setting faces of the space); the persons found will appear here.</string>
     <string name="photos_tab_places">Places</string>
     <string name="photos_place">Place</string>
     <string name="photos_no_places_title">No places yet</string>

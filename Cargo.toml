@@ -18,6 +18,7 @@ members = [
     "crates/client",
     "crates/ffi",
     "crates/node",
+    "crates/faces",
     "crates/photos",
     "crates/plugins",
     "crates/web",
