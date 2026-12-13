@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+#### Added
+
+- Node: a **`faces` index**, ready to be switched on and off by default (it sees people): it finds the faces of each picture and writes a vector per face in the space (`.index/faces/`), replicated like the other indexes. Modular: a detector (YuNet) and a recognizer behind two traits, with two engines, **SFace** (Apache 2.0, the default) and **ArcFace** (better, but its network is released for non-commercial research only). The models are not bundled: `AMANA_FACE_MODELS` names the folder with `yunet.onnx` and `sface.onnx` / `arcface.onnx`, `AMANA_FACE_ENGINE` picks the engine (`sface` or `arcface`); without the files the index is not offered. They run in the node itself (tract, a Rust runtime of ONNX: no native library). Changing the engine makes the records again. A grouping of the vectors into persons (`faces::cluster`, average link) comes with it; the app does not use it yet.
+
 ## 0.10.8 — 2026-12-13
 
 #### Added
