@@ -40,6 +40,13 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
     private var motionVideo: android.widget.VideoView? = null
     private var root: FrameLayout? = null
     private val spinner = ProgressBar(ctx).apply { visibility = View.GONE }
+    /** The spinner is shown once the picture has been awaited for a second, not before. */
+    private val showSpinner = Runnable { spinner.visibility = View.VISIBLE }
+    private fun waiting(on: Boolean) {
+        spinner.removeCallbacks(showSpinner)
+        spinner.visibility = View.GONE
+        if (on) spinner.postDelayed(showSpinner, SPINNER_DELAY_MS)
+    }
     /** The part of the original that is on screen, decoded at its own resolution while zoomed. */
     private val detail = ImageView(ctx).apply { scaleType = ImageView.ScaleType.MATRIX; visibility = View.GONE }
 
@@ -273,14 +280,14 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         detail.visibility = View.GONE
         image.scaleType = ImageView.ScaleType.FIT_CENTER
         Thumbs.load(ctx, space, photo.stem, image, null)
-        spinner.visibility = View.VISIBLE
+        waiting(true)
         Node.async(ctx, { c ->
             val full = Thumbs.original(ctx, c, space, photo)
             val file = Thumbs.originalFile(ctx, c, space, photo)
             Pair(Triple(full, Library.meta(ctx, c, space, photo.stem), file), file?.let { MotionPhoto.videoStart(it) } ?: -1L)
         }) { r ->
             if (mine != token) return@async
-            spinner.visibility = View.GONE
+            waiting(false)
             r.onSuccess { (loaded, motion) ->
                 val (bitmap, meta, file) = loaded
                 setRaw(file)

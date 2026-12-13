@@ -217,9 +217,21 @@ fun Context.menu(title: String?, items: List<Pair<String, () -> Unit>>) {
         .show()
 }
 
-/** A spinner in the middle of what is left of the screen. */
+/** How long a wait lasts before it is shown: most are shorter, and a spinner that flashes is noise. */
+const val SPINNER_DELAY_MS = 1000L
+
+/**
+ * Hides the view, and shows it if it is still on screen [delay] later: put on what says "wait",
+ * so that only the waits that last are shown.
+ */
+fun <T : View> T.appearAfter(delay: Long = SPINNER_DELAY_MS): T = apply {
+    visibility = View.INVISIBLE
+    postDelayed({ if (isAttachedToWindow) visibility = View.VISIBLE }, delay)
+}
+
+/** A spinner in the middle of what is left of the screen, shown after a second of waiting. */
 fun Context.loadingView() = FrameLayout(this).apply {
-    addView(android.widget.ProgressBar(context).apply { isIndeterminate = true }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
+    addView(android.widget.ProgressBar(context).apply { isIndeterminate = true }.appearAfter(), FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER))
 }
 
 /** Shown when a screen has nothing to list. */

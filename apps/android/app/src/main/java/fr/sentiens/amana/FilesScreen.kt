@@ -45,14 +45,30 @@ class FilesScreen(act: MainActivity) : Screen(act) {
         return true
     }
 
+    /** What is on screen comes from the last listing kept on the phone, not from the node (yet). */
+    private var fromPhone = false
+    /** The names of the spaces are those kept on the phone: the node is asked for them again. */
+    private var spacesFromPhone = false
+
     private fun load(refreshSpaces: Boolean = false) {
         if (Config.loadTicket(ctx) == null) { draw(); return }
         loading = true
+        val account = Accounts.activeId(ctx)
+        // The last listing is shown at once; the node's answer replaces it when it comes.
+        if (spaces.isEmpty()) FileListings.readSpaces(ctx, account)?.let { (names, last) ->
+            spaces = names; spacesFromPhone = true; if (space == null) space = last?.takeIf { it in names } ?: names.firstOrNull()
+        }
+        val shown = space
+        if (shown != null && listed != (shown to path)) {
+            FileListings.read(ctx, account, shown, path)?.let {
+                raw = it.filter { e -> !(path.isEmpty() && isReserved(e.name)) }; entries = sorted(raw); fromPhone = true; listed = shown to path
+            }
+        }
         val wanted = space
         val where = path
         val mine = ++generation
         Node.async(ctx, { c ->
-            val all = if (refreshSpaces || spaces.isEmpty()) c.spaces().map { it.name } else spaces
+            val all = if (refreshSpaces || spaces.isEmpty() || spacesFromPhone) c.spaces().map { it.name } else spaces
             val use = wanted?.takeIf { it in all } ?: all.firstOrNull()
             Triple(all, use, if (use != null) c.list(use, where) else emptyList())
         }) { r ->
@@ -62,12 +78,21 @@ class FilesScreen(act: MainActivity) : Screen(act) {
                 spaces = all; if (use != space) path = ""; space = use; error = null
                 raw = list.filter { !(path.isEmpty() && isReserved(it.name)) }
                 entries = sorted(raw)
+                fromPhone = false; spacesFromPhone = false
+                listed = use to path
+                if (use != null) { FileListings.write(ctx, account, use, where, list); FileListings.writeSpaces(ctx, account, all, use) }
                 learnPictures()
-            }.onFailure { error = Node.message(it); entries = emptyList() }
+            }.onFailure {
+                // The node does not answer: what the phone kept stays on screen, the link says why.
+                if (fromPhone && entries.isNotEmpty()) NodeLink.check() else { error = Node.message(it); entries = emptyList(); fromPhone = false }
+            }
             draw()
         }
         draw()
     }
+
+    /** The (space, folder) the entries on screen belong to. */
+    private var listed: Pair<String?, String>? = null
 
     private fun draw() {
         column.removeAllViews()

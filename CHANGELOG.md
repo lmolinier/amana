@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.7 — 2026-12-13
+
+#### Changed
+
+- Android: the file browser opens on the **last listing kept on the phone** (the folder and the names of the spaces) and asks the node for what changed meanwhile, instead of an empty screen with a wheel until the node answers (it took 9 seconds when its disk had to wake up). If the node does not answer, the kept listing stays on screen.
+- Android: the wheel that says "loading" (picture in the viewer, lists, previews) is shown only after a second of waiting: most waits are shorter, and a wheel that flashes is noise.
+
 ## 0.10.6 — 2026-12-13
 
 #### Added

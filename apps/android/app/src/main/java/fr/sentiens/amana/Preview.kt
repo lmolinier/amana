@@ -139,6 +139,7 @@ class Preview(
         addView(ProgressBar(ctx))
         addView(ctx.text(text, 14f).apply { setTextColor(0xFFCBBFB2.toInt()); setPadding(0, ctx.dp(12), 0, 0) })
         layoutParams = FrameLayout.LayoutParams(-1, -1)
+        appearAfter()
     }
 
     private fun render(kind: Kind, file: File, e: EntryInfo) {
