@@ -66,9 +66,11 @@ fn a_phone_pairs_with_a_code_then_works_on_its_files() {
     let local = path(&phone, "hello.txt");
     std::fs::write(&local, b"hello").unwrap();
     let up = app
-        .upload("docs".into(), "notes/hello.txt".into(), local)
+        .upload("docs".into(), "notes/hello.txt".into(), local.clone())
         .unwrap();
     assert_eq!(up.size, 5);
+    // The hash of a local file is the one the node gives its copy: how the phone finds its own file.
+    assert_eq!(amana_ffi::hash_file(local).unwrap(), up.content_hash);
     app.make_dir("docs".into(), "empty".into()).unwrap();
     let names: Vec<_> = app
         .list("docs".into(), String::new())

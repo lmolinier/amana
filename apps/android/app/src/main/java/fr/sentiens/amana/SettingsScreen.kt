@@ -21,6 +21,8 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     private val key = ctx.text("", 12f, R.color.muted).apply { setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE }
     private val copy: TextView
     private val jobs = JobsCard(act)
+    private val localCount = ctx.muted("", 12f).apply { setPadding(0, ctx.dp(6), 0, 0) }
+    private val cacheLines = HashMap<CacheSettings.Kind, TextView>()
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(18), ctx.dp(16), ctx.dp(32)) }
     override val root: View = ScrollView(ctx).apply { addView(column) }
 
@@ -37,6 +39,19 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             note(ctx.s(R.string.settings_accounts_note)),
             accountsBox,
             LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(ctx.pill(ctx.s(R.string.account_add)) { ctx.showLogin(false) }) },
+        ), gap())
+
+        // --- Photos and storage: the copy on this phone first, the cache of what is downloaded ---
+        column.addView(ctx.card(
+            title(ctx.s(R.string.settings_storage_title)),
+            note(ctx.s(R.string.settings_storage_note)),
+            android.widget.Switch(ctx).apply {
+                text = ctx.s(R.string.settings_local_use); setTextColor(ctx.col(R.color.text)); textSize = 15f
+                isChecked = CacheSettings.useLocal(ctx)
+                setOnCheckedChangeListener { _, on -> CacheSettings.setUseLocal(ctx, on) }
+            },
+            localCount,
+            cacheRow(CacheSettings.Kind.ORIGINALS, R.string.settings_cache_originals),
         ), gap())
 
         // --- Files app ---
@@ -62,16 +77,27 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             })),
         ), gap())
 
-        // --- Background work of the node ---
+        // --- Advanced ---
+        column.addView(ctx.text(ctx.s(R.string.settings_advanced), 22f, display = true).apply { setPadding(ctx.dp(4), ctx.dp(28), 0, 0) })
+        column.addView(ctx.muted(ctx.s(R.string.settings_advanced_note), 13f).apply { setPadding(ctx.dp(4), 0, 0, 0) })
+
+        column.addView(ctx.card(
+            title(ctx.s(R.string.settings_caches_title)),
+            note(ctx.s(R.string.settings_caches_note)),
+            cacheRow(CacheSettings.Kind.THUMBNAILS, R.string.settings_cache_thumbnails),
+            cacheRow(CacheSettings.Kind.PREVIEWS, R.string.settings_cache_previews),
+            cacheRow(CacheSettings.Kind.MAPS, R.string.settings_cache_maps),
+        ), gap())
+
+        // Background work of the node
         column.addView(jobs.root, gap())
 
-        // --- Advanced ---
         copy = ctx.pill(ctx.s(R.string.settings_key_copy)) {
             (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("amana key", key.text))
             ctx.toast(ctx.s(R.string.settings_key_copied))
         }
         column.addView(ctx.card(
-            title(ctx.s(R.string.settings_advanced)),
+            title(ctx.s(R.string.settings_key_title)),
             note(ctx.s(R.string.settings_key_note)),
             key,
             LinearLayout(ctx).apply {
@@ -80,6 +106,53 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
                 addView(ctx.pill(ctx.s(R.string.settings_unlock)) { unlock() }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = ctx.dp(8) })
             },
         ), gap())
+    }
+
+    private fun cacheName(kind: CacheSettings.Kind) = ctx.s(when (kind) {
+        CacheSettings.Kind.ORIGINALS -> R.string.settings_cache_originals
+        CacheSettings.Kind.THUMBNAILS -> R.string.settings_cache_thumbnails
+        CacheSettings.Kind.PREVIEWS -> R.string.settings_cache_previews
+        CacheSettings.Kind.MAPS -> R.string.settings_cache_maps
+    })
+
+    /** One cache: what it holds and how far it may grow (a tap changes it), and a button to empty it. */
+    private fun cacheRow(kind: CacheSettings.Kind, name: Int): View {
+        val line = ctx.muted("", 12f).also { cacheLines[kind] = it }
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, ctx.dp(8), 0, ctx.dp(8))
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(ctx.text(ctx.s(name), 15f))
+                addView(line)
+                setOnClickListener {
+                    ctx.menu(ctx.s(R.string.settings_cache_limit_title, cacheName(kind)), kind.choices.map { mb ->
+                        CacheSettings.label(mb) + (if (mb * 1024 * 1024 == CacheSettings.limit(ctx, kind)) "  ✓" else "") to {
+                            CacheSettings.setLimit(ctx, kind, mb); drawCaches()
+                        }
+                    })
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ctx.pill(ctx.s(R.string.settings_cache_clear)) {
+                CacheSettings.clear(ctx, kind); ctx.toast(ctx.s(R.string.settings_cache_cleared)); drawCaches()
+            })
+        }
+    }
+
+    /** The size of each cache (walking the folders: off the screen's thread). */
+    private fun drawCaches() {
+        val account = Accounts.activeId(ctx)
+        thread {
+            val used = CacheSettings.Kind.values().associateWith { CacheSettings.used(ctx, it) }
+            val matched = LocalCopies.count(ctx, account)
+            ctx.runOnUiThread {
+                cacheLines.forEach { (kind, view) ->
+                    view.text = ctx.s(R.string.settings_cache_line, size(used[kind] ?: 0), CacheSettings.label(CacheSettings.limit(ctx, kind) / (1024 * 1024)))
+                }
+                localCount.text = ctx.s(R.string.settings_local_count, matched)
+            }
+        }
     }
 
     private fun draw() {
@@ -130,7 +203,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    override fun onShow() { draw(); jobs.start() }
+    override fun onShow() { draw(); drawCaches(); jobs.start() }
 
     override fun onHide() = jobs.stop()
 }

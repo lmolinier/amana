@@ -79,7 +79,6 @@ object Thumbs {
             load(r.ctx, r.space, r.stem, view, r.placeholder, r.px)
         }
     }
-    private const val DISK_LIMIT = 600L * 1024 * 1024
     private const val BATCH = 96
 
     /** The views waiting for a thumbnail, by key: one download serves all of them. */
@@ -94,6 +93,7 @@ object Thumbs {
     fun forgetAccount(ctx: Context, account: String) {
         File(ctx.cacheDir, "thumbs/$account").deleteRecursively()
         File(ctx.cacheDir, "micro/$account").deleteRecursively()
+        File(ctx.cacheDir, "orig/$account").deleteRecursively()
         micros.keys.removeAll { it.startsWith("$account/") }
     }
 
@@ -338,7 +338,7 @@ object Thumbs {
             batchesDownUntil = System.currentTimeMillis() + 10 * 60 * 1000L
             return batch.forEach { done(it.key, null) }
         }
-        trimSometimes(File(ctx.cacheDir, "thumbs"))
+        trimSometimes(ctx)
         val byStem = result.found.associateBy { it.hash }
         if (size == 256) {
             val previews = micro(ctx, first.account, first.space)
@@ -438,7 +438,7 @@ object Thumbs {
         // Then the small thumbnails, newest first, while there is room for them: not on mobile data,
         // unless that is what the user chose.
         if (!unmetered(ctx) && !ctx.getSharedPreferences("gallery-ui", Context.MODE_PRIVATE).getBoolean("preload_mobile", false)) return false
-        if (all.budget < 0) all.budget = (DISK_LIMIT * 9 / 10 - dirSize(File(ctx.cacheDir, "thumbs"))).coerceAtLeast(0)
+        if (all.budget < 0) all.budget = (CacheSettings.limit(ctx, CacheSettings.Kind.THUMBNAILS) * 9 / 10 - dirSize(File(ctx.cacheDir, "thumbs"))).coerceAtLeast(0)
         while (all.cursorSmall < all.stems.size && all.budget > 0) {
             val start = all.cursorSmall
             val need = mutableListOf<String>()
@@ -515,15 +515,19 @@ object Thumbs {
 
     // ---- Originals -------------------------------------------------------------------------
 
-    /** The original file of a picture, downloaded to the cache if it is not there yet. */
+    /**
+     * The original file of a picture: the copy on this phone when there is one (a backed-up
+     * picture is usually still there: nothing to download), else the one in the cache, downloaded
+     * if it is not there yet. The cache is kept within the size the user chose.
+     */
     fun originalFile(ctx: Context, c: uniffi.amana_ffi.AmanaClient, space: String, photo: Photo): File {
+        LocalCopies.find(ctx, Accounts.activeId(ctx), photo)?.let { return it }
         val file = File(ctx.cacheDir, "orig/${Accounts.activeId(ctx)}/${photo.stem}")
-        if (!file.exists()) {
-            file.parentFile?.mkdirs()
-            val part = File.createTempFile(".${photo.stem}", ".part", file.parentFile)
-            try { c.download(space, photo.path, part.path); if (!part.renameTo(file)) part.delete() } finally { part.delete() }
-            trim(file.parentFile!!, 200L * 1024 * 1024)
-        }
+        if (file.exists()) { file.setLastModified(System.currentTimeMillis()); return file }
+        file.parentFile?.mkdirs()
+        val part = File.createTempFile(".${photo.stem}", ".part", file.parentFile)
+        try { c.download(space, photo.path, part.path); if (!part.renameTo(file)) part.delete() } finally { part.delete() }
+        trim(File(ctx.cacheDir, "orig"), CacheSettings.limit(ctx, CacheSettings.Kind.ORIGINALS))
         return file
     }
 
@@ -544,12 +548,28 @@ object Thumbs {
     @Volatile private var lastTrim = 0L
 
     /** At most once a minute: walking the folder at each batch would cost more than it saves. */
-    private fun trimSometimes(dir: File) {
+    private fun trimSometimes(ctx: Context) {
         val now = System.currentTimeMillis()
         if (now - lastTrim < 60_000) return
         lastTrim = now
-        trim(dir, DISK_LIMIT)
+        trim(File(ctx.cacheDir, "thumbs"), CacheSettings.limit(ctx, CacheSettings.Kind.THUMBNAILS))
     }
+
+    /** Applies a limit that has just been lowered, for the caches this object keeps. */
+    fun trimNow(ctx: Context, kind: CacheSettings.Kind) {
+        disk.execute {
+            val max = CacheSettings.limit(ctx, kind)
+            when (kind) {
+                CacheSettings.Kind.ORIGINALS -> trim(File(ctx.cacheDir, "orig"), max)
+                CacheSettings.Kind.THUMBNAILS -> { trim(File(ctx.cacheDir, "thumbs"), max); lastTrim = 0 }
+                CacheSettings.Kind.PREVIEWS -> trim(File(ctx.cacheDir, "preview"), max)
+                CacheSettings.Kind.MAPS -> trim(File(ctx.cacheDir, "osm"), max)
+            }
+        }
+    }
+
+    /** What is in memory about the thumbnails on the disk, after the disk was emptied. */
+    fun forgetCaches() { micros.clear(); mem.evictAll(); missing.clear() }
 
     /** Keeps what is under `dir` (a cache) within `max` bytes: the least recently used go first. */
     private fun trim(dir: File, max: Long) = synchronized(trimLock) {

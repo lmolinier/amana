@@ -772,7 +772,8 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                         java.io.FileInputStream(opened.fileDescriptor).use { src -> copy.outputStream().use { src.copyTo(it) } }
                         source = copy.path
                     }
-                    node.upload(settings.space, target, source)
+                    val stored = node.upload(settings.space, target, source)
+                    LocalCopies.record(context, account, stored.contentHash, item.uri, stored.size.toLong())
                     val length = if (temp != null) temp!!.length() else opened.statSize.takeIf { it >= 0 } ?: item.size
                     synchronized(lock) { uploaded++; bytes += length; note(SyncFile(path, SyncFile.UPLOADED, length, "")); lately.addFirst(SyncProgress.Sent(path, length, System.currentTimeMillis())); if (lately.size > 6) lately.removeLast(); settle(item.size); publish() }
                     finish(i)
@@ -844,6 +845,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
                     }
                     return
                 }
+                LocalCopies.recordAll(context, account, ready.mapIndexed { n, p -> Triple(stored[n].contentHash, p.item.uri, stored[n].size.toLong()) })
                 synchronized(lock) {
                     for (p in ready) {
                         val length = p.item.size

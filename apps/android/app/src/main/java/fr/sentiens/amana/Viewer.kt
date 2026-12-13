@@ -177,7 +177,7 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
     /** The video of the motion photo `file`, over the picture: it loops, and a tap brings the picture back. */
     private fun playMotion(file: File, start: Long) {
         val mine = token
-        Node.async(ctx, { MotionPhoto.extract(file, start) }) { r ->
+        Node.async(ctx, { MotionPhoto.extract(ctx, file, start) }) { r ->
             if (mine != token) return@async
             r.onFailure { ctx.toast(ctx.s(R.string.preview_failed)) }
             r.onSuccess { video ->

@@ -36,11 +36,16 @@ object MotionPhoto {
         }
     } catch (_: Exception) { -1 }
 
-    /** The video of the motion photo `file`, as a file of its own in the cache next to it. */
-    fun extract(file: File, start: Long): File {
-        val out = File(file.path + ".motion.mp4")
-        if (out.exists() && out.length() == file.length() - start) return out
-        val part = File(file.path + ".motion.part")
+    /**
+     * The video of the motion photo `file`, as a file of its own in the cache: the picture may be
+     * a file of the phone's gallery, where nothing of ours belongs.
+     */
+    fun extract(ctx: android.content.Context, file: File, start: Long): File {
+        val key = "%08x".format(file.path.hashCode()) + "-${file.length()}-${file.lastModified()}"
+        val out = File(ctx.cacheDir, "orig/motion/$key.mp4")
+        if (out.exists() && out.length() == file.length() - start) { out.setLastModified(System.currentTimeMillis()); return out }
+        out.parentFile?.mkdirs()
+        val part = File(out.path + ".part")
         RandomAccessFile(file, "r").use { f ->
             f.seek(start)
             part.outputStream().use { o ->

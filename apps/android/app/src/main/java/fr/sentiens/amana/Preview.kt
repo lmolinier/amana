@@ -172,7 +172,7 @@ class Preview(
     /** The video of a motion photo, over the picture: it loops, and a tap brings the picture back. */
     private fun playMotion(file: File, start: Long, picture: View) {
         val mine = token
-        Node.async(ctx, { MotionPhoto.extract(file, start) }) { r ->
+        Node.async(ctx, { MotionPhoto.extract(ctx, file, start) }) { r ->
             if (mine != token) return@async
             r.onFailure { ctx.toast(ctx.s(R.string.preview_failed)) }
             r.onSuccess { video ->
@@ -271,7 +271,6 @@ class Preview(
     companion object {
         private const val WHITE = 0xFFFFFFFF.toInt()
         private const val MAX_TEXT = 512 * 1024
-        private const val CACHE_LIMIT = 300L * 1024 * 1024
 
         /** The file in the cache, fetched if it is not there (or has changed since). */
         fun fetch(ctx: Context, c: uniffi.amana_ffi.AmanaClient, space: String, path: String, e: EntryInfo): File {
@@ -285,14 +284,14 @@ class Preview(
                 c.download(space, path, part.path)
                 if (!part.renameTo(file)) throw java.io.IOException("cache")
             } finally { part.delete() }
-            trim(dir)
+            trim(dir, CacheSettings.limit(ctx, CacheSettings.Kind.PREVIEWS))
             return file
         }
 
-        private fun trim(dir: File) {
+        private fun trim(dir: File, limit: Long) {
             val all = dir.listFiles()?.filter { it.isFile && !it.name.startsWith(".") }?.map { it to it.lastModified() }?.sortedBy { it.second } ?: return
             var total = all.sumOf { it.first.length() }
-            for ((f, _) in all) { if (total <= CACHE_LIMIT) break; total -= f.length(); f.delete() }
+            for ((f, _) in all) { if (total <= limit) break; total -= f.length(); f.delete() }
         }
 
         /** A picture at screen size, turned the way the camera meant. */

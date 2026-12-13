@@ -21,7 +21,6 @@ import java.util.concurrent.Executors
 object OsmTiles {
     const val MAX_ZOOM = 19
     private const val KEEP_MS = 14L * 24 * 3600 * 1000
-    private const val DISK_LIMIT = 120L * 1024 * 1024
 
     private val mem = object : LruCache<String, Bitmap>(24 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.byteCount / 1024
@@ -96,7 +95,8 @@ object OsmTiles {
         lastTrim = now
         val files = File(ctx.cacheDir, "osm").walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.map { it to it.lastModified() }.toList()
             .sortedByDescending { it.second }
+        val limit = CacheSettings.limit(ctx, CacheSettings.Kind.MAPS)
         var total = 0L
-        files.forEach { (f, _) -> total += f.length(); if (total > DISK_LIMIT) f.delete() }
+        files.forEach { (f, _) -> total += f.length(); if (total > limit) f.delete() }
     }
 }

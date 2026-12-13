@@ -205,6 +205,24 @@ pub struct FileInfo {
     pub content_hash: String,
 }
 
+/// The hash of the content of a local file, written as the hashes of the node's files are
+/// (`content_hash`): what tells whether a file of this phone is the same as one of the node.
+/// The file is read in pieces; a big video does not go through memory.
+#[uniffi::export]
+pub fn hash_file(path: String) -> Result<String, AmanaError> {
+    let mut file = File::open(path)?;
+    let mut hasher = amana_crypto::Hasher::new();
+    let mut buffer = vec![0u8; 256 * 1024];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+    Ok(hasher.finalize().to_string())
+}
+
 /// A new device key: 32 secret bytes. The app keeps them sealed by the phone's secure hardware
 /// (never in a plain file) and gives them back to each call below, which keeps nothing on disk.
 #[uniffi::export]

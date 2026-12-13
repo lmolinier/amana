@@ -178,6 +178,7 @@ object Library {
     fun forget(ctx: Context, account: String) {
         File(ctx.filesDir, "gallery/$account").deleteRecursively()
         Thumbs.forgetAccount(ctx, account)
+        LocalCopies.forget(ctx, account)
         ctx.getSharedPreferences("gallery-$account", Context.MODE_PRIVATE).edit().clear().apply()
     }
 

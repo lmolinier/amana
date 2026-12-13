@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.6 — 2026-12-13
+
+#### Added
+
+- Android: a picture that is on the phone is **shown from the phone**, not downloaded. The app keeps which file of the phone is the copy of which picture of the node, by the hash of the content (`content_hash`): the backup notes it for each file it sends, and a picture backed up before is looked for when it is opened (the phone's files of the same size are hashed, the one with the same hash is kept). A file that is gone or changed is not trusted.
+- Android: the settings are split into the usual ones (accounts, **photos and storage**: use the copy of the phone, size of the cache of downloaded photos, Files app, security) and the **advanced** ones (size and emptying of the caches of thumbnails, file previews and map tiles, the node's background work, the phone's key). The cache of downloaded photos, 200 MB until now, is 500 MB by default and goes up to 10 GB; the files used last are the ones kept.
+- Client library: `hash_file`, the hash of a local file as the node writes it.
+
+#### Changed
+
+- Android: the video of a motion photo is extracted into the app's cache, no longer next to the picture.
+
 ## 0.10.5 — 2026-12-12
 
 #### Changed
