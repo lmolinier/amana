@@ -143,6 +143,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 r.removeCallbacks(ahead); r.postDelayed(ahead, 120)
             }
         })
+        grid.onPullDown { reload() }
         grid.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
             override fun onInterceptTouchEvent(r: RecyclerView, e: MotionEvent): Boolean {
                 if (view == null) pinch.onTouchEvent(e)

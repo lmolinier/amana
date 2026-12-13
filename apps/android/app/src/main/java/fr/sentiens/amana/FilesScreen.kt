@@ -34,7 +34,7 @@ class FilesScreen(act: MainActivity) : Screen(act) {
     private val rows = Rows<EntryInfo>(::row, ::bindRow)
     override val root: View = column
 
-    init { list.adapter = rows }
+    init { list.adapter = rows; list.onPullDown { load(true) } }
 
     override fun onShow() = load()
 

@@ -1,5 +1,7 @@
 package fr.sentiens.amana
 
+import android.view.MotionEvent
+import androidx.recyclerview.widget.RecyclerView
 import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
@@ -261,3 +263,27 @@ fun day(secs: Long): String =
 
 fun View.lp(w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT) =
     apply { layoutParams = ViewGroup.MarginLayoutParams(w, h) }
+
+/**
+ * Pulled down from the top of the list (one finger, past 96 dp): [action] runs once for the
+ * gesture, with a tick under the finger. The touch is left to the list, which still scrolls.
+ */
+fun RecyclerView.onPullDown(action: () -> Unit) {
+    addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+        private var startY = 0f
+        private var spent = false
+        override fun onInterceptTouchEvent(r: RecyclerView, e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { startY = e.y; spent = r.canScrollVertically(-1) }
+                MotionEvent.ACTION_POINTER_DOWN -> spent = true
+                MotionEvent.ACTION_MOVE -> if (r.canScrollVertically(-1)) spent = true
+                    else if (!spent && e.y - startY > 96 * r.resources.displayMetrics.density) {
+                        spent = true
+                        r.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+                        action()
+                    }
+            }
+            return false
+        }
+    })
+}
