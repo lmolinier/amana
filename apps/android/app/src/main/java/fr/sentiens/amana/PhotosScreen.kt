@@ -513,7 +513,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         }
         else -> FrameLayout(ctx).apply {
             layoutParams = RecyclerView.LayoutParams(-1, ctx.dp(1))
-            addView(ImageView(ctx).apply { id = 1; scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(-1, -1).apply { setMargins(ctx.dp(1), ctx.dp(1), ctx.dp(1), ctx.dp(1)) })
+            addView(FaceImageView(ctx).apply { id = 1 }, FrameLayout.LayoutParams(-1, -1).apply { setMargins(ctx.dp(1), ctx.dp(1), ctx.dp(1), ctx.dp(1)) })
             addView(ImageView(ctx).apply { id = 2; setImageResource(R.drawable.ic_check); setColorFilter(ctx.col(R.color.accent_on)); setPadding(ctx.dp(3), ctx.dp(3), ctx.dp(3), ctx.dp(3)) },
                 FrameLayout.LayoutParams(ctx.dp(24), ctx.dp(24), Gravity.TOP or Gravity.END).apply { setMargins(0, ctx.dp(6), ctx.dp(6), 0) })
             // Over the picture of a video: it is not a photo.
@@ -560,6 +560,12 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             }
             is Item.Pic -> {
                 val p = item.photo
+                // In a person, the picture is centred on its face (and the face is marked, if wished).
+                v.findViewById<FaceImageView>(1).apply {
+                    val box = if (person) album?.focusIn?.get(p.hash) else null
+                    mark = if (box != null) PeopleSettings.mark(ctx) else PeopleSettings.MARK_NONE
+                    focus = box
+                }
                 Thumbs.load(ctx, s, p.stem, v.findViewById(1), android.graphics.drawable.ColorDrawable(ctx.col(R.color.panel2)), cellPx)
                 val on = p.hash in selected
                 v.findViewById<ImageView>(2).apply {

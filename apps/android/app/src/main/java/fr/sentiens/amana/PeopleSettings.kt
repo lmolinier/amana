@@ -12,5 +12,14 @@ object PeopleSettings {
 
     fun limit(ctx: Context): Int = prefs(ctx).getInt("limit", DEFAULT)
 
+    /** How the face is shown in the pictures of a person (they are centred on it in all cases). */
+    const val MARK_NONE = 0
+    const val MARK_FRAME = 1
+    const val MARK_FADE = 2
+
+    fun mark(ctx: Context): Int = prefs(ctx).getInt("mark", MARK_NONE)
+
+    fun setMark(ctx: Context, m: Int) = prefs(ctx).edit().putInt("mark", m).apply()
+
     fun setLimit(ctx: Context, n: Int) = prefs(ctx).edit().putInt("limit", n).apply()
 }

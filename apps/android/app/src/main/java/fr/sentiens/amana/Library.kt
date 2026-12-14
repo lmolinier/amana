@@ -84,6 +84,8 @@ data class Album(
     val focus: List<Float>? = null,
     /** …and the keys of its faces in each picture (by hash of the picture), for the corrections. */
     val faces: Map<String, List<String>> = emptyMap(),
+    /** The face of the person in each of its pictures (by hash), to centre the picture on it. */
+    val focusIn: Map<String, List<Float>> = emptyMap(),
     /** The key of its surest face: names the person in a correction. */
     val face: String? = null,
     /** A person somebody gave a name to (else [name] is only a number). */
@@ -163,6 +165,9 @@ object Library {
                 photos.filter { it.stem in inside }.map { it.hash },
                 focus = listOf(coverFace.x, coverFace.y, coverFace.width, coverFace.height),
                 faces = here.groupBy({ it.first.hash }, { it.second.key }),
+                focusIn = here.groupBy({ it.first.hash }, { it.second }).mapValues { (_, fs) ->
+                    fs.maxBy { it.score }.let { listOf(it.x, it.y, it.width, it.height) }
+                },
                 face = person.faces.first().key,
                 named = person.name != null,
             )

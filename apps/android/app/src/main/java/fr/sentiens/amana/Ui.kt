@@ -295,13 +295,48 @@ fun RecyclerView.onPullDown(action: () -> Unit) {
  */
 class FaceImageView(ctx: Context) : android.widget.ImageView(ctx) {
     var focus: List<Float>? = null
-        set(value) { field = value; fit() }
+        set(value) { field = value; fit(); invalidate() }
+
+    /** How the face is shown over the picture: [PeopleSettings.MARK_NONE], `MARK_FRAME` or `MARK_FADE`. */
+    var mark: Int = PeopleSettings.MARK_NONE
+        set(value) { field = value; invalidate() }
+
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
 
     init { scaleType = ScaleType.CENTER_CROP }
 
     override fun setImageDrawable(d: android.graphics.drawable.Drawable?) { super.setImageDrawable(d); fit() }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); fit() }
+
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        super.onDraw(canvas)
+        val f = focus
+        val d = drawable
+        if (mark == PeopleSettings.MARK_NONE || f == null || f.size < 4 || scaleType != ScaleType.MATRIX || d == null) return
+        val box = android.graphics.RectF(f[0] * d.intrinsicWidth, f[1] * d.intrinsicHeight, (f[0] + f[2]) * d.intrinsicWidth, (f[1] + f[3]) * d.intrinsicHeight)
+        imageMatrix.mapRect(box)
+        val pad = box.width() * 0.12f
+        box.inset(-pad, -pad)
+        if (mark == PeopleSettings.MARK_FRAME) {
+            paint.shader = null
+            paint.style = android.graphics.Paint.Style.STROKE
+            paint.strokeWidth = resources.displayMetrics.density * 2f
+            paint.color = 0xF2FFFFFF.toInt()
+            val r = box.width() * 0.18f
+            canvas.drawRoundRect(box, r, r, paint)
+        } else {
+            // Clear on the face, darker and darker away from it.
+            val radius = maxOf(box.width(), box.height()) / 2f
+            paint.style = android.graphics.Paint.Style.FILL
+            paint.shader = android.graphics.RadialGradient(
+                box.centerX(), box.centerY(), radius * 2.2f,
+                intArrayOf(0, 0, 0xB0000000.toInt()), floatArrayOf(0f, 0.45f, 1f), android.graphics.Shader.TileMode.CLAMP,
+            )
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+            paint.shader = null
+        }
+    }
 
     private fun fit() {
         val f = focus

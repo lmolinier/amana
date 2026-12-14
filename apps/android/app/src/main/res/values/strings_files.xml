@@ -51,6 +51,10 @@
     <string name="photos_no_people_title">No people yet</string>
     <string name="photos_no_people_hint">Faces are looked for by the node when its face index is on (setting faces of the space); the persons found will appear here.</string>
     <string name="settings_people_limit">People shown</string>
+    <string name="settings_people_mark">Face in the pictures of a person</string>
+    <string name="settings_people_mark_none">Centred only</string>
+    <string name="settings_people_mark_frame">Centred, with a frame</string>
+    <string name="settings_people_mark_fade">Centred, the rest faded</string>
     <string name="settings_people_limit_value">The %1$d biggest, and those with a name</string>
     <string name="person_menu_rename">Name this person</string>
     <string name="person_rename_title">Who is this?</string>

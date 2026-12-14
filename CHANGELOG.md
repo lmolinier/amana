@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+#### Added
+
+- Android: in a **person**, each picture is **centred on the face** of that person (it was the middle of the picture, where a face in a group is often cut). A setting, in "Photos and storage", shows the face too: **a frame** or **the rest of the picture faded**.
+
 ## 0.10.9 — 2026-12-13
 
 #### Added

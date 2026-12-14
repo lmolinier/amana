@@ -53,6 +53,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             localCount,
             cacheRow(CacheSettings.Kind.ORIGINALS, R.string.settings_cache_originals),
             peopleRow(),
+            peopleMarkRow(),
         ), gap())
 
         // --- Files app ---
@@ -130,6 +131,29 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             setOnClickListener {
                 ctx.menu(ctx.s(R.string.settings_people_limit), PeopleSettings.choices.map { n ->
                     n.toString() + (if (n == PeopleSettings.limit(ctx)) "  ✓" else "") to { PeopleSettings.setLimit(ctx, n); show() }
+                })
+            }
+        }
+    }
+
+    /** How the face shows in the pictures of a person. */
+    private fun peopleMarkRow(): View {
+        val names = listOf(
+            PeopleSettings.MARK_NONE to R.string.settings_people_mark_none,
+            PeopleSettings.MARK_FRAME to R.string.settings_people_mark_frame,
+            PeopleSettings.MARK_FADE to R.string.settings_people_mark_fade,
+        )
+        val line = ctx.muted("", 12f)
+        fun show() { line.text = ctx.s(names.first { it.first == PeopleSettings.mark(ctx) }.second) }
+        show()
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, ctx.dp(8), 0, ctx.dp(8))
+            addView(ctx.text(ctx.s(R.string.settings_people_mark), 15f))
+            addView(line)
+            setOnClickListener {
+                ctx.menu(ctx.s(R.string.settings_people_mark), names.map { (m, label) ->
+                    ctx.s(label) + (if (m == PeopleSettings.mark(ctx)) "  ✓" else "") to { PeopleSettings.setMark(ctx, m); show() }
                 })
             }
         }
