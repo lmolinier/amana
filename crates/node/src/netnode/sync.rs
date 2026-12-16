@@ -262,22 +262,30 @@ impl Node {
             if pending.is_empty() {
                 break;
             }
-            let permits = Arc::new(tokio::sync::Semaphore::new(REPLICATION_PARALLELISM));
+            // At most REPLICATION_PARALLELISM chunks are in flight, the next one is started as one
+            // ends: a task per missing chunk, all started at once, held a few hundred bytes each
+            // (a host that lacks a library of hundreds of thousands of chunks took the node's
+            // whole memory before the first one was sent).
+            let mut queue = std::mem::take(&mut pending).into_iter();
             let mut tasks = JoinSet::new();
-            for id in std::mem::take(&mut pending) {
-                let (host, local, permits) =
-                    (host.clone(), self.local_chunks.clone(), permits.clone());
-                tasks.spawn(async move {
-                    let _permit = permits.acquire_owned().await.ok();
-                    let sent = match local.get(&id) {
-                        Ok(bytes) => host.put_chunk(id, &bytes).await.map(|_| bytes.len() as u64),
-                        Err(e) => Err(NetError::Protocol(format!("local chunk {id}: {e}"))),
-                    };
-                    (id, sent)
-                });
-            }
             let mut fatal = None;
-            while let Some(done) = tasks.join_next().await {
+            loop {
+                while tasks.len() < REPLICATION_PARALLELISM {
+                    let Some(id) = queue.next() else { break };
+                    let (host, local) = (host.clone(), self.local_chunks.clone());
+                    tasks.spawn(async move {
+                        let sent = match local.get(&id) {
+                            Ok(bytes) => {
+                                host.put_chunk(id, &bytes).await.map(|_| bytes.len() as u64)
+                            }
+                            Err(e) => Err(NetError::Protocol(format!("local chunk {id}: {e}"))),
+                        };
+                        (id, sent)
+                    });
+                }
+                let Some(done) = tasks.join_next().await else {
+                    break;
+                };
                 let Ok((id, sent)) = done else { continue };
                 match sent {
                     Ok(size) => {

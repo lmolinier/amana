@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+#### Fixed
+
+- The node no longer runs out of memory when replicating a large library to a host that lacks many chunks: replication used to start one task per missing chunk (hundreds of thousands at once); it now keeps a few in flight and starts the next as each ends. On a node with a 420 MB cap this was killing the daemon every ~2 h.
+
 ## 0.10.10 — 2026-12-14
 
 #### Added
