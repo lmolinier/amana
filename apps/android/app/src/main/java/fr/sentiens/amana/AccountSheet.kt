@@ -99,7 +99,7 @@ class AccountSheet(private val act: MainActivity) {
                     when (link.state) {
                         NodeLink.State.CHECKING -> act.s(R.string.backup_checking_connection)
                         NodeLink.State.DOWN -> link.detail.ifEmpty { act.s(R.string.link_cannot_reach) }
-                        else -> act.s(R.string.backup_connected) + " · " + act.s(when (link.route) { NodeLink.RELAY -> R.string.link_relay; NodeLink.LOCAL -> R.string.link_local; else -> R.string.link_direct })
+                        else -> act.s(R.string.backup_connected)
                     }, 13f, color))
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(12) })
         })
@@ -136,7 +136,10 @@ class AccountSheet(private val act: MainActivity) {
         if (onTap != null) { isClickable = true; setOnClickListener { onTap() } }
     }
 
-    /** The node: its latency as a number and as a bar that fills as it grows. */
+    /** How the node is reached. */
+    private fun route(link: NodeLink.Status) = act.s(when (link.route) { NodeLink.RELAY -> R.string.link_relay; NodeLink.LOCAL -> R.string.link_local; else -> R.string.link_direct })
+
+    /** The node: how it is reached, and its latency as a number and as a bar that fills as it grows. */
     private fun nodeTile(link: NodeLink.Status, color: Int): View {
         val up = link.state == NodeLink.State.OK || link.state == NodeLink.State.SLOW
         val share = if (up && link.rttMs >= 0) (link.rttMs.coerceAtMost(LATENCY_FULL_MS)).toFloat() / LATENCY_FULL_MS else 0f
@@ -148,7 +151,7 @@ class AccountSheet(private val act: MainActivity) {
             addView(View(act), LinearLayout.LayoutParams(0, act.dp(5), 1f - fill))
             layoutParams = LinearLayout.LayoutParams(-1, act.dp(5)).apply { topMargin = act.dp(6) }
         }
-        return tile(R.drawable.ic_signal, color, act.s(R.string.account_node), if (up && link.rttMs >= 0) "${link.rttMs} ms" else "–", color, if (up) bar else null, null)
+        return tile(R.drawable.ic_signal, color, route(link), if (up && link.rttMs >= 0) "${link.rttMs} ms" else "–", color, if (up) bar else null, null)
     }
 
     /** The photo backup: lit when it is on, crossed out when it is off, and where it stands; a tap opens its tab. */

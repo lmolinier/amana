@@ -4,7 +4,7 @@
 
 #### Changed
 
-- Android: the settings are split. The account's card in the account menu (top right) shows three tiles of one look on one line: the **node** (latency as a number and a bar; how it is reached is in the line under the name), the **photo backup** (lit or crossed out, it opens the Backup tab) and the **configuration**, which opens the account's own page (its galleries, the node's work, this phone's key for it). There is no second list of accounts in Settings. The **Settings** tab keeps what is the phone's own and the same whichever account is in use (local copies, caches, Files app, security). The "Advanced" heading is gone.
+- Android: the settings are split. The account's card in the account menu (top right) shows three tiles of one look on one line: the **node** (how it is reached, then its latency as a number and a bar), the **photo backup** (lit or crossed out, it opens the Backup tab) and the **configuration**, which opens the account's own page (its galleries, the node's work, this phone's key for it). There is no second list of accounts in Settings. The **Settings** tab keeps what is the phone's own and the same whichever account is in use (local copies, caches, Files app, security). The "Advanced" heading is gone.
 
 ## 0.11.1 — 2026-12-17
 
