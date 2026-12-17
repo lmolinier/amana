@@ -74,6 +74,20 @@ impl From<std::io::Error> for AmanaError {
     }
 }
 
+/// How far a file read by ranges is buffered (see [`AmanaClient::range_progress`]).
+#[derive(uniffi::Record)]
+pub struct RangeProgress {
+    /// The size of the file.
+    pub size: u64,
+    /// The bytes the network has brought since the file was opened.
+    pub fetched: u64,
+    /// Whether chunks are being fetched ahead now.
+    pub fetching: bool,
+    /// Where the parts held start, and where they end (the two lists have the same length).
+    pub held_starts: Vec<u64>,
+    pub held_ends: Vec<u64>,
+}
+
 #[derive(uniffi::Record)]
 pub struct SpaceInfo {
     pub name: String,
@@ -944,6 +958,18 @@ impl AmanaClient {
     /// Opens a file to be read by ranges (see [`AmanaClient::read_range`]) and gives its size.
     pub fn open_range(&self, space: String, path: String) -> Result<u64, AmanaError> {
         Ok(self.inner.open_range(&space, &path)?)
+    }
+
+    /// How far the file being read by ranges is buffered, or nothing if it is not that one.
+    pub fn range_progress(&self, space: String, path: String) -> Option<RangeProgress> {
+        let p = self.inner.range_progress(&space, &path)?;
+        Some(RangeProgress {
+            size: p.size,
+            fetched: p.fetched,
+            fetching: p.fetching,
+            held_starts: p.held.iter().map(|(a, _)| *a).collect(),
+            held_ends: p.held.iter().map(|(_, b)| *b).collect(),
+        })
     }
 
     /// Reads up to `len` bytes of a file from `offset`, fetching only the chunks that hold them

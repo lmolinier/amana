@@ -30,6 +30,21 @@ pub(crate) struct Open {
     prefetching: bool,
     /// Which opening this is: what a fetch ahead brings back to another file is dropped.
     id: u64,
+    /// How many bytes the network has brought since the opening (what a read or a fetch ahead asked for).
+    fetched: u64,
+}
+
+/// What a player may know of the reading of a file, to show how far it is buffered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RangeProgress {
+    /// The size of the file.
+    pub size: u64,
+    /// The bytes the network has brought since the file was opened.
+    pub fetched: u64,
+    /// Whether chunks are being fetched ahead now.
+    pub fetching: bool,
+    /// The parts of the file that are held, as (start, end) byte offsets: in order, apart.
+    pub held: Vec<(u64, u64)>,
 }
 
 impl Open {
@@ -53,7 +68,24 @@ impl Open {
             pos: 0,
             prefetching: false,
             id,
+            fetched: 0,
         }
+    }
+
+    /// The parts of the file whose chunks are held, neighbouring chunks joined.
+    fn held(&self) -> Vec<(u64, u64)> {
+        let mut indexes: Vec<usize> = self.cache.iter().map(|(i, _)| *i).collect();
+        indexes.sort_unstable();
+        let mut spans: Vec<(u64, u64)> = Vec::new();
+        for i in indexes {
+            let start = self.starts[i];
+            let end = start + u64::from(self.record.chunks[i].plain_len);
+            match spans.last_mut() {
+                Some(last) if last.1 == start => last.1 = end,
+                _ => spans.push((start, end)),
+            }
+        }
+        spans
     }
 
     /// The chunk that holds the byte `at`.
@@ -87,6 +119,21 @@ impl Open {
 }
 
 impl Client {
+    /// How far the file opened by [`Client::open_range`] is buffered, or `None` if `path` is not the
+    /// file being read.
+    pub fn range_progress(&self, space: &str, path: &str) -> Option<RangeProgress> {
+        let guard = self.ranges.locked();
+        let open = guard
+            .as_ref()
+            .filter(|o| o.space == space && o.path == path)?;
+        Some(RangeProgress {
+            size: open.record.size,
+            fetched: open.fetched,
+            fetching: open.prefetching,
+            held: open.held(),
+        })
+    }
+
     /// Opens `path` of `space` to be read by [`Client::read_range`], and gives its size. The file
     /// is looked up once here: the reads that follow do not ask the node again.
     pub fn open_range(&self, space: &str, path: &str) -> Result<u64, ClientError> {
@@ -196,6 +243,7 @@ impl Client {
         // What was fetched is kept for the reads that follow.
         for (index, _) in &missing {
             if let Some(chunk) = have.get(index) {
+                open.fetched += chunk.len() as u64;
                 open.cache.retain(|(i, _)| i != index);
                 open.cache.push_back((*index, chunk.clone()));
             }
@@ -258,6 +306,7 @@ impl Client {
                     return;
                 };
                 for ((index, _), plain) in batch.iter().zip(plains) {
+                    open.fetched += plain.len() as u64;
                     if open.cached(*index).is_none() {
                         open.cache.push_back((*index, Arc::new(plain)));
                     }

@@ -216,6 +216,18 @@ fn a_range_of_a_file_is_read_without_the_rest_of_it() {
         let end = (offset as usize + len).min(data.len());
         assert_eq!(got, data[offset as usize..end], "offset {offset} len {len}");
     }
+    // How far it is buffered: the parts held are in order and apart, inside the file, and the
+    // network has brought at least what was read.
+    let progress = client.range_progress("docs", "movie.bin").unwrap();
+    assert_eq!(progress.size, data.len() as u64);
+    assert!(progress.fetched > 0);
+    assert!(!progress.held.is_empty());
+    assert!(progress
+        .held
+        .iter()
+        .all(|(a, b)| a < b && *b <= progress.size));
+    assert!(progress.held.windows(2).all(|w| w[0].1 < w[1].0));
+    assert!(client.range_progress("docs", "other.bin").is_none());
     // A player reading on from the start, a little at a time: the chunks ahead are fetched in the
     // background, and what it gets is the file.
     let mut played = Vec::new();

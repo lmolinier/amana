@@ -217,4 +217,13 @@
     <string name="photos_gallery_off_title">La galerie est désactivée</string>
     <string name="photos_gallery_off_hint">La galerie de l’espace %1$s est désactivée. Activez-la dans la configuration du compte, ou choisissez un autre espace dans le menu du compte.</string>
     <string name="account_space">Espace</string>
+    <string name="video_buffer">Tampon %1$d s</string>
+    <string name="video_buffer_full">Tout est reçu</string>
+    <string name="video_from_phone">Fichier du téléphone</string>
+    <string name="video_speed">%1$s Mo/s</string>
+    <string name="video_decoder_hardware">décodage matériel</string>
+    <string name="video_decoder_software">décodage logiciel</string>
+    <string name="video_dropped">%1$d images perdues</string>
+    <string name="video_wait_network">En attente du réseau</string>
+    <string name="video_wait_decoder">Le téléphone ne décode pas assez vite</string>
 </resources>

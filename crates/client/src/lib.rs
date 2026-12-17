@@ -38,6 +38,7 @@ pub use amana_net::{PathInfo, PathKind, RelaySettings, RelayState};
 use backend::ClientBackend;
 pub use download::{DownloadReport, PeerShare};
 pub use key::ClientKey;
+pub use ranges::RangeProgress;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {

@@ -1,13 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.11.3 — 2026-12-17
 
 #### Changed
+
+- Android: **a video plays from its copy on the phone** when there is one (a backed-up video is usually still there), as a picture does: nothing is fetched from the node. Otherwise it is read by chunks as before.
+- Android: **the player shows how the playing goes**: the part of the video already received (the lighter part of the bar, as on a video site), the seconds buffered ahead, the network's speed and the decoder in use (hardware or software, with the dropped frames). When the picture is stuck, the wheel says whether it waits for the network or for the phone's decoder.
 
 - Daemon: **the bootstrap list is refreshed by the node**, not by `amanad`: `NetOptions::bootstrap` gives the URL, the key and the cache; the node uses the cached directory nodes at once, refreshes the list a day apart (ten minutes after a failure) and stops the refresh with the network. `amanad`'s `run` is split into functions (network options, accounts, web interface, stop).
 
 #### Added
 
+- The client says how far a file read by ranges is buffered (`Client::range_progress`: the parts held, the bytes the network has brought), and the mobile library passes it on.
 - **An architecture test** (`apps/amana/tests/architecture.rs`) checks the dependency rule on the real graph: the domain depends on no adapter, only the node wires `store-fs`, the lower layers do not know the node, and the node embeds the rendezvous core without its server. The README's crate table lists the crates that were missing.
 
 ## 0.11.2 — 2026-12-17

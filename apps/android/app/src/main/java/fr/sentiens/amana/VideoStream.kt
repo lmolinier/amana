@@ -2,7 +2,10 @@ package fr.sentiens.amana
 
 import android.content.Context
 import android.media.MediaDataSource
+import android.media.MediaCodecList
 import android.media.MediaPlayer
+import android.os.SystemClock
+import android.util.Log
 import android.view.Gravity
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -10,6 +13,7 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import uniffi.amana_ffi.AmanaClient
@@ -23,9 +27,17 @@ class SpaceSource(private val c: AmanaClient, private val space: String, private
 
     override fun getSize() = size
 
+    /** The player is waiting for the node right now: a read is in progress. */
+    @Volatile var waiting = false
+        private set
+
+    /** What the client holds of the file, to show how far it is buffered. */
+    fun progress(): uniffi.amana_ffi.RangeProgress? = runCatching { c.rangeProgress(space, path) }.getOrNull()
+
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
         if (position >= this.size) return -1
-        val got = c.readRange(space, path, position.toULong(), minOf(size, MAX_READ).toUInt())
+        waiting = true
+        val got = try { c.readRange(space, path, position.toULong(), minOf(size, MAX_READ).toUInt()) } finally { waiting = false }
         if (got.isEmpty()) return -1
         System.arraycopy(got, 0, buffer, offset, got.size)
         return got.size
@@ -70,18 +82,40 @@ class VideoStream(ctx: Context, private val input: VideoInput, private val onFul
         gravity = Gravity.CENTER_VERTICAL
         setBackgroundColor(0x99000000.toInt())
         setPadding(ctx.dp(8), ctx.dp(4), ctx.dp(8), ctx.dp(4))
-        visibility = View.GONE
         addView(playButton, LinearLayout.LayoutParams(ctx.dp(44), ctx.dp(44)))
         addView(position)
         addView(seek, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ctx.dp(4); marginEnd = ctx.dp(4) })
         addView(length)
         addView(fullscreenButton, LinearLayout.LayoutParams(ctx.dp(44), ctx.dp(44)))
     }
-    private val hide: Runnable = Runnable { if (player.isPlayingSafe()) bar.visibility = View.GONE }
+    /** What the player is doing, under the bar: the buffer, the network, the decoder, and why it waits. */
+    private val stats: TextView = TextView(ctx).apply {
+        setTextColor(0xCCFFFFFF.toInt())
+        textSize = 11f
+        setBackgroundColor(0x99000000.toInt())
+        setPadding(ctx.dp(16), ctx.dp(6), ctx.dp(16), 0)
+    }
+    private val panel = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        visibility = View.GONE
+        addView(stats, LinearLayout.LayoutParams(-1, -2))
+        addView(bar, LinearLayout.LayoutParams(-1, -2))
+    }
+    /** The wheel while the video waits for something. */
+    private val wheel = ProgressBar(ctx).apply { visibility = View.GONE }
+    private var userPaused = false
+    private var lastPosition = -1
+    private var stillTicks = 0
+    private var lastFetched = 0L
+    private var lastFetchedAt = 0L
+    private var speed = 0.0
+    private var decoder: Boolean? = null
+    private val hide: Runnable = Runnable { if (player.isPlayingSafe()) panel.visibility = View.GONE }
     private val tick = object : Runnable {
         override fun run() {
             if (released) return
             clearOfSystemBars()
+            refreshStats()
             if (ready && !dragging) { seek.progress = player.currentPosition; position.text = clockText(player.currentPosition) }
             playButton.setImageResource(if (ready && player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
             postDelayed(this, TICK_MS)
@@ -90,7 +124,8 @@ class VideoStream(ctx: Context, private val input: VideoInput, private val onFul
 
     init {
         addView(surface, LayoutParams(-1, -1, Gravity.CENTER))
-        addView(bar, LayoutParams(-1, -2, Gravity.BOTTOM))
+        addView(wheel, LayoutParams(ctx.dp(48), ctx.dp(48), Gravity.CENTER))
+        addView(panel, LayoutParams(-1, -2, Gravity.BOTTOM))
         when (input) {
             is VideoInput.Local -> player.setDataSource(input.file.path)
             is VideoInput.Remote -> player.setDataSource(input.source)
@@ -104,7 +139,7 @@ class VideoStream(ctx: Context, private val input: VideoInput, private val onFul
             shown()
         }
         player.setOnVideoSizeChangedListener { _, w, h -> fit(w, h) }
-        player.setOnCompletionListener { bar.visibility = View.VISIBLE; removeCallbacks(hide) }
+        player.setOnCompletionListener { panel.visibility = View.VISIBLE; removeCallbacks(hide) }
         player.setOnErrorListener { _, _, _ -> if (!released) onFailure(); true }
         surface.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
@@ -117,7 +152,7 @@ class VideoStream(ctx: Context, private val input: VideoInput, private val onFul
         })
         setOnClickListener {
             if (!ready) return@setOnClickListener
-            if (bar.visibility == View.VISIBLE) { removeCallbacks(hide); bar.visibility = View.GONE } else shown()
+            if (panel.visibility == View.VISIBLE) { removeCallbacks(hide); panel.visibility = View.GONE } else shown()
         }
         post(tick)
     }
@@ -139,14 +174,77 @@ class VideoStream(ctx: Context, private val input: VideoInput, private val onFul
 
     private fun MediaPlayer.isPlayingSafe() = ready && !released && isPlaying
 
+    /**
+     * What the buffer holds ahead of the position (the grey part of the bar), how fast the network
+     * brings the file, which decoder plays it, and, when the picture is stuck, whether it waits for
+     * the network or for the phone.
+     */
+    private fun refreshStats() {
+        if (!ready) return
+        val duration = player.duration.coerceAtLeast(1)
+        val at = player.currentPosition
+        val remote = (input as? VideoInput.Remote)?.source
+        val parts = ArrayList<String>()
+        var aheadMs = Int.MAX_VALUE
+        if (remote == null) {
+            seek.secondaryProgress = seek.max
+            parts += context.s(R.string.video_from_phone)
+        } else {
+            val p = remote.progress()
+            if (p != null && p.size > 0UL) {
+                val size = p.size.toLong()
+                val byte = at.toLong() * size / duration
+                var end = byte
+                for (i in p.heldStarts.indices) if (p.heldStarts[i].toLong() <= byte && byte < p.heldEnds[i].toLong()) end = p.heldEnds[i].toLong()
+                val bufferedTo = (end * duration / size).toInt().coerceIn(0, duration)
+                seek.secondaryProgress = bufferedTo
+                aheadMs = bufferedTo - at
+                parts += if (end >= size) context.s(R.string.video_buffer_full) else context.s(R.string.video_buffer, aheadMs.coerceAtLeast(0) / 1000)
+                val now = SystemClock.elapsedRealtime()
+                if (lastFetchedAt != 0L && now > lastFetchedAt) {
+                    val rate = (p.fetched.toLong() - lastFetched) * 1000.0 / (now - lastFetchedAt)
+                    speed = if (speed == 0.0) rate else speed * 0.5 + rate * 0.5
+                }
+                lastFetched = p.fetched.toLong()
+                lastFetchedAt = now
+                if (speed >= 50_000) parts += context.s(R.string.video_speed, "%.1f".format(speed / 1_000_000))
+            }
+        }
+        if (decoder == null && player.isPlaying && at > 1500) decoder = findDecoder()
+        decoder?.let { parts += context.s(if (it) R.string.video_decoder_hardware else R.string.video_decoder_software) }
+        val dropped = runCatching { player.metrics?.getInt("android.media.mediaplayer.framesDropped", 0) ?: 0 }.getOrDefault(0)
+        if (dropped > 0) parts += context.s(R.string.video_dropped, dropped)
+        // Playing, but the picture has not moved for a second: what is it waiting for?
+        stillTicks = if (!userPaused && player.isPlaying && at == lastPosition) stillTicks + 1 else 0
+        lastPosition = at
+        val stuck = stillTicks >= 2
+        wheel.visibility = if (stuck) View.VISIBLE else View.GONE
+        if (stuck) {
+            val network = remote != null && (remote.waiting || aheadMs < 500)
+            parts.add(0, context.s(if (network) R.string.video_wait_network else R.string.video_wait_decoder))
+            panel.visibility = View.VISIBLE
+        }
+        stats.text = parts.joinToString("  ·  ")
+    }
+
+    /** Whether the decoder the player chose for the video is the phone's hardware one (null: not known yet). */
+    private fun findDecoder(): Boolean? {
+        val name = runCatching { player.metrics?.getString("android.media.mediaplayer.video.codec") }.getOrNull() ?: return null
+        val hardware = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 29) MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.firstOrNull { it.name == name }?.isHardwareAccelerated else null
+        }.getOrNull() ?: !(name.startsWith("OMX.google.") || name.startsWith("c2.android."))
+        Log.i("VideoStream", "decoder $name, hardware: $hardware")
+        return hardware
+    }
+
     private fun toggle() {
         if (!ready) return
-        if (player.isPlaying) player.pause() else player.start()
+        if (player.isPlaying) { userPaused = true; player.pause() } else { userPaused = false; player.start() }
     }
 
     /** The controls are shown, and hidden again after a few seconds of playing. */
     private fun shown() {
-        bar.visibility = View.VISIBLE
+        panel.visibility = View.VISIBLE
         removeCallbacks(hide)
         postDelayed(hide, CONTROLS_MS)
     }
