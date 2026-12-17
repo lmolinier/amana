@@ -31,7 +31,6 @@
     <string name="account_backup_on">Photo backup on</string>
     <string name="account_backup_off">Photo backup off</string>
     <string name="account_add">Add an account</string>
-    <string name="account_log_out_of">Log out of “%1$s”</string>
     <string name="logout_title">Log out of “%1$s”?</string>
     <string name="logout_message">The node forgets this phone and its unlock key, and the photo backup of this account stops. To use the account here again, log in with its passphrase.</string>
     <string name="logout_action">Log out</string>

@@ -90,9 +90,6 @@ class AccountSheet(private val act: MainActivity) {
         sheet.addView(divider())
         sheet.addView(row(icon(R.drawable.ic_settings), act.s(R.string.account_app_settings), null, null) { dialog.dismiss(); PhoneSettings(act).show() })
         sheet.addView(row(icon(R.drawable.ic_plus), act.s(R.string.account_add), null, null) { dialog.dismiss(); act.showLogin(false) })
-        Accounts.active(act)?.let { a ->
-            sheet.addView(row(icon(R.drawable.ic_close), act.s(R.string.account_log_out_of, a.name), null, null) { dialog.dismiss(); act.logout(a) })
-        }
     }
 
     /** The account in use: how its node is reached, and how its photo backup is doing (live while a pass runs). */
@@ -118,6 +115,11 @@ class AccountSheet(private val act: MainActivity) {
                     else -> Unit
                 }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(12) })
+            addView(act.text(act.s(R.string.logout_action), 13f, R.color.accent).apply {
+                setPadding(act.dp(10), act.dp(8), act.dp(10), act.dp(8))
+                background = act.pressable(0, 10)
+                setOnClickListener { dialog.dismiss(); act.logout(a) }
+            })
         })
         if (spaces.isNotEmpty()) {
             val now = CurrentSpace.get(act, a.id)?.takeIf { it in spaces } ?: spaces.first()
