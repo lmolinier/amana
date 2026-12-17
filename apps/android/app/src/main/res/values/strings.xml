@@ -102,9 +102,7 @@
     <string name="settings_cache_cleared">Emptied</string>
     <string name="settings_caches_title">Caches</string>
     <string name="settings_caches_note">When a cache reaches its size, the least recently used files go first. The system may also empty them when the phone is short of space.</string>
-    <string name="settings_advanced_note">For when something does not work as it should.</string>
     <string name="settings_key_title">This phone’s key</string>
-    <string name="settings_advanced">Advanced</string>
     <string name="settings_key_note">This phone’s key for the account. To authorize it by hand on the node: amana remote authorize &lt;key&gt; --label phone</string>
     <string name="settings_key_copy">Copy the key</string>
     <string name="settings_key_copied">Key copied</string>
@@ -148,4 +146,8 @@
     <string name="sheet_backup_failed">Last pass failed · %1$s</string>
     <string name="sheet_backup_stopped">Stopped · %1$s</string>
     <string name="sheet_backup_running">Backing up</string>
+    <string name="settings_account_section">Account %1$s</string>
+    <string name="settings_account_section_note">What belongs to the account in use: its galleries, the node\u2019s work and this phone\u2019s key for it.</string>
+    <string name="settings_phone_section">This phone</string>
+    <string name="settings_phone_section_note">The app itself, the same whichever account is in use: local copies, caches, files and security.</string>
 </resources>

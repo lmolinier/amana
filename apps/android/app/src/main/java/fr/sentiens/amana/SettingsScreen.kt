@@ -29,6 +29,18 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(18), ctx.dp(16), ctx.dp(32)) }
     override val root: View = ScrollView(ctx).apply { addView(column) }
 
+    private val accountHeading = ctx.text("", 22f, display = true)
+
+    /** A group of settings: its heading and what it covers. */
+    private fun section(heading: TextView, note: String) = LinearLayout(ctx).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(ctx.dp(4), ctx.dp(28), 0, 0)
+        addView(heading)
+        addView(ctx.muted(note, 13f))
+    }
+
+    private fun section(heading: String, note: String) = section(ctx.text(heading, 22f, display = true), note)
+
     private fun gap() = LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(12) }
     private fun title(s: String) = ctx.text(s, 17f, display = true).apply { setPadding(0, 0, 0, ctx.dp(6)) }
     private fun note(s: String) = ctx.muted(s, 13f).apply { setPadding(0, 0, 0, ctx.dp(8)) }
@@ -44,6 +56,35 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             LinearLayout(ctx).apply { setPadding(0, ctx.dp(12), 0, 0); addView(ctx.pill(ctx.s(R.string.account_add)) { ctx.showLogin(false) }) },
         ), gap())
 
+        // --- The account in use: what the node holds for it ---
+        column.addView(section(accountHeading, ctx.s(R.string.settings_account_section_note)))
+        // --- Gallery: which spaces have one, and which folders it shows ---
+        column.addView(ctx.card(
+            title(ctx.s(R.string.settings_gallery_title)),
+            note(ctx.s(R.string.settings_gallery_note)),
+            galleryBox,
+        ), gap())
+
+        // Background work of the node
+        column.addView(jobs.root, gap())
+
+        copy = ctx.pill(ctx.s(R.string.settings_key_copy)) {
+            (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("amana key", key.text))
+            ctx.toast(ctx.s(R.string.settings_key_copied))
+        }
+        column.addView(ctx.card(
+            title(ctx.s(R.string.settings_key_title)),
+            note(ctx.s(R.string.settings_key_note)),
+            key,
+            LinearLayout(ctx).apply {
+                setPadding(0, ctx.dp(12), 0, 0)
+                addView(copy)
+                addView(ctx.pill(ctx.s(R.string.settings_unlock)) { unlock() }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = ctx.dp(8) })
+            },
+        ), gap())
+
+        // --- This phone: the app, whatever the account ---
+        column.addView(section(ctx.text(ctx.s(R.string.settings_phone_section), 22f, display = true), ctx.s(R.string.settings_phone_section_note)))
         // --- Photos and storage: the copy on this phone first, the cache of what is downloaded ---
         column.addView(ctx.card(
             title(ctx.s(R.string.settings_storage_title)),
@@ -59,11 +100,12 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             peopleMarkRow(),
         ), gap())
 
-        // --- Gallery: which spaces have one, and which folders it shows ---
         column.addView(ctx.card(
-            title(ctx.s(R.string.settings_gallery_title)),
-            note(ctx.s(R.string.settings_gallery_note)),
-            galleryBox,
+            title(ctx.s(R.string.settings_caches_title)),
+            note(ctx.s(R.string.settings_caches_note)),
+            cacheRow(CacheSettings.Kind.THUMBNAILS, R.string.settings_cache_thumbnails),
+            cacheRow(CacheSettings.Kind.PREVIEWS, R.string.settings_cache_previews),
+            cacheRow(CacheSettings.Kind.MAPS, R.string.settings_cache_maps),
         ), gap())
 
         // --- Files app ---
@@ -87,36 +129,6 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
                 SecretBox.TEE -> R.string.security_key_hardware_tee
                 else -> R.string.security_key_software
             })),
-        ), gap())
-
-        // --- Advanced ---
-        column.addView(ctx.text(ctx.s(R.string.settings_advanced), 22f, display = true).apply { setPadding(ctx.dp(4), ctx.dp(28), 0, 0) })
-        column.addView(ctx.muted(ctx.s(R.string.settings_advanced_note), 13f).apply { setPadding(ctx.dp(4), 0, 0, 0) })
-
-        column.addView(ctx.card(
-            title(ctx.s(R.string.settings_caches_title)),
-            note(ctx.s(R.string.settings_caches_note)),
-            cacheRow(CacheSettings.Kind.THUMBNAILS, R.string.settings_cache_thumbnails),
-            cacheRow(CacheSettings.Kind.PREVIEWS, R.string.settings_cache_previews),
-            cacheRow(CacheSettings.Kind.MAPS, R.string.settings_cache_maps),
-        ), gap())
-
-        // Background work of the node
-        column.addView(jobs.root, gap())
-
-        copy = ctx.pill(ctx.s(R.string.settings_key_copy)) {
-            (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("amana key", key.text))
-            ctx.toast(ctx.s(R.string.settings_key_copied))
-        }
-        column.addView(ctx.card(
-            title(ctx.s(R.string.settings_key_title)),
-            note(ctx.s(R.string.settings_key_note)),
-            key,
-            LinearLayout(ctx).apply {
-                setPadding(0, ctx.dp(12), 0, 0)
-                addView(copy)
-                addView(ctx.pill(ctx.s(R.string.settings_unlock)) { unlock() }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = ctx.dp(8) })
-            },
         ), gap())
     }
 
@@ -348,6 +360,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     private fun draw() {
         val active = Accounts.active(ctx) ?: return
+        accountHeading.text = ctx.s(R.string.settings_account_section, active.name)
         accountsBox.removeAllViews()
         Accounts.list(ctx).forEach { a ->
             accountsBox.addView(LinearLayout(ctx).apply {

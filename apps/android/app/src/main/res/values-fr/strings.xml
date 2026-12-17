@@ -91,9 +91,7 @@
     <string name="settings_cache_cleared">Vidé</string>
     <string name="settings_caches_title">Caches</string>
     <string name="settings_caches_note">Quand un cache atteint sa taille, les fichiers les moins récemment utilisés partent d’abord. Le système peut aussi les vider quand le téléphone manque de place.</string>
-    <string name="settings_advanced_note">Pour quand quelque chose ne marche pas comme prévu.</string>
     <string name="settings_key_title">Clé de ce téléphone</string>
-    <string name="settings_advanced">Avancé</string>
     <string name="settings_key_note">Clé de ce téléphone pour le compte. Pour l’autoriser à la main sur le nœud : amana remote authorize &lt;clé&gt; --label phone</string>
     <string name="settings_key_copy">Copier la clé</string>
     <string name="settings_key_copied">Clé copiée</string>
@@ -137,4 +135,8 @@
     <string name="sheet_backup_failed">Dernière passe en échec · %1$s</string>
     <string name="sheet_backup_stopped">Interrompue · %1$s</string>
     <string name="sheet_backup_running">Sauvegarde en cours</string>
+    <string name="settings_account_section">Compte %1$s</string>
+    <string name="settings_account_section_note">Ce qui dépend du compte en cours : ses galeries, le travail du nœud et la clé de ce téléphone pour lui.</string>
+    <string name="settings_phone_section">Ce téléphone</string>
+    <string name="settings_phone_section_note">L’application elle-même, la même quel que soit le compte : copies locales, caches, fichiers et sécurité.</string>
 </resources>
