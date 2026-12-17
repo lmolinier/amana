@@ -36,11 +36,19 @@ class SpaceSource(private val c: AmanaClient, private val space: String, private
     private companion object { const val MAX_READ = 1 shl 20 }
 }
 
+/** What a video is read from: its file on this phone when there is one, else the node's chunks. */
+sealed class VideoInput {
+    class Local(val file: java.io.File) : VideoInput()
+    class Remote(val source: SpaceSource) : VideoInput()
+
+    fun close() { if (this is Remote) source.close() }
+}
+
 /**
  * A video of a space, played as it arrives, with its own controls along the bottom, as on a video
  * site: play or pause, the position, the bar to jump with, the length and the full screen button.
  */
-class VideoStream(ctx: Context, private val source: SpaceSource, private val onFullscreen: () -> Unit, private val onFailure: () -> Unit) : FrameLayout(ctx) {
+class VideoStream(ctx: Context, private val input: VideoInput, private val onFullscreen: () -> Unit, private val onFailure: () -> Unit) : FrameLayout(ctx) {
     private val surface = SurfaceView(ctx)
     private val player = MediaPlayer()
     private var ready = false
@@ -83,7 +91,10 @@ class VideoStream(ctx: Context, private val source: SpaceSource, private val onF
     init {
         addView(surface, LayoutParams(-1, -1, Gravity.CENTER))
         addView(bar, LayoutParams(-1, -2, Gravity.BOTTOM))
-        player.setDataSource(source)
+        when (input) {
+            is VideoInput.Local -> player.setDataSource(input.file.path)
+            is VideoInput.Remote -> player.setDataSource(input.source)
+        }
         player.setOnPreparedListener {
             ready = true
             seek.max = it.duration
@@ -168,7 +179,7 @@ class VideoStream(ctx: Context, private val source: SpaceSource, private val onF
         removeCallbacks(hide)
         removeCallbacks(tick)
         runCatching { player.release() }
-        runCatching { source.close() }
+        runCatching { input.close() }
     }
 
     private companion object { const val CONTROLS_MS = 4000L; const val TICK_MS = 500L }

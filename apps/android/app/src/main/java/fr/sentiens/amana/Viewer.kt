@@ -228,17 +228,19 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
     }
 
     /**
-     * A video of the space, over its thumbnail, read by chunks as it plays (no wait for the whole
-     * file), with the player's controls. If the phone cannot play it, the system's players are asked.
+     * A video of the space, over its thumbnail: the copy on this phone when there is one (as for a
+     * picture), else read by chunks as it plays (no wait for the whole file), with the player's controls. If the phone cannot play it, the system's players are asked.
      */
     private fun playVideo(photo: Photo) {
         stopMotion()
         val mine = token
-        Node.async(ctx, { c -> SpaceSource(c, space, photo.path) }) { r ->
+        Node.async(ctx, { c ->
+            LocalCopies.find(ctx, Accounts.activeId(ctx), photo)?.let { VideoInput.Local(it) } ?: VideoInput.Remote(SpaceSource(c, space, photo.path))
+        }) { r ->
             if (mine != token) { r.getOrNull()?.close(); return@async }
             r.onFailure { openWithSystem(ctx, space, photo.path) }
-            r.onSuccess { source ->
-                val view = VideoStream(ctx, source, { toggleFullscreen() }) { stopMotion(); openWithSystem(ctx, space, photo.path) }
+            r.onSuccess { input ->
+                val view = VideoStream(ctx, input, { toggleFullscreen() }) { stopMotion(); openWithSystem(ctx, space, photo.path) }
                 stream = view
                 // On its side the phone starts the video full screen.
                 if ((root?.width ?: 0) > (root?.height ?: 0)) applyFullscreen(true)
