@@ -9,7 +9,6 @@ import android.view.ViewGroup
 import android.view.Window
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 
 /** The round mark of an account: its first letter, in the brand's colour. */
 fun MainActivity.avatar(name: String, size: Int = 34): View = FrameLayout(this).apply {
@@ -38,7 +37,6 @@ fun MainActivity.avatarWithLink(name: String, size: Int, state: NodeLink.State):
 class AccountSheet(private val act: MainActivity) {
     private lateinit var dialog: Dialog
     private lateinit var sheet: LinearLayout
-    private val settings = AccountSettings(act)
 
     private val changed: () -> Unit = { act.runOnUiThread { if (dialog.isShowing) render() } }
 
@@ -52,10 +50,8 @@ class AccountSheet(private val act: MainActivity) {
         render()
         // The card follows the link and the backup while the sheet is open.
         NodeLink.listen(changed); SyncProgress.listen(changed)
-        settings.start()
-        // The tab below reads again what the galleries show, if it was changed here.
-        dialog.setOnDismissListener { NodeLink.unlisten(changed); SyncProgress.unlisten(changed); settings.stop(); act.refresh() }
-        dialog.setContentView(ScrollView(act).apply { addView(sheet) })
+        dialog.setOnDismissListener { NodeLink.unlisten(changed); SyncProgress.unlisten(changed) }
+        dialog.setContentView(sheet)
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
@@ -106,6 +102,7 @@ class AccountSheet(private val act: MainActivity) {
                         else -> act.s(R.string.backup_connected)
                     }, 13f, color))
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(12) })
+            addView(act.iconButton(R.drawable.ic_settings) { dialog.dismiss(); AccountSettings(act).show() }.apply { contentDescription = act.s(R.string.account_settings) })
         })
         if (link.state == NodeLink.State.OK || link.state == NodeLink.State.SLOW) {
             box.addView(LinearLayout(act).apply {
@@ -117,8 +114,6 @@ class AccountSheet(private val act: MainActivity) {
             })
         }
         box.addView(backupBlock(a))
-        (settings.blocks.parent as? ViewGroup)?.removeView(settings.blocks)
-        box.addView(settings.blocks)
         box.contentDescription = act.s(R.string.account_chip_description, a.name) + ". " + link.detail
         return box
     }
