@@ -591,7 +591,6 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 v.setOnClickListener {
                     when {
                         inSelection -> toggle(p)
-                        p.video -> openWithSystem(ctx, s, p.path)
                         else -> Viewer(ctx, s, list(), item.index).show()
                     }
                 }

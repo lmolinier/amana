@@ -181,6 +181,20 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         image.visibility = View.VISIBLE
     }
 
+    /** A video of the space, over its thumbnail, with the player's controls; if the phone cannot play it, the system's players are asked. */
+    private fun playVideo(file: File?, photo: Photo) {
+        if (file == null) return
+        stopMotion()
+        val view = android.widget.VideoView(ctx)
+        view.setMediaController(android.widget.MediaController(ctx).also { it.setAnchorView(view) })
+        view.setVideoPath(file.path)
+        view.setOnPreparedListener { view.start() }
+        view.setOnErrorListener { _, _, _ -> stopMotion(); openWithSystem(ctx, space, photo.path); true }
+        motionVideo = view
+        root?.addView(view, 2, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        detail.visibility = View.GONE
+    }
+
     /** The video of the motion photo `file`, over the picture: it loops, and a tap brings the picture back. */
     private fun playMotion(file: File, start: Long) {
         val mine = token
@@ -282,9 +296,10 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         Thumbs.load(ctx, space, photo.stem, image, null)
         waiting(true)
         Node.async(ctx, { c ->
-            val full = Thumbs.original(ctx, c, space, photo)
+            // A video is not decoded as a picture: its file is what the player reads.
             val file = Thumbs.originalFile(ctx, c, space, photo)
-            Pair(Triple(full, Library.meta(ctx, c, space, photo.stem), file), file?.let { MotionPhoto.videoStart(it) } ?: -1L)
+            val full = if (photo.video) null else Thumbs.original(ctx, c, space, photo)
+            Pair(Triple(full, Library.meta(ctx, c, space, photo.stem), file), if (photo.video) -1L else file?.let { MotionPhoto.videoStart(it) } ?: -1L)
         }) { r ->
             if (mine != token) return@async
             waiting(false)
@@ -292,12 +307,17 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
                 val (bitmap, meta, file) = loaded
                 setRaw(file)
                 // A motion photo: its video is in the file, a tap away.
+                // A video plays at once, with its controls; the button plays it again.
+                if (photo.video) {
+                    motionButton?.apply { visibility = View.VISIBLE; setOnClickListener { playVideo(file, photo) } }
+                    playVideo(file, photo)
+                }
                 if (file != null && motion >= 0) motionButton?.apply { visibility = View.VISIBLE; setOnClickListener { playMotion(file, motion) } }
                 if (bitmap != null) { image.tag = null; showFull(bitmap) }
                 describe(photo, meta)
                 showPlace(photo, meta)
                 // The neighbours' files, so that a swipe finds them there.
-                listOf(index + 1, index - 1).mapNotNull { list.getOrNull(it) }.forEach { next ->
+                listOf(index + 1, index - 1).mapNotNull { list.getOrNull(it) }.filter { !it.video }.forEach { next ->
                     Node.async(ctx, { c -> Thumbs.originalFile(ctx, c, space, next) }) { }
                 }
             }.onFailure { describe(photo, null); ctx.toast(Node.message(it)) }
