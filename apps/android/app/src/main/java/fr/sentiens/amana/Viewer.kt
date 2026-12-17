@@ -43,22 +43,13 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
     private var fullscreen = false
     /** Left by the button while the phone is still on its side: not entered again until it is upright. */
     private var leftByHand = false
-    private val fullscreenButton: ImageView = ImageView(ctx).apply {
-        scaleType = ImageView.ScaleType.CENTER_INSIDE
-        setPadding(ctx.dp(10), ctx.dp(10), ctx.dp(10), ctx.dp(10))
-        background = ctx.shape(0x99000000.toInt(), 24)
-        setColorFilter(0xFFFFFFFF.toInt())
-        visibility = View.GONE
-        setOnClickListener { toggleFullscreen() }
-    }
-
     /** What the screen shows of the system and of the viewer's bar, for a video that fills it or not. */
     @Suppress("DEPRECATION")
     private fun applyFullscreen(on: Boolean) {
         fullscreen = on
         top.visibility = if (on) View.GONE else View.VISIBLE
         if (on) facts.visibility = View.GONE
-        fullscreenButton.setImageResource(if (on) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
+        stream?.setFullscreen(on)
         val window = dialog.window ?: return
         if (android.os.Build.VERSION.SDK_INT >= 30) {
             window.insetsController?.apply {
@@ -230,7 +221,6 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         motionVideo = null
         stream?.let { it.release(); root?.removeView(it) }
         stream = null
-        fullscreenButton.visibility = View.GONE
         if (fullscreen) applyFullscreen(false)
         leftByHand = false
         ctx.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -248,10 +238,8 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
             if (mine != token) { r.getOrNull()?.close(); return@async }
             r.onFailure { openWithSystem(ctx, space, photo.path) }
             r.onSuccess { source ->
-                val view = VideoStream(ctx, source, { shown -> fullscreenButton.visibility = if (shown) View.VISIBLE else View.GONE }) { stopMotion(); openWithSystem(ctx, space, photo.path) }
+                val view = VideoStream(ctx, source, { toggleFullscreen() }) { stopMotion(); openWithSystem(ctx, space, photo.path) }
                 stream = view
-                fullscreenButton.setImageResource(R.drawable.ic_fullscreen)
-                fullscreenButton.visibility = View.VISIBLE
                 // On its side the phone starts the video full screen.
                 if ((root?.width ?: 0) > (root?.height ?: 0)) applyFullscreen(true)
                 root?.addView(view, 2, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
@@ -303,7 +291,6 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         root.addView(detail, FrameLayout.LayoutParams(-1, -1))
         root.addView(spinner, FrameLayout.LayoutParams(ctx.dp(40), ctx.dp(40), Gravity.CENTER))
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        root.addView(fullscreenButton, FrameLayout.LayoutParams(ctx.dp(48), ctx.dp(48), Gravity.END or Gravity.BOTTOM).apply { rightMargin = ctx.dp(16); bottomMargin = ctx.dp(110) })
         root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob -> if (r - l != or2 - ol || b - t != ob - ot) turned(r - l, b - t) }
         facts.setPadding(ctx.dp(20), ctx.dp(16), ctx.dp(20), ctx.dp(32))
         facts.setBackgroundColor(0xCC000000.toInt())

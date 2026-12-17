@@ -8,7 +8,10 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.MediaController
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
 import uniffi.amana_ffi.AmanaClient
 
 /**
@@ -33,24 +36,63 @@ class SpaceSource(private val c: AmanaClient, private val space: String, private
     private companion object { const val MAX_READ = 1 shl 20 }
 }
 
-/** A video of a space, played as it arrives, with the player's controls (play, pause, jump). */
-class VideoStream(ctx: Context, private val source: SpaceSource, private val onControls: (Boolean) -> Unit, private val onFailure: () -> Unit) : FrameLayout(ctx) {
+/**
+ * A video of a space, played as it arrives, with its own controls along the bottom, as on a video
+ * site: play or pause, the position, the bar to jump with, the length and the full screen button.
+ */
+class VideoStream(ctx: Context, private val source: SpaceSource, private val onFullscreen: () -> Unit, private val onFailure: () -> Unit) : FrameLayout(ctx) {
     private val surface = SurfaceView(ctx)
     private val player = MediaPlayer()
     private var ready = false
     private var released = false
-    private val controller = MediaController(ctx)
-    private val hideControls = Runnable { onControls(false) }
+    private var dragging = false
+    private val playButton: ImageView = control(R.drawable.ic_play) { toggle() }
+    private val fullscreenButton: ImageView = control(R.drawable.ic_fullscreen) { onFullscreen() }
+    private val position: TextView = clock()
+    private val length: TextView = clock()
+    private val seek: SeekBar = SeekBar(ctx).apply {
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, value: Int, byUser: Boolean) { if (byUser) position.text = clockText(value) }
+            override fun onStartTrackingTouch(bar: SeekBar) { dragging = true; removeCallbacks(hide) }
+            override fun onStopTrackingTouch(bar: SeekBar) { dragging = false; if (ready) player.seekTo(bar.progress); shown() }
+        })
+    }
+    private val bar = LinearLayout(ctx).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        setBackgroundColor(0x99000000.toInt())
+        setPadding(ctx.dp(8), ctx.dp(4), ctx.dp(8), ctx.dp(4))
+        visibility = View.GONE
+        addView(playButton, LinearLayout.LayoutParams(ctx.dp(44), ctx.dp(44)))
+        addView(position)
+        addView(seek, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = ctx.dp(4); marginEnd = ctx.dp(4) })
+        addView(length)
+        addView(fullscreenButton, LinearLayout.LayoutParams(ctx.dp(44), ctx.dp(44)))
+    }
+    private val hide: Runnable = Runnable { if (player.isPlayingSafe()) bar.visibility = View.GONE }
+    private val tick = object : Runnable {
+        override fun run() {
+            if (released) return
+            if (ready && !dragging) { seek.progress = player.currentPosition; position.text = clockText(player.currentPosition) }
+            playButton.setImageResource(if (ready && player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
+            postDelayed(this, TICK_MS)
+        }
+    }
 
     init {
         addView(surface, LayoutParams(-1, -1, Gravity.CENTER))
+        addView(bar, LayoutParams(-1, -2, Gravity.BOTTOM))
         player.setDataSource(source)
         player.setOnPreparedListener {
             ready = true
+            seek.max = it.duration
+            length.text = clockText(it.duration)
             fit(it.videoWidth, it.videoHeight)
             it.start()
+            shown()
         }
         player.setOnVideoSizeChangedListener { _, w, h -> fit(w, h) }
+        player.setOnCompletionListener { bar.visibility = View.VISIBLE; removeCallbacks(hide) }
         player.setOnErrorListener { _, _, _ -> if (!released) onFailure(); true }
         surface.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
@@ -61,25 +103,44 @@ class VideoStream(ctx: Context, private val source: SpaceSource, private val onC
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
             override fun surfaceDestroyed(holder: SurfaceHolder) { if (!released) runCatching { player.setDisplay(null) } }
         })
-        controller.setMediaPlayer(object : MediaController.MediaPlayerControl {
-            override fun start() = player.start()
-            override fun pause() = player.pause()
-            override fun getDuration() = if (ready) player.duration else 0
-            override fun getCurrentPosition() = if (ready) player.currentPosition else 0
-            override fun seekTo(pos: Int) = player.seekTo(pos)
-            override fun isPlaying() = ready && player.isPlaying
-            override fun getBufferPercentage() = 100
-            override fun canPause() = true
-            override fun canSeekBackward() = true
-            override fun canSeekForward() = true
-            override fun getAudioSessionId() = player.audioSessionId
-        })
-        controller.setAnchorView(this)
         setOnClickListener {
             if (!ready) return@setOnClickListener
-            if (controller.isShowing) { controller.hide(); onControls(false) } else { controller.show(CONTROLS_MS); onControls(true); removeCallbacks(hideControls); postDelayed(hideControls, CONTROLS_MS.toLong()) }
+            if (bar.visibility == View.VISIBLE) { removeCallbacks(hide); bar.visibility = View.GONE } else shown()
         }
+        post(tick)
     }
+
+    private fun control(icon: Int, click: () -> Unit): ImageView = ImageView(context).apply {
+        setImageResource(icon)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setPadding(context.dp(10), context.dp(10), context.dp(10), context.dp(10))
+        setColorFilter(0xFFFFFFFF.toInt())
+        setOnClickListener { click(); shown() }
+    }
+
+    private fun clock(): TextView = TextView(context).apply { setTextColor(0xFFFFFFFF.toInt()); textSize = 12f; text = clockText(0) }
+
+    private fun clockText(ms: Int): String {
+        val s = ms / 1000
+        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    }
+
+    private fun MediaPlayer.isPlayingSafe() = ready && !released && isPlaying
+
+    private fun toggle() {
+        if (!ready) return
+        if (player.isPlaying) player.pause() else player.start()
+    }
+
+    /** The controls are shown, and hidden again after a few seconds of playing. */
+    private fun shown() {
+        bar.visibility = View.VISIBLE
+        removeCallbacks(hide)
+        postDelayed(hide, CONTROLS_MS)
+    }
+
+    /** The button shows what a tap does: enter the full screen, or leave it. */
+    fun setFullscreen(on: Boolean) = fullscreenButton.setImageResource(if (on) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
 
     /** The video at its own proportions, as large as the view allows. */
     private fun fit(w: Int, h: Int) {
@@ -96,11 +157,11 @@ class VideoStream(ctx: Context, private val source: SpaceSource, private val onC
     fun release() {
         if (released) return
         released = true
-        removeCallbacks(hideControls)
-        runCatching { controller.hide() }
+        removeCallbacks(hide)
+        removeCallbacks(tick)
         runCatching { player.release() }
         runCatching { source.close() }
     }
 
-    private companion object { const val CONTROLS_MS = 4000 }
+    private companion object { const val CONTROLS_MS = 4000L; const val TICK_MS = 500L }
 }
