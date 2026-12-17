@@ -24,16 +24,19 @@ function change(name, edit) {
   settings.value = next;
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(next));
 }
+const dirOf = (p) => (p.path.includes('/') ? p.path.slice(0, p.path.lastIndexOf('/')) : '');
+// The folders chosen are those the pictures are in, not their subfolders; none chosen is all of them.
 const inFolders = (name, list) => {
   const folders = foldersOf(name);
-  return folders.length ? list.filter((p) => folders.some((f) => p.path.startsWith(f + '/'))) : list;
+  return folders.length ? list.filter((p) => folders.includes(dirOf(p))) : list;
 };
 const galleries = computed(() => spaces.value.filter((s) => isOn(s.name)));
 const dirsOf = (list) => {
-  const all = new Set();
-  for (const p of list) { let d = p.path.includes('/') ? p.path.slice(0, p.path.lastIndexOf('/')) : ''; while (d) { all.add(d); d = d.includes('/') ? d.slice(0, d.lastIndexOf('/')) : ''; } }
-  return [...all].sort();
+  const all = new Map();
+  for (const p of list) all.set(dirOf(p), (all.get(dirOf(p)) ?? 0) + 1);
+  return [...all].sort((x, y) => x[0].localeCompare(y[0])).map(([dir, count]) => ({ dir, count }));
 };
+const isShown = (name, dir) => !foldersOf(name).length || foldersOf(name).includes(dir);
 async function showFolders(name) {
   if (folderChoices.value[name]) { const { [name]: _, ...rest } = folderChoices.value; folderChoices.value = rest; return; }
   const list = await act(() => api('GET', '/api/photos?' + query({ space: name })));
@@ -44,12 +47,11 @@ function toggleSpace(name) {
   if (space.value === name && !isOn(name)) openFirst();
   else if (!space.value && isOn(name)) openFirst();
 }
-function toggleFolder(name, folder) {
-  change(name, (o) => {
-    const set = new Set(o.folders ?? []);
-    if (set.has(folder)) set.delete(folder); else set.add(folder);
-    if (set.size) o.folders = [...set].sort(); else delete o.folders;
-  });
+function toggleFolder(name, dir) {
+  const all = folderChoices.value[name].map((f) => f.dir);
+  const on = new Set(foldersOf(name).length ? foldersOf(name) : all);
+  if (on.has(dir)) on.delete(dir); else on.add(dir);
+  change(name, (o) => { if (on.size === all.length) delete o.folders; else o.folders = [...on].sort(); });
   if (space.value === name) load();
 }
 function openFirst() {
@@ -330,17 +332,21 @@ onBeforeUnmount(() => { token++; clearTimeout(timer); window.removeEventListener
     <button v-else class="btn" :class="{ on: configuring }" @click="configuring = !configuring"><Icon name="wrench" :size="16" /> Galleries</button>
   </div>
 
-  <div v-if="configuring" class="card pad">
-    <div class="sub">Each space has its own gallery. Turn one off, or choose the folders it shows (none chosen: the whole space). Kept in this browser.</div>
+  <div v-if="configuring" class="card">
+    <div class="sub">Each space has its own gallery. Turn one off, or choose the folders it shows. Kept in this browser.</div>
     <div v-for="s in spaces" :key="s.name" class="gallery-space">
-      <label class="row"><input type="checkbox" :checked="isOn(s.name)" @change="toggleSpace(s.name)" /> <strong>{{ s.name }}</strong></label>
-      <template v-if="isOn(s.name)">
-        <button class="btn" @click="showFolders(s.name)">{{ foldersOf(s.name).length ? foldersOf(s.name).length + ' folder' + (foldersOf(s.name).length === 1 ? '' : 's') : 'All folders' }}…</button>
-        <div v-if="folderChoices[s.name]" class="gallery-folders">
-          <div v-if="!folderChoices[s.name].length" class="sub">No picture in this space yet.</div>
-          <label v-for="f in folderChoices[s.name]" :key="f" class="row"><input type="checkbox" :checked="foldersOf(s.name).includes(f)" @change="toggleFolder(s.name, f)" /> {{ f }}</label>
-        </div>
-      </template>
+      <div class="row">
+        <strong class="grow">{{ s.name }}</strong>
+        <span class="sub">{{ !isOn(s.name) ? 'Off' : foldersOf(s.name).length ? foldersOf(s.name).length + ' folder' + (foldersOf(s.name).length === 1 ? '' : 's') : 'All folders' }}</span>
+        <button v-if="isOn(s.name)" class="btn" title="Choose the folders" @click="showFolders(s.name)"><Icon name="folder" :size="16" /></button>
+        <button class="btn" :class="{ primary: isOn(s.name) }" :title="isOn(s.name) ? 'Turn the gallery off' : 'Turn the gallery on'" @click="toggleSpace(s.name)">{{ isOn(s.name) ? 'On' : 'Off' }}</button>
+      </div>
+      <div v-if="isOn(s.name) && folderChoices[s.name]" class="gallery-folders">
+        <div v-if="!folderChoices[s.name].length" class="sub">No picture in this space yet.</div>
+        <button v-for="f in folderChoices[s.name]" :key="f.dir" class="chip" :class="{ on: isShown(s.name, f.dir) }" @click="toggleFolder(s.name, f.dir)">
+          <Icon name="folder" :size="16" /> {{ f.dir || 'Top of the space' }} <small>{{ f.count }}</small>
+        </button>
+      </div>
     </div>
   </div>
 

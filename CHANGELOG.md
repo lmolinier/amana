@@ -4,7 +4,7 @@
 
 #### Added
 
-- **Galleries to configure**, on Android (Settings → Gallery) and on the web (the Galleries button): each space has its own gallery, which can be turned off, and shows all its folders or only the ones chosen. Kept on the phone or in the browser, nothing changes on the node.
+- **Galleries to configure**, on Android (Settings → Gallery) and on the web (the Galleries button): each space has its own gallery, turned on or off with a switch, and a folder button to choose which folders it shows (cards with a few pictures and an eye, like the backup's). All shown is the default. Kept on the phone or in the browser, nothing changes on the node.
 
 #### Changed
 

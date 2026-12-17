@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.provider.DocumentsContract
 import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -139,43 +141,96 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
 
     private fun galleryRow(account: String, space: String): View {
         val line = ctx.muted("", 12f)
+        var refresh: () -> Unit = {}
+        val folder = ctx.iconButton(R.drawable.ic_folder, R.color.accent) { chooseFolders(account, space) { refresh() } }
+        val toggle = android.widget.Switch(ctx)
         fun show() {
+            val on = GallerySettings.isOn(ctx, account, space)
             val folders = GallerySettings.folders(ctx, account, space)
             line.text = when {
-                !GallerySettings.isOn(ctx, account, space) -> ctx.s(R.string.settings_gallery_off)
+                !on -> ctx.s(R.string.settings_gallery_off)
                 folders.isEmpty() -> ctx.s(R.string.settings_gallery_all)
                 else -> ctx.resources.getQuantityString(R.plurals.settings_gallery_folders, folders.size, folders.size)
             }
+            folder.visibility = if (on) View.VISIBLE else View.GONE
+            if (toggle.isChecked != on) toggle.isChecked = on
         }
+        refresh = ::show
+        toggle.isChecked = GallerySettings.isOn(ctx, account, space)
+        toggle.setOnCheckedChangeListener { _, on -> GallerySettings.setOn(ctx, account, space, on); show() }
         show()
         return LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, ctx.dp(8), 0, ctx.dp(8))
-            addView(ctx.text(space, 15f))
-            addView(line)
-            setOnClickListener {
-                val on = GallerySettings.isOn(ctx, account, space)
-                ctx.menu(space, listOf(
-                    ctx.s(if (on) R.string.settings_gallery_turn_off else R.string.settings_gallery_turn_on) to { GallerySettings.setOn(ctx, account, space, !on); show() },
-                    ctx.s(R.string.settings_gallery_choose) to { chooseFolders(account, space) { show() } },
-                ))
-            }
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(0, ctx.dp(6), 0, ctx.dp(6))
+            addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(ctx.text(space, 15f))
+                addView(line)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(folder, LinearLayout.LayoutParams(ctx.dp(40), ctx.dp(40)).apply { rightMargin = ctx.dp(8) })
+            addView(toggle)
         }
     }
 
-    /** The folders of a space that hold pictures or videos, to tick: none ticked is the whole space. */
+    /**
+     * The folders of a space that hold pictures or videos, as cards like those of the backup: a few
+     * of the pictures, how many, and an eye to show the folder in the gallery or to hide it. All
+     * shown is the same as no choice: folders that appear later are shown too.
+     */
     private fun chooseFolders(account: String, space: String, done: () -> Unit) {
         Node.async(ctx, { c -> GallerySettings.foldersOf(Library.cachedPhotos(ctx, account, space) ?: Library.photos(c, space).also { Library.storePhotos(ctx, account, space, it) }) }) { r ->
             r.onFailure { ctx.toast(Node.message(it)) }
             r.onSuccess { all ->
                 if (all.isEmpty()) { ctx.toast(ctx.s(R.string.settings_gallery_none)); return@onSuccess }
-                val chosen = GallerySettings.folders(ctx, account, space).toMutableSet()
+                val dirs = all.map { it.first }
+                val on = (GallerySettings.folders(ctx, account, space).takeIf { it.isNotEmpty() } ?: dirs.toSet()).toMutableSet()
+                val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(12), ctx.dp(16), ctx.dp(16)) }
+                box.addView(ctx.muted(ctx.s(R.string.settings_gallery_folders_hint), 13f).apply { setPadding(ctx.dp(4), 0, 0, ctx.dp(6)) })
+                val cell = (ctx.resources.displayMetrics.widthPixels - ctx.dp(32 + 36 + 18 + 24)) / 4
+                for ((dir, pics) in all) {
+                    val eye = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_INSIDE; setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8)) }
+                    val state = ctx.muted("", 13f)
+                    val strip = LinearLayout(ctx).apply { setPadding(0, ctx.dp(10), 0, 0) }
+                    pics.take(4).forEach { p ->
+                        strip.addView(FrameLayout(ctx).apply {
+                            background = ctx.shape(ctx.col(R.color.panel2), 8)
+                            clipToOutline = true
+                            addView(ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_CROP; Thumbs.load(ctx, space, p.stem, this, null, 240) }, FrameLayout.LayoutParams(-1, -1))
+                            if (p.video) addView(ctx.icon(R.drawable.ic_play, R.color.accent_on, 20), FrameLayout.LayoutParams(ctx.dp(20), ctx.dp(20), android.view.Gravity.CENTER))
+                        }, LinearLayout.LayoutParams(cell, cell).apply { rightMargin = ctx.dp(6) })
+                    }
+                    val card = ctx.card(
+                        LinearLayout(ctx).apply {
+                            gravity = android.view.Gravity.CENTER_VERTICAL
+                            addView(LinearLayout(ctx).apply {
+                                orientation = LinearLayout.VERTICAL
+                                addView(ctx.text(dir.ifEmpty { ctx.s(R.string.settings_gallery_root) }, 16f, display = true))
+                                addView(state)
+                            }, LinearLayout.LayoutParams(0, -2, 1f))
+                            addView(eye, LinearLayout.LayoutParams(ctx.dp(44), ctx.dp(44)))
+                        },
+                        strip,
+                    )
+                    fun draw() {
+                        val yes = dir in on
+                        eye.setImageResource(if (yes) R.drawable.ic_eye else R.drawable.ic_eye_off)
+                        eye.setColorFilter(ctx.col(if (yes) R.color.accent else R.color.muted))
+                        eye.background = ctx.shape(ctx.col(if (yes) R.color.accent_soft else R.color.panel2), 22)
+                        state.text = ctx.resources.getQuantityString(R.plurals.settings_gallery_pictures, pics.size, pics.size) + " · " + ctx.s(if (yes) R.string.settings_gallery_shown else R.string.settings_gallery_hidden)
+                        strip.alpha = if (yes) 1f else 0.4f
+                    }
+                    draw()
+                    card.setOnClickListener {
+                        if (dir in on) on.remove(dir) else on.add(dir)
+                        GallerySettings.setFolders(ctx, account, space, if (on.size == dirs.size) emptySet() else on)
+                        draw(); done()
+                    }
+                    box.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
+                }
                 android.app.AlertDialog.Builder(ctx, R.style.Theme_Amana_Dialog)
                     .setTitle(ctx.s(R.string.settings_gallery_choose_title, space))
-                    .setMultiChoiceItems(all.toTypedArray(), BooleanArray(all.size) { all[it] in chosen }) { _, i, on -> if (on) chosen.add(all[i]) else chosen.remove(all[i]) }
-                    .setPositiveButton(R.string.dialog_ok) { _, _ -> GallerySettings.setFolders(ctx, account, space, chosen); done() }
-                    .setNeutralButton(R.string.settings_gallery_reset) { _, _ -> GallerySettings.setFolders(ctx, account, space, emptySet()); done() }
-                    .setNegativeButton(R.string.dialog_cancel, null)
+                    .setView(ScrollView(ctx).apply { addView(box) })
+                    .setPositiveButton(R.string.settings_gallery_close, null)
                     .show()
             }
         }

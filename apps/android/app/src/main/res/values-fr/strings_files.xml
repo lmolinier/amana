@@ -53,15 +53,18 @@
     <string name="settings_people_limit">Personnes affichées</string>
     <string name="settings_gallery_title">Galerie</string>
     <string name="settings_gallery_note">Chaque espace a sa galerie. Désactivez-en une, ou choisissez les dossiers qu\'elle montre.</string>
+    <plurals name="settings_gallery_pictures"><item quantity="one">%1$d photo</item><item quantity="other">%1$d photos</item></plurals>
     <string name="settings_gallery_off">Désactivée</string>
     <string name="settings_gallery_all">Tous les dossiers</string>
     <plurals name="settings_gallery_folders"><item quantity="one">%1$d dossier</item><item quantity="other">%1$d dossiers</item></plurals>
-    <string name="settings_gallery_turn_on">Activer la galerie</string>
-    <string name="settings_gallery_turn_off">Désactiver la galerie</string>
-    <string name="settings_gallery_choose">Choisir les dossiers…</string>
+    <string name="settings_gallery_choose">Choisir les dossiers</string>
+    <string name="settings_gallery_root">Racine de l\'espace</string>
+    <string name="settings_gallery_shown">Affiché</string>
+    <string name="settings_gallery_hidden">Masqué</string>
+    <string name="settings_gallery_folders_hint">Touchez un dossier pour l\'afficher dans la galerie ou le masquer.</string>
+    <string name="settings_gallery_close">Terminé</string>
     <string name="settings_gallery_choose_title">Dossiers de %1$s</string>
     <string name="settings_gallery_none">Aucune photo dans cet espace pour l\'instant.</string>
-    <string name="settings_gallery_reset">Tous les dossiers</string>
     <string name="settings_gallery_unreachable">Les espaces n\'ont pas pu être lus.</string>
     <string name="settings_people_mark">Visage dans les photos d\'une personne</string>
     <string name="settings_people_mark_none">Centré seulement</string>

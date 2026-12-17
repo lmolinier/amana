@@ -30,7 +30,7 @@ object GallerySettings {
 
     fun setOn(ctx: Context, account: String, space: String, on: Boolean) = change(ctx, account, space) { if (on) it.remove("off") else it.put("off", true) }
 
-    /** The folders of the space that the gallery shows (with what is inside them); none means all of it. */
+    /** The folders of the space that the gallery shows (only the pictures that are in them, not in their subfolders); none means all of them. */
     fun folders(ctx: Context, account: String, space: String): Set<String> {
         val a = read(ctx, account).optJSONObject(space)?.optJSONArray("folders") ?: return emptySet()
         return (0 until a.length()).map { a.getString(it) }.toSet()
@@ -43,19 +43,16 @@ object GallerySettings {
     /** The spaces that have a gallery, in the node's order. */
     fun on(ctx: Context, account: String, spaces: List<String>) = spaces.filter { isOn(ctx, account, it) }
 
+    /** The folder a picture is in (empty: the top of the space). */
+    fun dirOf(p: Photo) = p.path.substringBeforeLast('/', "")
+
     /** The pictures of the folders the gallery of the space shows. */
     fun shown(ctx: Context, account: String, space: String, photos: List<Photo>): List<Photo> {
         val folders = folders(ctx, account, space)
-        return if (folders.isEmpty()) photos else photos.filter { p -> folders.any { p.path.startsWith("$it/") } }
+        return if (folders.isEmpty()) photos else photos.filter { dirOf(it) in folders }
     }
 
-    /** Every folder that holds a picture or a video, and the folders above it: what can be picked. */
-    fun foldersOf(photos: List<Photo>): List<String> {
-        val all = sortedSetOf<String>()
-        for (p in photos) {
-            var dir = p.path.substringBeforeLast('/', "")
-            while (dir.isNotEmpty()) { all.add(dir); dir = dir.substringBeforeLast('/', "") }
-        }
-        return all.toList()
-    }
+    /** The folders that hold a picture or a video, with what they hold: what can be picked. */
+    fun foldersOf(photos: List<Photo>): List<Pair<String, List<Photo>>> =
+        photos.groupBy { dirOf(it) }.toSortedMap().map { (dir, list) -> dir to list }
 }
