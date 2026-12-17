@@ -362,3 +362,18 @@ fun Context.cardTitle(s: String) = text(s, 17f, display = true).apply { setPaddi
 fun Context.cardNote(s: String) = muted(s, 13f).apply { setPadding(0, 0, 0, dp(8)) }
 /** The space between two settings cards. */
 fun Context.cardGap() = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+
+/** The choices of a view, side by side over the whole width, the one in use filled: a tap picks another. */
+fun Context.segmented(items: List<Pair<String, Boolean>>, onClick: (Int) -> Unit) = LinearLayout(this).apply {
+    background = shape(col(R.color.panel), 20, col(R.color.line))
+    setPadding(dp(3), dp(3), dp(3), dp(3))
+    items.forEachIndexed { i, (label, on) ->
+        addView(text(label, 13f, if (on) R.color.accent_on else R.color.text, weight = if (on) 600 else 400).apply {
+            gravity = android.view.Gravity.CENTER
+            setSingleLine()
+            setPadding(dp(2), dp(8), dp(2), dp(8))
+            background = if (on) shape(col(R.color.accent), 17) else pressable(0, 17)
+            setOnClickListener { onClick(i) }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+    }
+}

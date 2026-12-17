@@ -342,18 +342,17 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         }
         head.addView(title)
         if (!inSelection && album == null && view != "place") {
-            val tabs = mutableListOf(ctx.s(R.string.photos_tab_library) to (view == null), ctx.s(R.string.photos_tab_albums) to (view == "albums"), ctx.s(R.string.photos_tab_places) to (view == "places"), ctx.s(R.string.photos_tab_people) to (view == "people"))
-            val row = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
-            row.addView(ctx.chips(tabs) { i -> clearSearch(); view = when (i) { 0 -> null; 1 -> "albums"; 2 -> "places"; else -> "people" }; draw() }, LinearLayout.LayoutParams(0, -2, 1f))
+            val tabs = listOf(ctx.s(R.string.photos_tab_library) to (view == null), ctx.s(R.string.photos_tab_albums) to (view == "albums"), ctx.s(R.string.photos_tab_places) to (view == "places"), ctx.s(R.string.photos_tab_people) to (view == "people"))
             if (loaded) {
                 val count = if (view == "albums") ctx.resources.getQuantityString(R.plurals.photos_album_count, albums.size, albums.size)
                     else if (view == "people") ctx.resources.getQuantityString(R.plurals.photos_people_count, people?.size ?: 0, people?.size ?: 0)
                     else if (view == "places") ctx.resources.getQuantityString(R.plurals.photos_count, spots?.size ?: 0, spots?.size ?: 0)
                     else ctx.resources.getQuantityString(R.plurals.photos_count, shownList.size, shownList.size)
-                // Under the tabs: next to them it would push the last tab out of the screen.
-                head.addView(ctx.muted(if (refreshing) "$count · ${ctx.s(R.string.photos_updating)}" else count, 13f).apply { setPadding(ctx.dp(2), ctx.dp(8), 0, 0) })
+                // On the title's line, on its right: the tabs below take the whole width.
+                title.addView(ctx.muted(if (refreshing) "$count · ${ctx.s(R.string.photos_updating)}" else count, 13f), 1, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = ctx.dp(4) })
             }
-            head.addView(row, 1, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
+            head.addView(ctx.segmented(tabs) { i -> clearSearch(); view = when (i) { 0 -> null; 1 -> "albums"; 2 -> "places"; else -> "people" }; draw() },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
         } else if (loaded && !inSelection) {
             head.addView(ctx.muted(ctx.resources.getQuantityString(R.plurals.photos_count, shownList.size, shownList.size), 13f).apply { setPadding(0, ctx.dp(8), 0, 0) })
         }
