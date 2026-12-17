@@ -101,7 +101,8 @@ class FilesScreen(act: MainActivity) : Screen(act) {
         title.addView(ctx.heading(ctx.s(R.string.tab_files)), LinearLayout.LayoutParams(0, -2, 1f))
         if (space != null) title.addView(ctx.iconButton(R.drawable.ic_plus, R.color.accent) { addMenu() })
         head.addView(title)
-        if (space != null) head.addView(breadcrumb(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
+        // At the top of the space there is nothing to go back to: the path shows from the first folder on.
+        if (space != null && path.isNotEmpty()) head.addView(breadcrumb(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
         column.addView(head)
 
         when {
