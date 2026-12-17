@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.view.Window
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 
 /** The round mark of an account: its first letter, in the brand's colour. */
 fun MainActivity.avatar(name: String, size: Int = 34): View = FrameLayout(this).apply {
@@ -37,6 +38,7 @@ fun MainActivity.avatarWithLink(name: String, size: Int, state: NodeLink.State):
 class AccountSheet(private val act: MainActivity) {
     private lateinit var dialog: Dialog
     private lateinit var sheet: LinearLayout
+    private val settings = AccountSettings(act)
 
     private val changed: () -> Unit = { act.runOnUiThread { if (dialog.isShowing) render() } }
 
@@ -50,8 +52,10 @@ class AccountSheet(private val act: MainActivity) {
         render()
         // The card follows the link and the backup while the sheet is open.
         NodeLink.listen(changed); SyncProgress.listen(changed)
-        dialog.setOnDismissListener { NodeLink.unlisten(changed); SyncProgress.unlisten(changed) }
-        dialog.setContentView(sheet)
+        settings.start()
+        // The tab below reads again what the galleries show, if it was changed here.
+        dialog.setOnDismissListener { NodeLink.unlisten(changed); SyncProgress.unlisten(changed); settings.stop(); act.refresh() }
+        dialog.setContentView(ScrollView(act).apply { addView(sheet) })
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM)
@@ -75,7 +79,6 @@ class AccountSheet(private val act: MainActivity) {
         sheet.addView(divider())
         sheet.addView(row(icon(R.drawable.ic_plus), act.s(R.string.account_add), null, null) { dialog.dismiss(); act.showLogin(false) })
         Accounts.active(act)?.let { a ->
-            sheet.addView(row(icon(R.drawable.ic_settings), act.s(R.string.account_settings), null, null) { dialog.dismiss(); AccountSettings(act).show() })
             sheet.addView(row(icon(R.drawable.ic_close), act.s(R.string.account_log_out_of, a.name), null, null) { dialog.dismiss(); act.logout(a) })
         }
     }
@@ -114,6 +117,8 @@ class AccountSheet(private val act: MainActivity) {
             })
         }
         box.addView(backupBlock(a))
+        (settings.blocks.parent as? ViewGroup)?.removeView(settings.blocks)
+        box.addView(settings.blocks)
         box.contentDescription = act.s(R.string.account_chip_description, a.name) + ". " + link.detail
         return box
     }
