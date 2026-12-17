@@ -69,12 +69,12 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     /** The search field: it lives outside the head, which is made again at each change, so that it keeps what is typed and the keyboard. */
     private val searchField = ctx.field(ctx.s(R.string.photos_search_hint)).apply {
         imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-        setPadding(ctx.dp(40), ctx.dp(8), ctx.dp(40), ctx.dp(8)); setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER_VERTICAL; setPadding(ctx.dp(40), 0, ctx.dp(40), 0); setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END
         background = ctx.shape(ctx.col(R.color.panel), 24, ctx.col(R.color.line))
     }
     private val searchBox = FrameLayout(ctx).apply {
         visibility = View.GONE
-        addView(searchField, FrameLayout.LayoutParams(-1, -2))
+        addView(searchField, FrameLayout.LayoutParams(-1, -1))
         addView(ctx.icon(R.drawable.ic_search, R.color.muted).apply { layoutParams = FrameLayout.LayoutParams(ctx.dp(20), ctx.dp(20), Gravity.CENTER_VERTICAL or Gravity.START).apply { leftMargin = ctx.dp(14) } })
     }
     /** Empties the field; once it is empty, folds the search back into the banner. */
@@ -110,9 +110,9 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         setPadding(ctx.dp(20), ctx.dp(8), ctx.dp(20), ctx.dp(6))
         visibility = View.GONE
         layoutTransition = android.animation.LayoutTransition().apply { enableTransitionType(android.animation.LayoutTransition.CHANGING) }
-        addView(tabsBar, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(tabsBar, LinearLayout.LayoutParams(0, ctx.dp(42), 1f))
         addView(loupe, LinearLayout.LayoutParams(ctx.dp(48), ctx.dp(42)).apply { leftMargin = ctx.dp(8) })
-        addView(searchBox, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = ctx.dp(8) })
+        addView(searchBox, LinearLayout.LayoutParams(0, ctx.dp(42), 1f).apply { leftMargin = ctx.dp(8) })
     }
     /** The words last searched, the hashes of what they found, and what is waiting to be sent. */
     private var searched = ""
@@ -374,7 +374,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     private fun showBanner(canSearch: Boolean, shown: Boolean) {
         banner.visibility = if (shown) View.VISIBLE else View.GONE
         val open = canSearch && searchOpen
-        tabsBar.layoutParams = LinearLayout.LayoutParams(if (open) -2 else 0, -2, if (open) 0f else 1f)
+        tabsBar.layoutParams = LinearLayout.LayoutParams(if (open) -2 else 0, ctx.dp(42), if (open) 0f else 1f)
         tabButtons.forEachIndexed { i, b ->
             b.layoutParams = LinearLayout.LayoutParams(if (open) ctx.dp(38) else 0, ctx.dp(36), if (open) 0f else 1f)
             val on = !open && view == tabViews[i]
