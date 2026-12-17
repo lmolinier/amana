@@ -75,6 +75,7 @@ class AccountSheet(private val act: MainActivity) {
         sheet.addView(divider())
         sheet.addView(row(icon(R.drawable.ic_plus), act.s(R.string.account_add), null, null) { dialog.dismiss(); act.showLogin(false) })
         Accounts.active(act)?.let { a ->
+            sheet.addView(row(icon(R.drawable.ic_settings), act.s(R.string.account_settings), null, null) { dialog.dismiss(); AccountSettings(act).show() })
             sheet.addView(row(icon(R.drawable.ic_close), act.s(R.string.account_log_out_of, a.name), null, null) { dialog.dismiss(); act.logout(a) })
         }
     }

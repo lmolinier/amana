@@ -356,3 +356,9 @@ class FaceImageView(ctx: Context) : android.widget.ImageView(ctx) {
         imageMatrix = android.graphics.Matrix().apply { setScale(scale, scale); postTranslate(tx, ty) }
     }
 }
+
+/** The title of a settings card, and the line under it that says what it is for. */
+fun Context.cardTitle(s: String) = text(s, 17f, display = true).apply { setPadding(0, 0, 0, dp(6)) }
+fun Context.cardNote(s: String) = muted(s, 13f).apply { setPadding(0, 0, 0, dp(8)) }
+/** The space between two settings cards. */
+fun Context.cardGap() = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }

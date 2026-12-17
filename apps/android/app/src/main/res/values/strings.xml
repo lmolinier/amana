@@ -78,12 +78,6 @@
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
-    <string name="settings_accounts">Accounts</string>
-    <string name="settings_accounts_note">Each account has its own photo backup, which goes on in the background. The one in use is the one the tabs show.</string>
-    <string name="settings_account_in_use">In use · %1$s</string>
-    <string name="settings_backup_on">photo backup on</string>
-    <string name="settings_backup_off">photo backup off</string>
-    <string name="settings_log_out">Log out</string>
     <string name="settings_files_title">Files app</string>
     <string name="settings_files_note">Your spaces also appear as a folder in the system file picker, for any app.</string>
     <string name="settings_files_open">Open Amana in Files</string>
@@ -148,6 +142,6 @@
     <string name="sheet_backup_running">Backing up</string>
     <string name="settings_account_section">Account %1$s</string>
     <string name="settings_account_section_note">What belongs to the account in use: its galleries, the node\u2019s work and this phone\u2019s key for it.</string>
-    <string name="settings_phone_section">This phone</string>
-    <string name="settings_phone_section_note">The app itself, the same whichever account is in use: local copies, caches, files and security.</string>
+    <string name="settings_note">The app itself, the same whichever account is in use: local copies, caches, files and security. The accounts, and what belongs to each, are in the menu at the top right.</string>
+    <string name="account_settings">Settings of the account</string>
 </resources>

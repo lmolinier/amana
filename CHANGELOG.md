@@ -4,7 +4,7 @@
 
 #### Changed
 
-- Android: the settings are split in two: **the account in use** (its galleries, the node's work, this phone's key for it) and **this phone** (local copies, caches, Files app, security), which is the same whichever account is in use. The "Advanced" heading is gone.
+- Android: the settings are split: what belongs to **the account in use** (its galleries, the node's work, this phone's key for it) is in its own page, opened by "Account settings" in the account menu at the top right (no second list of accounts in Settings), and the **Settings** tab keeps what is the phone's own and the same whichever account is in use (local copies, caches, Files app, security). The "Advanced" heading is gone.
 
 ## 0.11.1 — 2026-12-17
 

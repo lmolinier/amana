@@ -179,6 +179,9 @@ class MainActivity : ComponentActivity() {
 
     private fun loggedOut() { toast(s(R.string.logout_done)); accountChanged() }
 
+    /** The tab on screen reads again what it shows (after a setting it depends on was changed). */
+    fun refresh() = show(vm.tab)
+
     fun show(i: Int) {
         // Nothing to show without an account: the phone has to log in first.
         if (Accounts.list(this).isEmpty()) { showLogin(true); return }

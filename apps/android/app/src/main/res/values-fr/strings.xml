@@ -67,12 +67,6 @@
 
     <!-- Réglages -->
     <string name="settings_title">Réglages</string>
-    <string name="settings_accounts">Comptes</string>
-    <string name="settings_accounts_note">Chaque compte a sa propre sauvegarde de photos, qui continue en arrière-plan. Le compte en cours est celui que montrent les onglets.</string>
-    <string name="settings_account_in_use">En cours · %1$s</string>
-    <string name="settings_backup_on">sauvegarde des photos activée</string>
-    <string name="settings_backup_off">sauvegarde des photos désactivée</string>
-    <string name="settings_log_out">Se déconnecter</string>
     <string name="settings_files_title">Application Fichiers</string>
     <string name="settings_files_note">Vos espaces apparaissent aussi comme un dossier dans le sélecteur de fichiers du système, pour toute application.</string>
     <string name="settings_files_open">Ouvrir Amana dans Fichiers</string>
@@ -137,6 +131,6 @@
     <string name="sheet_backup_running">Sauvegarde en cours</string>
     <string name="settings_account_section">Compte %1$s</string>
     <string name="settings_account_section_note">Ce qui dépend du compte en cours : ses galeries, le travail du nœud et la clé de ce téléphone pour lui.</string>
-    <string name="settings_phone_section">Ce téléphone</string>
-    <string name="settings_phone_section_note">L’application elle-même, la même quel que soit le compte : copies locales, caches, fichiers et sécurité.</string>
+    <string name="settings_note">L’application elle-même, la même quel que soit le compte : copies locales, caches, fichiers et sécurité. Les comptes, et ce qui dépend de chacun, sont dans le menu en haut à droite.</string>
+    <string name="account_settings">Réglages du compte</string>
 </resources>
