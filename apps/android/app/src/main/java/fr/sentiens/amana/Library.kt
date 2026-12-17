@@ -37,6 +37,9 @@ fun isPicture(name: String) = name.substringAfterLast('.', "").lowercase() in PI
 
 fun isReserved(path: String) = path.substringBefore('/') in setOf(THUMBNAILS, ".sheets", ".index", ALBUMS)
 
+/** What the gallery lists: the pictures and the videos (shown with the picture the node made of them). */
+fun isGalleryMedia(name: String) = isPicture(name) || name.substringAfterLast('.', "").lowercase() in VIDEO_EXTENSIONS
+
 private val BACKUP_MONTH = Regex("(?:^|/)(\\d{4})/(\\d{2})/")
 
 /** The extensions of the videos the node makes thumbnails of (its own list is in `media.rs`). */
@@ -113,7 +116,7 @@ object Library {
     fun photos(c: AmanaClient, space: String): List<Photo> {
         val taken = takenDates(c, space)
         return c.pictures(space)
-            .filter { isPicture(it.path) && !isReserved(it.path) }
+            .filter { isGalleryMedia(it.path) && !isReserved(it.path) }
             .map { Photo(it.path, it.size.toLong(), it.modified.toLong(), it.contentHash, taken[it.contentHash.filter { ch -> ch.isLetterOrDigit() }] ?: 0) }
             .sortedWith(compareByDescending<Photo> { it.month }.thenByDescending { it.taken }.thenByDescending { it.path })
     }
