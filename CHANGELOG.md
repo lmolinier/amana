@@ -4,7 +4,7 @@
 
 #### Changed
 
-- Android: **the gallery's header is more compact**: the count sits on the title's line, and the four views (Library, Albums, Places, People) are one segmented control over the full width instead of chips.
+- Android: **the gallery's header is more compact**: the count sits on the title's line, and the four views (Library, Albums, Places, People) are one segmented control over the full width instead of chips. **Search is the banner's last choice**: a magnifying glass that opens the text field under it (and the keyboard), and closes it.
 - Android: **the space is chosen in the account menu**, under the name of the account: one space at a time for the whole app, kept for each account. Files and the gallery show only that space, so the space chips of their tabs are gone, and so is the space name above the file list (the path starts at the first folder). If the gallery of the chosen space is switched off, the Gallery tab says so.
 - Android: the settings are split. The account's card in the account menu (top right) shows three tiles of one look on one line: the **node** (how it is reached, then its latency as a number and a bar), the **photo backup** (lit or crossed out, it opens the Backup tab) and the **configuration**, which opens the account's own page (its galleries, the node's work, this phone's key for it). There is no second list of accounts in Settings. The **Settings** tab keeps what is the phone's own and the same whichever account is in use (local copies, caches, Files app, security). The "Advanced" heading is gone.
 

@@ -363,8 +363,15 @@ fun Context.cardNote(s: String) = muted(s, 13f).apply { setPadding(0, 0, 0, dp(8
 /** The space between two settings cards. */
 fun Context.cardGap() = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
 
-/** The choices of a view, side by side over the whole width, the one in use filled: a tap picks another. */
-fun Context.segmented(items: List<Pair<String, Boolean>>, onClick: (Int) -> Unit) = LinearLayout(this).apply {
+/**
+ * The choices of a view, side by side over the whole width, the one in use filled: a tap picks
+ * another. It can end with a pictogram that switches something on or off ([onTrailing]).
+ */
+fun Context.segmented(
+    items: List<Pair<String, Boolean>>,
+    trailing: Int? = null, trailingOn: Boolean = false, onTrailing: () -> Unit = {},
+    onClick: (Int) -> Unit,
+) = LinearLayout(this).apply {
     background = shape(col(R.color.panel), 20, col(R.color.line))
     setPadding(dp(3), dp(3), dp(3), dp(3))
     items.forEachIndexed { i, (label, on) ->
@@ -376,4 +383,9 @@ fun Context.segmented(items: List<Pair<String, Boolean>>, onClick: (Int) -> Unit
             setOnClickListener { onClick(i) }
         }, LinearLayout.LayoutParams(0, -2, 1f))
     }
+    if (trailing != null) addView(FrameLayout(context).apply {
+        background = if (trailingOn) shape(col(R.color.accent), 17) else pressable(0, 17)
+        addView(icon(trailing, if (trailingOn) R.color.accent_on else R.color.text, 18).apply { layoutParams = FrameLayout.LayoutParams(dp(18), dp(18), android.view.Gravity.CENTER) })
+        setOnClickListener { onTrailing() }
+    }, LinearLayout.LayoutParams(dp(46), dp(34)))
 }
