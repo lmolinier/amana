@@ -34,14 +34,12 @@ object FileListings {
     }
 
     /** The names of the spaces, and the one the browser showed last. */
-    fun readSpaces(ctx: Context, account: String): Pair<List<String>, String?>? = runCatching {
-        val o = JSONObject(File(dir(ctx, account), "spaces.json").readText())
-        val names = o.getJSONArray("spaces").let { a -> (0 until a.length()).map { a.getString(it) } }
-        names to o.optString("last").takeIf { it.isNotEmpty() }
+    fun readSpaces(ctx: Context, account: String): List<String>? = runCatching {
+        JSONObject(File(dir(ctx, account), "spaces.json").readText()).getJSONArray("spaces").let { a -> (0 until a.length()).map { a.getString(it) } }
     }.getOrNull()
 
-    fun writeSpaces(ctx: Context, account: String, spaces: List<String>, last: String?) {
-        runCatching { put(File(dir(ctx, account), "spaces.json"), JSONObject().put("spaces", JSONArray(spaces)).put("last", last ?: "")) }
+    fun writeSpaces(ctx: Context, account: String, spaces: List<String>) {
+        runCatching { put(File(dir(ctx, account), "spaces.json"), JSONObject().put("spaces", JSONArray(spaces))) }
     }
 
     private fun put(f: File, o: JSONObject) {

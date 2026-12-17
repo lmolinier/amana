@@ -216,4 +216,7 @@
     <string name="jobs_index_detail">%1$d / %2$d · %3$d avec une information</string>
     <string name="jobs_index_off">Désactivé</string>
     <string name="jobs_resume_all">Tout reprendre</string>
+    <string name="photos_gallery_off_title">La galerie est désactivée</string>
+    <string name="photos_gallery_off_hint">La galerie de l’espace %1$s est désactivée. Activez-la dans la configuration du compte, ou choisissez un autre espace dans le menu du compte.</string>
+    <string name="account_space">Espace</string>
 </resources>

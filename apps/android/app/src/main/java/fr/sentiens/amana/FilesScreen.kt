@@ -55,8 +55,8 @@ class FilesScreen(act: MainActivity) : Screen(act) {
         loading = true
         val account = Accounts.activeId(ctx)
         // The last listing is shown at once; the node's answer replaces it when it comes.
-        if (spaces.isEmpty()) FileListings.readSpaces(ctx, account)?.let { (names, last) ->
-            spaces = names; spacesFromPhone = true; if (space == null) space = last?.takeIf { it in names } ?: names.firstOrNull()
+        if (spaces.isEmpty()) FileListings.readSpaces(ctx, account)?.let { names ->
+            spaces = names; spacesFromPhone = true; if (space == null) space = CurrentSpace.get(ctx, account)?.takeIf { it in names } ?: names.firstOrNull()
         }
         val shown = space
         if (shown != null && listed != (shown to path)) {
@@ -64,7 +64,7 @@ class FilesScreen(act: MainActivity) : Screen(act) {
                 raw = it.filter { e -> !(path.isEmpty() && isReserved(e.name)) }; entries = sorted(raw); fromPhone = true; listed = shown to path
             }
         }
-        val wanted = space
+        val wanted = space ?: CurrentSpace.get(ctx, account)
         val where = path
         val mine = ++generation
         Node.async(ctx, { c ->
@@ -80,7 +80,7 @@ class FilesScreen(act: MainActivity) : Screen(act) {
                 entries = sorted(raw)
                 fromPhone = false; spacesFromPhone = false
                 listed = use to path
-                if (use != null) { FileListings.write(ctx, account, use, where, list); FileListings.writeSpaces(ctx, account, all, use) }
+                if (use != null) { FileListings.write(ctx, account, use, where, list); FileListings.writeSpaces(ctx, account, all); CurrentSpace.set(ctx, account, use) }
                 learnPictures()
             }.onFailure {
                 // The node does not answer: what the phone kept stays on screen, the link says why.
@@ -101,10 +101,6 @@ class FilesScreen(act: MainActivity) : Screen(act) {
         title.addView(ctx.heading(ctx.s(R.string.tab_files)), LinearLayout.LayoutParams(0, -2, 1f))
         if (space != null) title.addView(ctx.iconButton(R.drawable.ic_plus, R.color.accent) { addMenu() })
         head.addView(title)
-        if (spaces.size > 1) {
-            head.addView(ctx.chips(spaces.map { it to (it == space) }) { i -> space = spaces[i]; path = ""; load() },
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
-        }
         if (space != null) head.addView(breadcrumb(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
         column.addView(head)
 
@@ -288,7 +284,7 @@ class FilesScreen(act: MainActivity) : Screen(act) {
 
     private fun newSpace() = ctx.askText(ctx.s(R.string.files_menu_new_space), "", ctx.s(R.string.files_create)) { name ->
         Node.async(ctx, { it.createSpace(name) }) { r ->
-            r.onSuccess { space = name; path = ""; load(true) }.onFailure { ctx.toast(Node.message(it)) }
+            r.onSuccess { space = name; path = ""; CurrentSpace.set(ctx, Accounts.activeId(ctx), name); load(true) }.onFailure { ctx.toast(Node.message(it)) }
         }
     }
 

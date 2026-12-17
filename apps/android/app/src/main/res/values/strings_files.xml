@@ -211,4 +211,7 @@
     <string name="jobs_index_detail">%1$d / %2$d · %3$d with something to say</string>
     <string name="jobs_index_off">Off</string>
     <string name="jobs_resume_all">Resume all</string>
+    <string name="photos_gallery_off_title">The gallery is off</string>
+    <string name="photos_gallery_off_hint">The gallery of the space %1$s is turned off. Turn it on in the account\u2019s settings, or choose another space in the account menu.</string>
+    <string name="account_space">Space</string>
 </resources>

@@ -38,6 +38,9 @@ class AccountSheet(private val act: MainActivity) {
     private lateinit var dialog: Dialog
     private lateinit var sheet: LinearLayout
 
+    /** The spaces of the account in use: those kept on the phone, then the node's. */
+    private var spaces: List<String> = emptyList()
+
     private val changed: () -> Unit = { act.runOnUiThread { if (dialog.isShowing) render() } }
 
     fun show() {
@@ -47,7 +50,9 @@ class AccountSheet(private val act: MainActivity) {
             setPadding(act.dp(8), act.dp(14), act.dp(8), act.dp(20))
             background = act.shape(act.col(R.color.panel), 24)
         }
+        spaces = Accounts.activeId(act).let { id -> FileListings.readSpaces(act, id) ?: emptyList() }
         render()
+        askSpaces()
         // The card follows the link and the backup while the sheet is open.
         NodeLink.listen(changed); SyncProgress.listen(changed)
         dialog.setOnDismissListener { NodeLink.unlisten(changed); SyncProgress.unlisten(changed) }
@@ -58,6 +63,16 @@ class AccountSheet(private val act: MainActivity) {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         dialog.show()
+    }
+
+    private fun askSpaces() {
+        val account = Accounts.activeId(act)
+        Node.async(act, { c -> c.spaces().map { it.name } }) { r ->
+            r.onSuccess { names ->
+                FileListings.writeSpaces(act, account, names)
+                if (names != spaces) { spaces = names; if (dialog.isShowing) render() }
+            }
+        }
     }
 
     private fun render() {
@@ -103,6 +118,13 @@ class AccountSheet(private val act: MainActivity) {
                 }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(12) })
         })
+        if (spaces.isNotEmpty()) {
+            val now = CurrentSpace.get(act, a.id)?.takeIf { it in spaces } ?: spaces.first()
+            box.addView(act.muted(act.s(R.string.account_space), 11f).apply { setPadding(act.dp(2), act.dp(12), 0, act.dp(4)) })
+            box.addView(act.chips(spaces.map { it to (it == now) }) { i ->
+                if (spaces[i] != now) { CurrentSpace.set(act, a.id, spaces[i]); dialog.dismiss(); act.spaceChanged() }
+            })
+        }
         // The node, the backup and the configuration: three tiles of one look, on one line.
         box.addView(LinearLayout(act).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = act.dp(10) }

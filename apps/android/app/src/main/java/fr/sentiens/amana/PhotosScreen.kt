@@ -34,8 +34,9 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     }
 
     private val ctx = act
-    private var spaces: List<String> = emptyList()
     private var space: String? = null
+    /** The gallery of the space is switched off (in the account's configuration): there is nothing to show. */
+    private var galleryOff = false
     private var photos: List<Photo> = emptyList()
         set(value) { field = value; byHashCache = null }
     private var byHashCache: Map<String, Photo>? = null
@@ -185,7 +186,6 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         if (seenSettings != GallerySettings.version) {
             seenSettings = GallerySettings.version
             // A space may have been switched off, or its folders changed: start again from the node's list.
-            if (space != null && !GallerySettings.isOn(ctx, Accounts.activeId(ctx), space!!)) space = null
             loaded = false; photos = emptyList(); albums = emptyList(); spots = null; people = null; view = null
             load(true)
         } else load()
@@ -248,7 +248,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         if (Config.loadTicket(ctx) == null) { draw(); return }
         if (!force && loaded && System.currentTimeMillis() - lastRefresh < 30_000) { draw(); return }
         val account = Accounts.activeId(ctx)
-        val wanted = space ?: Library.lastSpace(ctx, account) ?: PhotoSettings(ctx).space
+        val wanted = space ?: CurrentSpace.get(ctx, account) ?: PhotoSettings(ctx).space
         val wantedOn = GallerySettings.isOn(ctx, account, wanted)
         val mine = ++generation
         if (force) Thumbs.forget(wanted)
@@ -257,7 +257,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             val cachedAlbums = Library.cachedAlbums(ctx, account, wanted)
             if (cached != null) ctx.runOnUiThread {
                 if (mine == generation && !loaded) {
-                    space = wanted; spaces = listOf(wanted); photos = GallerySettings.shown(ctx, account, wanted, cached); albums = cachedAlbums ?: emptyList(); loaded = true
+                    space = wanted; photos = GallerySettings.shown(ctx, account, wanted, cached); albums = cachedAlbums ?: emptyList(); loaded = true
                     Thumbs.preloadAll(ctx, wanted, cached.map { it.stem })
                     draw()
                 }
@@ -266,28 +266,30 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         refreshing = true
         val seenSeq = if (force) null else knownSeq?.takeIf { loaded && space == wanted }
         Node.async(ctx, { c ->
-            val all = GallerySettings.on(ctx, account, c.spaces().map { it.name })
+            val all = c.spaces().map { it.name }
             val use = wanted.takeIf { it in all } ?: all.firstOrNull()
+            if (use != null && !GallerySettings.isOn(ctx, account, use)) return@async Fetched(use, null, emptyList(), off = true)
             // The list is read again only if the space has a newer version than the one it was read
             // at: asking costs one small answer, the list tens of thousands of rows (and a rewrite
             // of the copy kept on the phone).
             val seq = use?.let { c.latestSeq(it) }
-            if (seenSeq != null && seq == seenSeq) return@async Fetched(all, use, seq, null)
+            if (seenSeq != null && seq == seenSeq) return@async Fetched(use, seq, null)
             val pics = if (use != null) Library.photos(c, use) else emptyList()
-            if (use != null) { Library.storePhotos(ctx, account, use, pics); Library.rememberSpace(ctx, account, use) }
-            Fetched(all, use, seq, pics)
+            if (use != null) { Library.storePhotos(ctx, account, use, pics) }
+            Fetched(use, seq, pics)
         }) { r ->
             if (mine != generation) return@async
             refreshing = false
-            r.onSuccess { (all, use, seq, fetched) ->
-                spaces = all; space = use; error = null; loaded = true; lastRefresh = System.currentTimeMillis()
+            r.onSuccess { (use, seq, fetched, off) ->
+                if (use != null) CurrentSpace.set(ctx, account, use)
+                galleryOff = off; space = use; error = null; loaded = true; lastRefresh = System.currentTimeMillis()
                 if (fetched != null) {
                     val shown = if (use != null) GallerySettings.shown(ctx, account, use, fetched) else fetched
                     photos = shown; knownSeq = seq
                     selected.retainAll(shown.map { it.hash }.toSet())
                     if (use != null) { Thumbs.prefetch(ctx, use, shown.take(96).map { it.stem }); Thumbs.preloadAll(ctx, use, shown.map { it.stem }) }
                 }
-                loadAlbums(mine, account, use)
+                if (off) albums = emptyList() else loadAlbums(mine, account, use)
             }.onFailure { if (!loaded) error = Node.message(it) else ctx.toast(Node.message(it)) }
             draw()
         }
@@ -295,7 +297,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     }
 
     /** What one visit to the node found: `pictures` is null when the space has not changed since it was last read. */
-    private data class Fetched(val spaces: List<String>, val space: String?, val seq: ULong?, val pictures: List<Photo>?)
+    private data class Fetched(val space: String?, val seq: ULong?, val pictures: List<Photo>?, val off: Boolean = false)
 
     /** The number of the version of the space the pictures on screen were read at. */
     private var knownSeq: ULong? = null
@@ -352,8 +354,6 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 head.addView(ctx.muted(if (refreshing) "$count · ${ctx.s(R.string.photos_updating)}" else count, 13f).apply { setPadding(ctx.dp(2), ctx.dp(8), 0, 0) })
             }
             head.addView(row, 1, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
-            if (spaces.size > 1) head.addView(ctx.chips(spaces.map { it to (it == space) }) { i -> clearSearch(); space = spaces[i]; view = null; loaded = false; photos = emptyList(); albums = emptyList(); spots = null; people = null; load(true) },
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
         } else if (loaded && !inSelection) {
             head.addView(ctx.muted(ctx.resources.getQuantityString(R.plurals.photos_count, shownList.size, shownList.size), 13f).apply { setPadding(0, ctx.dp(8), 0, 0) })
         }
@@ -368,6 +368,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 ctx.pill(ctx.s(R.string.photos_open_settings), true) { act.show(MainActivity.SETTINGS) }))
             error != null -> message(ctx.empty(R.drawable.ic_info, ctx.s(R.string.photos_unreachable_title), error!!, ctx.pill(ctx.s(R.string.photos_try_again), true) { error = null; load(true) }))
             !loaded -> { body.removeAllViews(); body.addView(ctx.loadingView(), FrameLayout.LayoutParams(-1, -1)) }
+            galleryOff -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_gallery_off_title), ctx.s(R.string.photos_gallery_off_hint, space ?: "")))
             space == null -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_space_title), ctx.s(R.string.photos_no_space_hint)))
             view == "albums" && albums.isEmpty() -> message(ctx.empty(R.drawable.ic_album, ctx.s(R.string.photos_no_album_title), ctx.s(R.string.photos_no_album_hint),
                 ctx.pill(ctx.s(R.string.photos_new_album), true) { newAlbum() }))

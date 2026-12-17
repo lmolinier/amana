@@ -265,19 +265,12 @@ object Library {
         val tmp = File(f.path + ".tmp"); tmp.writeText(rows.toString()); tmp.renameTo(f)
     }
 
-    /** The space the gallery showed last, for the account: it opens on that one. */
-    fun lastSpace(ctx: Context, account: String): String? =
-        ctx.getSharedPreferences("gallery-$account", Context.MODE_PRIVATE).getString("space", null)
-
-    fun rememberSpace(ctx: Context, account: String, space: String) =
-        ctx.getSharedPreferences("gallery-$account", Context.MODE_PRIVATE).edit().putString("space", space).apply()
-
     /** The account left the phone: what its gallery kept goes too. */
     fun forget(ctx: Context, account: String) {
         File(ctx.filesDir, "gallery/$account").deleteRecursively()
         Thumbs.forgetAccount(ctx, account)
         LocalCopies.forget(ctx, account)
-        ctx.getSharedPreferences("gallery-$account", Context.MODE_PRIVATE).edit().clear().apply()
+        CurrentSpace.forget(ctx, account)
     }
 
     private fun parse(ctx: Context, id: String, bytes: ByteArray): Album {

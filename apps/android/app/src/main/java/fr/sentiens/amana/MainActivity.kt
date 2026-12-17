@@ -152,6 +152,13 @@ class MainActivity : ComponentActivity() {
     fun accountChanged() {
         Node.reset()
         NodeLink.reset(this)
+        rebuildScreens()
+    }
+
+    /** Another space was chosen for the account: every screen starts again on it. */
+    fun spaceChanged() = rebuildScreens()
+
+    private fun rebuildScreens() {
         val tab = current.coerceAtLeast(0)
         screens.forEach { it.onHide() }
         screens = buildScreens()
