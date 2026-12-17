@@ -73,6 +73,7 @@ class VideoStream(ctx: Context, private val source: SpaceSource, private val onF
     private val tick = object : Runnable {
         override fun run() {
             if (released) return
+            clearOfSystemBars()
             if (ready && !dragging) { seek.progress = player.currentPosition; position.text = clockText(player.currentPosition) }
             playButton.setImageResource(if (ready && player.isPlaying) R.drawable.ic_pause else R.drawable.ic_play)
             postDelayed(this, TICK_MS)
@@ -147,6 +148,13 @@ class VideoStream(ctx: Context, private val source: SpaceSource, private val onF
         if (w <= 0 || h <= 0 || width == 0 || height == 0) return
         val scale = minOf(width.toFloat() / w, height.toFloat() / h)
         surface.layoutParams = LayoutParams((w * scale).toInt(), (h * scale).toInt(), Gravity.CENTER)
+    }
+
+    /** The controls stay above the system's navigation bar, which is back when the full screen ends. */
+    @Suppress("DEPRECATION")
+    private fun clearOfSystemBars() {
+        val below = rootWindowInsets?.systemWindowInsetBottom ?: 0
+        bar.setPadding(context.dp(8), context.dp(4), context.dp(8), context.dp(4) + below)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
