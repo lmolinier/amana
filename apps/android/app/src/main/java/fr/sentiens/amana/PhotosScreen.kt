@@ -69,17 +69,50 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     /** The search field: it lives outside the head, which is made again at each change, so that it keeps what is typed and the keyboard. */
     private val searchField = ctx.field(ctx.s(R.string.photos_search_hint)).apply {
         imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-        setPadding(ctx.dp(44), ctx.dp(11), ctx.dp(44), ctx.dp(11))
+        setPadding(ctx.dp(40), ctx.dp(8), ctx.dp(40), ctx.dp(8)); setSingleLine(); ellipsize = android.text.TextUtils.TruncateAt.END
         background = ctx.shape(ctx.col(R.color.panel), 24, ctx.col(R.color.line))
     }
     private val searchBox = FrameLayout(ctx).apply {
-        setPadding(ctx.dp(20), ctx.dp(2), ctx.dp(20), ctx.dp(6))
+        visibility = View.GONE
         addView(searchField, FrameLayout.LayoutParams(-1, -2))
         addView(ctx.icon(R.drawable.ic_search, R.color.muted).apply { layoutParams = FrameLayout.LayoutParams(ctx.dp(20), ctx.dp(20), Gravity.CENTER_VERTICAL or Gravity.START).apply { leftMargin = ctx.dp(14) } })
     }
-    private val searchClear = ctx.iconButton(R.drawable.ic_close) { searchField.setText("") }.apply {
-        layoutParams = FrameLayout.LayoutParams(ctx.dp(44), ctx.dp(44), Gravity.CENTER_VERTICAL or Gravity.END)
+    /** Empties the field; once it is empty, folds the search back into the banner. */
+    private val searchClear = ctx.iconButton(R.drawable.ic_close) { if (searchField.text.isEmpty()) closeSearch() else searchField.setText("") }.apply {
+        layoutParams = FrameLayout.LayoutParams(ctx.dp(40), ctx.dp(40), Gravity.CENTER_VERTICAL or Gravity.END)
+    }
+
+    /** The banner, on one line: the four views as pictograms, and the search, which opens to the left over them. */
+    private val tabViews = listOf<String?>(null, "albums", "places", "people")
+    private val tabButtons: List<FrameLayout> = listOf(
+        R.drawable.ic_image to R.string.photos_tab_library, R.drawable.ic_album to R.string.photos_tab_albums,
+        R.drawable.ic_pin to R.string.photos_tab_places, R.drawable.ic_people to R.string.photos_tab_people,
+    ).mapIndexed { i, (icon, name) ->
+        FrameLayout(ctx).apply {
+            contentDescription = ctx.s(name)
+            addView(ctx.icon(icon, R.color.text, 20).apply { layoutParams = FrameLayout.LayoutParams(ctx.dp(20), ctx.dp(20), Gravity.CENTER) })
+            setOnClickListener { clearSearch(); searchOpen = false; view = tabViews[i]; draw() }
+        }
+    }
+    private val tabsBar = LinearLayout(ctx).apply {
+        background = ctx.shape(ctx.col(R.color.panel), 22, ctx.col(R.color.line))
+        setPadding(ctx.dp(3), ctx.dp(3), ctx.dp(3), ctx.dp(3))
+        tabButtons.forEach { addView(it) }
+    }
+    private val loupe = FrameLayout(ctx).apply {
+        contentDescription = ctx.s(R.string.photos_search_hint)
+        background = ctx.shape(ctx.col(R.color.panel), 22, ctx.col(R.color.line))
+        addView(ctx.icon(R.drawable.ic_search, R.color.text, 20).apply { layoutParams = FrameLayout.LayoutParams(ctx.dp(20), ctx.dp(20), Gravity.CENTER) })
+        setOnClickListener { openSearch() }
+    }
+    private val banner = LinearLayout(ctx).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(ctx.dp(20), ctx.dp(8), ctx.dp(20), ctx.dp(6))
         visibility = View.GONE
+        layoutTransition = android.animation.LayoutTransition().apply { enableTransitionType(android.animation.LayoutTransition.CHANGING) }
+        addView(tabsBar, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(loupe, LinearLayout.LayoutParams(ctx.dp(48), ctx.dp(42)).apply { leftMargin = ctx.dp(8) })
+        addView(searchBox, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = ctx.dp(8) })
     }
     /** The words last searched, the hashes of what they found, and what is waiting to be sent. */
     private var searched = ""
@@ -164,7 +197,6 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(e: android.text.Editable?) {
-                searchClear.visibility = if (e.isNullOrEmpty()) View.GONE else View.VISIBLE
                 if (!muteSearch) { handler.removeCallbacks(runSearch); handler.postDelayed(runSearch, 350) }
             }
         })
@@ -176,7 +208,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             } else false
         }
         column.addView(headBox, LinearLayout.LayoutParams(-1, -2))
-        column.addView(searchBox, LinearLayout.LayoutParams(-1, -2))
+        column.addView(banner, LinearLayout.LayoutParams(-1, -2))
         column.addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
         column.addView(actionBar, LinearLayout.LayoutParams(-1, -2))
     }
@@ -338,9 +370,23 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         drawActions()
     }
 
+    /** What the banner shows: the views, one lit; and the search, folded in a pictogram or opened to the left over them. */
+    private fun showBanner(canSearch: Boolean, shown: Boolean) {
+        banner.visibility = if (shown) View.VISIBLE else View.GONE
+        val open = canSearch && searchOpen
+        tabsBar.layoutParams = LinearLayout.LayoutParams(if (open) -2 else 0, -2, if (open) 0f else 1f)
+        tabButtons.forEachIndexed { i, b ->
+            b.layoutParams = LinearLayout.LayoutParams(if (open) ctx.dp(38) else 0, ctx.dp(36), if (open) 0f else 1f)
+            val on = !open && view == tabViews[i]
+            b.background = if (on) ctx.shape(ctx.col(R.color.accent), 18) else ctx.pressable(0, 18)
+            ((b.getChildAt(0)) as ImageView).setColorFilter(ctx.col(if (on) R.color.accent_on else R.color.text))
+        }
+        loupe.visibility = if (canSearch && !open) View.VISIBLE else View.GONE
+        searchBox.visibility = if (open) View.VISIBLE else View.GONE
+    }
+
     private fun drawHead() {
         headBox.removeAllViews()
-        searchBox.visibility = if (searchOpen && !inSelection && album == null && (view == null || view == "search") && loaded && photos.isNotEmpty()) View.VISIBLE else View.GONE
         val head = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(20), ctx.dp(18), ctx.dp(20), ctx.dp(8)) }
         val title = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
         val shownList = list()
@@ -361,8 +407,9 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             else if (view == "albums") title.addView(ctx.iconButton(R.drawable.ic_plus, R.color.accent) { newAlbum() })
         }
         head.addView(title)
-        if (!inSelection && album == null && view != "place") {
-            val tabs = listOf(ctx.s(R.string.photos_tab_library) to (view == null && !searchOpen), ctx.s(R.string.photos_tab_albums) to (view == "albums"), ctx.s(R.string.photos_tab_places) to (view == "places"), ctx.s(R.string.photos_tab_people) to (view == "people"))
+        val bannerShown = !inSelection && album == null && view != "place"
+        showBanner(bannerShown && loaded && photos.isNotEmpty(), bannerShown)
+        if (bannerShown) {
             if (loaded) {
                 val count = if (view == "albums") ctx.resources.getQuantityString(R.plurals.photos_album_count, albums.size, albums.size)
                     else if (view == "people") ctx.resources.getQuantityString(R.plurals.photos_people_count, people?.size ?: 0, people?.size ?: 0)
@@ -371,11 +418,6 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 // On the title's line, on its right: the tabs below take the whole width.
                 title.addView(ctx.muted(if (refreshing) "$count · ${ctx.s(R.string.photos_updating)}" else count, 13f), 1, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = ctx.dp(4) })
             }
-            val canSearch = loaded && photos.isNotEmpty()
-            head.addView(ctx.segmented(tabs, if (canSearch) R.drawable.ic_search else null, searchOpen, { if (searchOpen) closeSearch() else openSearch() }) { i ->
-                clearSearch(); searchOpen = false; view = when (i) { 0 -> null; 1 -> "albums"; 2 -> "places"; else -> "people" }; draw()
-            },
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10) })
         } else if (loaded && !inSelection) {
             head.addView(ctx.muted(ctx.resources.getQuantityString(R.plurals.photos_count, shownList.size, shownList.size), 13f).apply { setPadding(0, ctx.dp(8), 0, 0) })
         }
