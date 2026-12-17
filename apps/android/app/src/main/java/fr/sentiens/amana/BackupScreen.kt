@@ -548,7 +548,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         when {
             Config.loadTicket(ctx) == null -> {
                 show(R.drawable.ic_info, R.color.accent, R.color.saffron_soft, ctx.s(R.string.backup_st_no_account), ctx.s(R.string.backup_st_no_account_detail))
-                buttons(ctx.s(R.string.backup_open_settings) to { act.show(MainActivity.SETTINGS) })
+                buttons(ctx.s(R.string.login_button) to { act.showLogin(false) })
             }
             !settings.enabled -> {
                 show(R.drawable.ic_info, R.color.muted, R.color.panel2, ctx.s(R.string.backup_st_off),

@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
         })
         val labels = listOf(
             s(R.string.tab_files) to R.drawable.ic_folder, s(R.string.tab_photos) to R.drawable.ic_image,
-            s(R.string.tab_backup) to R.drawable.ic_sync, s(R.string.tab_settings) to R.drawable.ic_settings,
+            s(R.string.tab_backup) to R.drawable.ic_sync,
         )
 
         bar = LinearLayout(this).apply {
@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildScreens(): List<Screen> =
-        listOf(FilesScreen(this), PhotosScreen(this), BackupScreen(this), SettingsScreen(this))
+        listOf(FilesScreen(this), PhotosScreen(this), BackupScreen(this))
 
     /** The account in the top bar: its first letter and its name. */
     private fun drawChip() {
@@ -257,7 +257,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        /** Index of the Settings tab. */
-        const val SETTINGS = 3
+        /** Index of the Backup tab. */
+        const val BACKUP = 2
     }
 }

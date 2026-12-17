@@ -429,7 +429,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     private fun drawBody() {
         when {
             Config.loadTicket(ctx) == null -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_account_title), ctx.s(R.string.photos_no_account_hint),
-                ctx.pill(ctx.s(R.string.photos_open_settings), true) { act.show(MainActivity.SETTINGS) }))
+                ctx.pill(ctx.s(R.string.login_button), true) { act.showLogin(false) }))
             error != null -> message(ctx.empty(R.drawable.ic_info, ctx.s(R.string.photos_unreachable_title), error!!, ctx.pill(ctx.s(R.string.photos_try_again), true) { error = null; load(true) }))
             !loaded -> { body.removeAllViews(); body.addView(ctx.loadingView(), FrameLayout.LayoutParams(-1, -1)) }
             galleryOff -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_gallery_off_title), ctx.s(R.string.photos_gallery_off_hint, space ?: "")))
@@ -440,7 +440,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             (view == "people" || view?.startsWith(Library.PERSON) == true) && drawPeopleState() -> Unit
             view == "search" && list().isEmpty() -> message(ctx.empty(R.drawable.ic_search, ctx.s(R.string.photos_search_none_title), ctx.s(R.string.photos_search_none_hint)))
             view == null && photos.isEmpty() -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_pictures_title), ctx.s(R.string.photos_no_pictures_hint),
-                ctx.pill(ctx.s(R.string.photos_photo_backup), true) { act.show(MainActivity.SETTINGS) }))
+                ctx.pill(ctx.s(R.string.photos_photo_backup), true) { act.show(MainActivity.BACKUP) }))
             else -> {
                 // The grid stays where it is (and so does its scroll position) while the selection or the data change.
                 if (grid.parent !== body) {

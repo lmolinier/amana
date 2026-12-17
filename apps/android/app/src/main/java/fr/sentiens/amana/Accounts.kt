@@ -3,7 +3,6 @@ package fr.sentiens.amana
 import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.io.File
@@ -11,7 +10,6 @@ import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
-import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
@@ -45,27 +43,6 @@ object SecretBox {
         generator.init(spec.build())
         return generator.generateKey()
     }
-
-    /** Where the sealing key lives: [STRONGBOX], [TEE] (secure hardware of the phone) or [SOFTWARE]. */
-    fun protection(): Int = try {
-        val key = key()
-        val info = SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java) as KeyInfo
-        when {
-            Build.VERSION.SDK_INT >= 31 -> when (info.securityLevel) {
-                KeyProperties.SECURITY_LEVEL_STRONGBOX -> STRONGBOX
-                KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> TEE
-                else -> SOFTWARE
-            }
-            @Suppress("DEPRECATION") info.isInsideSecureHardware -> TEE
-            else -> SOFTWARE
-        }
-    } catch (_: Exception) {
-        SOFTWARE
-    }
-
-    const val STRONGBOX = 2
-    const val TEE = 1
-    const val SOFTWARE = 0
 
     /** `iv:ciphertext`, both in base64. */
     fun seal(plain: String): String {

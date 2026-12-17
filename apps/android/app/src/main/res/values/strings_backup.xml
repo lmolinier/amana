@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Backup: reasons a pass failed, and what to do -->
-    <string name="backup_err_ticket">The node’s address is unreadable. Connect this phone again in Settings.</string>
-    <string name="backup_err_locked">Your account is locked on the node. Unlock it in Settings.</string>
-    <string name="backup_err_unknown_device">The node does not recognise this phone. Connect it again in Settings.</string>
+    <string name="backup_err_ticket">The node’s address is unreadable. Connect this phone again from the account menu.</string>
+    <string name="backup_err_locked">Your account is locked on the node. Unlock it in the account\u2019s settings.</string>
+    <string name="backup_err_unknown_device">The node does not recognise this phone. Connect it again from the account menu.</string>
     <string name="backup_err_readonly">The space “%1$s” is read-only for you. Choose a space you own, below.</string>
     <string name="backup_err_quota">The node’s storage quota is reached. Free some space or raise the quota.</string>
     <string name="backup_err_disk">The node’s disk is full or unavailable.</string>
@@ -89,8 +89,7 @@
     <string name="backup_st_saved_of">%1$d of %2$d photos and videos backed up</string>
     <string name="backup_left">%1$s left to back up.</string>
     <string name="backup_st_no_account">No account yet</string>
-    <string name="backup_st_no_account_detail">Add an account in Settings first.</string>
-    <string name="backup_open_settings">Open Settings</string>
+    <string name="backup_st_no_account_detail">Add an account first.</string>
     <string name="backup_st_off">Backup is off</string>
     <string name="backup_st_off_detail">Turn it on to keep the photos and videos of this phone safe on your node.</string>
     <string name="backup_turn_on">Turn on backup</string>

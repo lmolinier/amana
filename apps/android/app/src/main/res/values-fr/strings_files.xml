@@ -2,8 +2,7 @@
 <resources>
     <!-- Fichiers -->
     <string name="files_no_account_title">Pas encore de compte</string>
-    <string name="files_no_account_hint">Ajoutez un compte dans les Réglages pour voir vos fichiers.</string>
-    <string name="files_open_settings">Ouvrir les Réglages</string>
+    <string name="files_no_account_hint">Ajoutez un compte pour voir vos fichiers.</string>
     <string name="files_unreachable_title">Nœud injoignable</string>
     <string name="files_try_again">Réessayer</string>
     <string name="files_no_space_title">Pas encore d’espace</string>
@@ -33,17 +32,16 @@
 
     <!-- Photos -->
     <string name="photos_no_account_title">Pas encore de compte</string>
-    <string name="photos_no_account_hint">Ajoutez un compte dans les Réglages pour voir vos photos.</string>
-    <string name="photos_open_settings">Ouvrir les Réglages</string>
+    <string name="photos_no_account_hint">Ajoutez un compte pour voir vos photos.</string>
     <string name="photos_unreachable_title">Nœud injoignable</string>
     <string name="photos_try_again">Réessayer</string>
     <string name="photos_no_space_title">Pas encore d’espace</string>
-    <string name="photos_no_space_hint">Créez un espace dans Fichiers, activez la sauvegarde des photos, ou activez une galerie dans les Réglages.</string>
+    <string name="photos_no_space_hint">Créez un espace dans Fichiers, activez la sauvegarde des photos, ou activez une galerie dans la configuration du compte.</string>
     <string name="photos_no_album_title">Pas encore d’album</string>
     <string name="photos_no_album_hint">Les albums regroupent des images sans les déplacer.</string>
     <string name="photos_new_album">Nouvel album</string>
     <string name="photos_no_pictures_title">Pas encore d’images</string>
-    <string name="photos_no_pictures_hint">Activez la sauvegarde des photos dans les Réglages, ou ajoutez des images à cet espace.</string>
+    <string name="photos_no_pictures_hint">Activez la sauvegarde des photos (onglet Sauvegarde), ou ajoutez des images à cet espace.</string>
     <string name="photos_photo_backup">Sauvegarde des photos</string>
     <string name="photos_tab_library">Photothèque</string>
     <string name="photos_tab_people">Personnes</string>

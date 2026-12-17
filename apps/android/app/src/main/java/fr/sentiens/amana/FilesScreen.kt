@@ -107,7 +107,7 @@ class FilesScreen(act: MainActivity) : Screen(act) {
 
         when {
             Config.loadTicket(ctx) == null -> column.addView(ctx.empty(R.drawable.ic_folder, ctx.s(R.string.files_no_account_title), ctx.s(R.string.files_no_account_hint),
-                ctx.pill(ctx.s(R.string.files_open_settings), true) { act.show(MainActivity.SETTINGS) }))
+                ctx.pill(ctx.s(R.string.login_button), true) { act.showLogin(false) }))
             error != null -> column.addView(ctx.empty(R.drawable.ic_info, ctx.s(R.string.files_unreachable_title), error!!,
                 ctx.pill(ctx.s(R.string.files_try_again), true) { load(true) }))
             space == null -> column.addView(if (loading) ctx.loadingView().apply { layoutParams = LinearLayout.LayoutParams(-1, 0, 1f) }

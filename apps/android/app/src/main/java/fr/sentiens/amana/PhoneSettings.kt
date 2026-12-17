@@ -10,23 +10,20 @@ import kotlin.concurrent.thread
 
 /**
  * What belongs to the app on this phone, the same for every account: local copies, caches, the
- * system file picker, security. The accounts are in the menu at the top right, and what belongs
- * to one of them in its own settings ([AccountSettings]). The photo backup has its own tab.
+ * system file picker. It is a page of the account menu at the top right, next to the accounts,
+ * and what belongs to one of them is in its own settings ([AccountSettings]).
  */
-class SettingsScreen(act: MainActivity) : Screen(act) {
-    private val ctx = act
+class PhoneSettings(private val ctx: MainActivity) {
     private val localCount = ctx.muted("", 12f).apply { setPadding(0, ctx.dp(6), 0, 0) }
     private val cacheLines = HashMap<CacheSettings.Kind, TextView>()
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(18), ctx.dp(16), ctx.dp(32)) }
-    override val root: View = ScrollView(ctx).apply { addView(column) }
+    private val root: View = ScrollView(ctx).apply { addView(column) }
 
     private fun gap() = ctx.cardGap()
     private fun title(s: String) = ctx.cardTitle(s)
     private fun note(s: String) = ctx.cardNote(s)
 
     init {
-        column.addView(ctx.heading(ctx.s(R.string.settings_title)).apply { setPadding(ctx.dp(4), 0, 0, ctx.dp(4)) })
-
         column.addView(ctx.muted(ctx.s(R.string.settings_note), 13f).apply { setPadding(ctx.dp(4), 0, 0, 0) })
 
         // --- Photos and storage: the copy on this phone first, the cache of what is downloaded ---
@@ -63,16 +60,6 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
                         .onFailure { ctx.toast(ctx.s(R.string.settings_files_failed)) }
                 })
             },
-        ), gap())
-
-        // --- Security ---
-        column.addView(ctx.card(
-            title(ctx.s(R.string.security_title)),
-            note(ctx.s(when (SecretBox.protection()) {
-                SecretBox.STRONGBOX -> R.string.security_key_hardware_strongbox
-                SecretBox.TEE -> R.string.security_key_hardware_tee
-                else -> R.string.security_key_software
-            })),
         ), gap())
     }
 
@@ -165,5 +152,9 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    override fun onShow() = drawCaches()
+    /** The page, over the app. */
+    fun show() {
+        drawCaches()
+        ctx.openPage(ctx.heading(ctx.s(R.string.account_app_settings)).apply { setPadding(ctx.dp(12), 0, 0, 0) }, root)
+    }
 }

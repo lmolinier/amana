@@ -4,9 +4,10 @@
 
 #### Changed
 
+- Android: **the Settings tab is gone**: what it kept (local copies, caches, Files app) is the **App settings** page of the account menu (top right), next to the accounts. The Security card, which only said where the keys are sealed, is gone too. Only Files, Gallery and Backup remain as tabs.
 - Android: **the gallery's banner is on one line**: the four views (Library, Albums, Places, People) are pictograms in one segmented control, and **search is its last choice**: a magnifying glass that, on a tap, opens the text field to the left over the four views (which shrink) and brings up the keyboard. The cross empties the field, then folds the search back. The count sits on the title's line.
 - Android: **the space is chosen in the account menu**, under the name of the account: one space at a time for the whole app, kept for each account. Files and the gallery show only that space, so the space chips of their tabs are gone, and so is the space name above the file list (the path starts at the first folder). If the gallery of the chosen space is switched off, the Gallery tab says so.
-- Android: the settings are split. The account's card in the account menu (top right) shows three tiles of one look on one line: the **node** (how it is reached, then its latency as a number and a bar), the **photo backup** (lit or crossed out, it opens the Backup tab) and the **configuration**, which opens the account's own page (its galleries, the node's work, this phone's key for it). There is no second list of accounts in Settings. The **Settings** tab keeps what is the phone's own and the same whichever account is in use (local copies, caches, Files app, security). The "Advanced" heading is gone.
+- Android: the settings are split. The account's card in the account menu (top right) shows three tiles of one look on one line: the **node** (how it is reached, then its latency as a number and a bar), the **photo backup** (lit or crossed out, it opens the Backup tab) and the **configuration**, which opens the account's own page (its galleries, the node's work, this phone's key for it). There is no second list of accounts in Settings.
 
 ## 0.11.1 — 2026-12-17
 

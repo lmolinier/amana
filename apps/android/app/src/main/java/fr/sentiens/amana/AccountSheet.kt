@@ -88,6 +88,7 @@ class AccountSheet(private val act: MainActivity) {
             })
         }
         sheet.addView(divider())
+        sheet.addView(row(icon(R.drawable.ic_settings), act.s(R.string.account_app_settings), null, null) { dialog.dismiss(); PhoneSettings(act).show() })
         sheet.addView(row(icon(R.drawable.ic_plus), act.s(R.string.account_add), null, null) { dialog.dismiss(); act.showLogin(false) })
         Accounts.active(act)?.let { a ->
             sheet.addView(row(icon(R.drawable.ic_close), act.s(R.string.account_log_out_of, a.name), null, null) { dialog.dismiss(); act.logout(a) })
@@ -190,7 +191,7 @@ class AccountSheet(private val act: MainActivity) {
             layoutParams = LinearLayout.LayoutParams(-1, act.dp(5)).apply { topMargin = act.dp(6) }
         }
         return tile(if (on) R.drawable.ic_cloud else R.drawable.ic_cloud_off, if (on) R.color.accent else null, act.s(R.string.sheet_backup_title), text, tint, bar) {
-            dialog.dismiss(); act.show(BACKUP_TAB)
+            dialog.dismiss(); act.show(MainActivity.BACKUP)
         }
     }
 
@@ -246,6 +247,5 @@ class AccountSheet(private val act: MainActivity) {
     private companion object {
         /** The latency at which the bar is full. */
         const val LATENCY_FULL_MS = 300L
-        const val BACKUP_TAB = 2
     }
 }

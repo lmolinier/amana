@@ -3,8 +3,7 @@
 <resources>
     <!-- Files -->
     <string name="files_no_account_title">No account yet</string>
-    <string name="files_no_account_hint">Add an account in Settings to see your files.</string>
-    <string name="files_open_settings">Open Settings</string>
+    <string name="files_no_account_hint">Add an account to see your files.</string>
     <string name="files_unreachable_title">Cannot reach the node</string>
     <string name="files_try_again">Try again</string>
     <string name="files_no_space_title">No space yet</string>
@@ -33,17 +32,16 @@
 
     <!-- Photos -->
     <string name="photos_no_account_title">No account yet</string>
-    <string name="photos_no_account_hint">Add an account in Settings to see your photos.</string>
-    <string name="photos_open_settings">Open Settings</string>
+    <string name="photos_no_account_hint">Add an account to see your photos.</string>
     <string name="photos_unreachable_title">Cannot reach the node</string>
     <string name="photos_try_again">Try again</string>
     <string name="photos_no_space_title">No space yet</string>
-    <string name="photos_no_space_hint">Create a space in Files, turn on photo backup, or turn a gallery on in Settings.</string>
+    <string name="photos_no_space_hint">Create a space in Files, turn on photo backup, or turn a gallery on in the account\u2019s settings.</string>
     <string name="photos_no_album_title">No album yet</string>
     <string name="photos_no_album_hint">Albums group pictures without moving them.</string>
     <string name="photos_new_album">New album</string>
     <string name="photos_no_pictures_title">No pictures yet</string>
-    <string name="photos_no_pictures_hint">Turn on photo backup in Settings, or add pictures to this space.</string>
+    <string name="photos_no_pictures_hint">Turn on photo backup (Backup tab), or add pictures to this space.</string>
     <string name="photos_photo_backup">Photo backup</string>
     <string name="photos_tab_library">Library</string>
     <string name="photos_tab_people">People</string>

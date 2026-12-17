@@ -13,7 +13,6 @@
     <string name="tab_files">Files</string>
     <string name="tab_photos">Gallery</string>
     <string name="tab_backup">Backup</string>
-    <string name="tab_settings">Settings</string>
     <string name="account_chip_description">Accounts. In use: %1$s</string>
 
     <!-- Common -->
@@ -77,7 +76,6 @@
     <string name="recovery_message">Write these 24 words down and keep them safe: they recover your account if you forget your passphrase. They are shown only once.</string>
 
     <!-- Settings -->
-    <string name="settings_title">Settings</string>
     <string name="settings_files_title">Files app</string>
     <string name="settings_files_note">Your spaces also appear as a folder in the system file picker, for any app.</string>
     <string name="settings_files_open">Open Amana in Files</string>
@@ -109,7 +107,7 @@
     <string name="settings_unlock_failed">Failed: %1$s</string>
 
     <!-- Errors that reach the person -->
-    <string name="error_no_account">No account on this phone: add one in Settings.</string>
+    <string name="error_no_account">No account on this phone: add one from the account menu, at the top right.</string>
     <string name="error_server_missing">Give the server’s web address (or its amana-peer: address).</string>
     <string name="error_http_public">Plain http is only for a node on your own network: use https.</string>
     <string name="error_not_a_node">this is not an Amana node (HTTP %1$d)</string>
@@ -138,8 +136,9 @@
     <string name="sheet_backup_failed">Last pass failed · %1$s</string>
     <string name="sheet_backup_stopped">Stopped · %1$s</string>
     <string name="sheet_backup_running">Backing up</string>
-    <string name="settings_note">The app itself, the same whichever account is in use: local copies, caches, files and security. The accounts, and what belongs to each, are in the menu at the top right.</string>
+    <string name="settings_note">The app on this phone, the same whichever account is in use: local copies, caches and files.</string>
     <string name="settings_account_section">Account %1$s</string>
     <string name="settings_account_section_note">What belongs to the account in use: its galleries, the node\u2019s work and this phone\u2019s key for it.</string>
     <string name="account_config">Settings</string>
+    <string name="account_app_settings">App settings</string>
 </resources>

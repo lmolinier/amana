@@ -4,7 +4,6 @@
     <string name="tab_files">Fichiers</string>
     <string name="tab_photos">Galerie</string>
     <string name="tab_backup">Sauvegarde</string>
-    <string name="tab_settings">Réglages</string>
     <string name="account_chip_description">Comptes. En cours : %1$s</string>
 
     <!-- Commun -->
@@ -66,7 +65,6 @@
     <string name="recovery_message">Notez ces 24 mots et gardez-les en lieu sûr : ils permettent de récupérer votre compte si vous oubliez votre phrase secrète. Ils ne sont montrés qu’une fois.</string>
 
     <!-- Réglages -->
-    <string name="settings_title">Réglages</string>
     <string name="settings_files_title">Application Fichiers</string>
     <string name="settings_files_note">Vos espaces apparaissent aussi comme un dossier dans le sélecteur de fichiers du système, pour toute application.</string>
     <string name="settings_files_open">Ouvrir Amana dans Fichiers</string>
@@ -98,7 +96,7 @@
     <string name="settings_unlock_failed">Échec : %1$s</string>
 
     <!-- Erreurs montrées à la personne -->
-    <string name="error_no_account">Aucun compte sur ce téléphone : ajoutez-en un dans les Réglages.</string>
+    <string name="error_no_account">Aucun compte sur ce téléphone : ajoutez-en un depuis le menu du compte, en haut à droite.</string>
     <string name="error_server_missing">Indiquez l’adresse web du serveur (ou son adresse amana-peer:).</string>
     <string name="error_http_public">Le http simple est réservé à un nœud de votre réseau : utilisez https.</string>
     <string name="error_not_a_node">ce n’est pas un nœud Amana (HTTP %1$d)</string>
@@ -127,8 +125,9 @@
     <string name="sheet_backup_failed">Dernière passe en échec · %1$s</string>
     <string name="sheet_backup_stopped">Interrompue · %1$s</string>
     <string name="sheet_backup_running">Sauvegarde en cours</string>
-    <string name="settings_note">L’application elle-même, la même quel que soit le compte : copies locales, caches, fichiers et sécurité. Les comptes, et ce qui dépend de chacun, sont dans le menu en haut à droite.</string>
+    <string name="settings_note">L’application sur ce téléphone, la même quel que soit le compte : copies locales, caches et fichiers.</string>
     <string name="settings_account_section">Compte %1$s</string>
     <string name="settings_account_section_note">Ce qui dépend du compte en cours : ses galeries, le travail du nœud et la clé de ce téléphone pour lui.</string>
     <string name="account_config">Configuration</string>
+    <string name="account_app_settings">Réglages de l’application</string>
 </resources>

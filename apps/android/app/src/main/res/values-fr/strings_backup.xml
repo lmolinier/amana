@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Sauvegarde : raisons d’un échec, et quoi faire -->
-    <string name="backup_err_ticket">L’adresse du nœud est illisible. Reconnectez ce téléphone dans les Réglages.</string>
-    <string name="backup_err_locked">Votre compte est verrouillé sur le nœud. Déverrouillez-le dans les Réglages.</string>
-    <string name="backup_err_unknown_device">Le nœud ne reconnaît pas ce téléphone. Reconnectez-le dans les Réglages.</string>
+    <string name="backup_err_ticket">L’adresse du nœud est illisible. Reconnectez ce téléphone depuis le menu du compte.</string>
+    <string name="backup_err_locked">Votre compte est verrouillé sur le nœud. Déverrouillez-le dans la configuration du compte.</string>
+    <string name="backup_err_unknown_device">Le nœud ne reconnaît pas ce téléphone. Reconnectez-le depuis le menu du compte.</string>
     <string name="backup_err_readonly">L’espace « %1$s » est en lecture seule pour vous. Choisissez un espace qui vous appartient, ci-dessous.</string>
     <string name="backup_err_quota">Le quota de stockage du nœud est atteint. Libérez de la place ou augmentez le quota.</string>
     <string name="backup_err_disk">Le disque du nœud est plein ou indisponible.</string>
@@ -90,8 +90,7 @@
     <string name="backup_st_saved_of">%1$d sur %2$d photos et vidéos sauvegardées</string>
     <string name="backup_left">%1$s à sauvegarder.</string>
     <string name="backup_st_no_account">Aucun compte pour l’instant</string>
-    <string name="backup_st_no_account_detail">Ajoutez d’abord un compte dans les Réglages.</string>
-    <string name="backup_open_settings">Ouvrir les Réglages</string>
+    <string name="backup_st_no_account_detail">Ajoutez d’abord un compte.</string>
     <string name="backup_st_off">La sauvegarde est désactivée</string>
     <string name="backup_st_off_detail">Activez-la pour garder les photos et les vidéos de ce téléphone en sécurité sur votre nœud.</string>
     <string name="backup_turn_on">Activer la sauvegarde</string>

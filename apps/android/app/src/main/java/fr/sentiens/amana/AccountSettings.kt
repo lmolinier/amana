@@ -1,12 +1,10 @@
 package fr.sentiens.amana
 
-import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.view.View
 import android.view.Gravity
-import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -17,7 +15,7 @@ import kotlin.concurrent.thread
 /**
  * What belongs to the account in use, on a page opened by the settings button of its card in the
  * account menu: which galleries it has and what they show, the work of its node, this phone's key for it. What is the app's own,
- * the same for every account, is in the Settings tab ([SettingsScreen]).
+ * the same for every account, is in the app settings ([PhoneSettings]), a page of the same menu.
  */
 class AccountSettings(private val ctx: MainActivity) {
     private val galleryBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -51,29 +49,16 @@ class AccountSettings(private val ctx: MainActivity) {
     /** The page, over the app: the account's name, then its settings. Closing it makes the tab below read again what it shows. */
     fun show() {
         val account = Accounts.active(ctx) ?: return
-        val dialog = Dialog(ctx, android.R.style.Theme_Black_NoTitleBar)
-        val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(8), ctx.dp(16), ctx.dp(32)) }
-        column.addView(LinearLayout(ctx).apply {
+        val header = LinearLayout(ctx).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(ctx.iconButton(R.drawable.ic_close) { dialog.dismiss() })
             addView(ctx.avatar(account.name, 34), LinearLayout.LayoutParams(ctx.dp(34), ctx.dp(34)).apply { leftMargin = ctx.dp(4) })
             addView(ctx.heading(ctx.s(R.string.settings_account_section, account.name)).apply { setPadding(ctx.dp(12), 0, 0, 0) })
-        })
+        }
+        val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(4), ctx.dp(16), ctx.dp(32)) }
         column.addView(ctx.muted(ctx.s(R.string.settings_account_section_note), 13f).apply { setPadding(ctx.dp(4), ctx.dp(4), 0, 0) })
         column.addView(blocks)
-        dialog.setContentView(ScrollView(ctx).apply {
-            setBackgroundColor(ctx.col(R.color.bg))
-            fitsSystemWindows = true
-            addView(column)
-        }, ViewGroup.LayoutParams(-1, -1))
-        dialog.window?.apply {
-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(ctx.col(R.color.bg)))
-            @Suppress("DEPRECATION") statusBarColor = ctx.col(R.color.bg)
-            @Suppress("DEPRECATION") navigationBarColor = ctx.col(R.color.bg)
-        }
-        dialog.setOnDismissListener { jobs.stop(); ctx.refresh() }
         drawGallery(); drawKey(account); jobs.start()
-        dialog.show()
+        ctx.openPage(header, ScrollView(ctx).apply { addView(column) }) { jobs.stop(); ctx.refresh() }
     }
 
     private fun drawKey(account: Account) {
