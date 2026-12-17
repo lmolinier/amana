@@ -104,8 +104,15 @@ class AccountSheet(private val act: MainActivity) {
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(12) })
         })
         if (link.state == NodeLink.State.OK || link.state == NodeLink.State.SLOW) box.addView(nodeBlock(link, color))
-        box.addView(backupBlock(a))
-        box.addView(configBlock())
+        // The backup and the configuration share a line.
+        box.addView(LinearLayout(act).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = act.dp(8) }
+            addView(backupBlock(a).apply { layoutParams = LinearLayout.LayoutParams(0, -1, 1f) })
+            addView(configBlock().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = act.dp(8) }
+            })
+        })
         box.contentDescription = act.s(R.string.account_chip_description, a.name) + ". " + link.detail
         return box
     }
@@ -146,7 +153,7 @@ class AccountSheet(private val act: MainActivity) {
     }
 
     /** The last panel: the account's own settings, on their page. */
-    private fun configBlock(): View = panel(
+    private fun configBlock(): LinearLayout = panel(
         LinearLayout(act).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(act.text(act.s(R.string.account_config), 15f), LinearLayout.LayoutParams(0, -2, 1f))
