@@ -95,12 +95,12 @@ class AccountSheet(private val act: MainActivity) {
             addView(LinearLayout(act).apply {
                 orientation = LinearLayout.VERTICAL
                 addView(act.text(a.name, 17f, display = true))
-                addView(act.text(
-                    when (link.state) {
-                        NodeLink.State.CHECKING -> act.s(R.string.backup_checking_connection)
-                        NodeLink.State.DOWN -> link.detail.ifEmpty { act.s(R.string.link_cannot_reach) }
-                        else -> act.s(R.string.backup_connected)
-                    }, 13f, color))
+                // Connected, the tiles below say it all; the line is for when the node is not reached.
+                when (link.state) {
+                    NodeLink.State.CHECKING -> addView(act.text(act.s(R.string.backup_checking_connection), 13f, color))
+                    NodeLink.State.DOWN -> addView(act.text(link.detail.ifEmpty { act.s(R.string.link_cannot_reach) }, 13f, color))
+                    else -> Unit
+                }
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(12) })
         })
         // The node, the backup and the configuration: three tiles of one look, on one line.
