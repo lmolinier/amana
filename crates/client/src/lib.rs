@@ -113,7 +113,9 @@ pub struct Client {
     /// The relay this client was given, to show in a diagnosis.
     relay: Option<String>,
     /// The file being read by ranges (a video that plays), and the chunks of it read last.
-    ranges: Mutex<Option<ranges::Open>>,
+    ranges: Arc<Mutex<Option<ranges::Open>>>,
+    /// How many files have been opened for ranges: tells one opening from the next.
+    range_opens: std::sync::atomic::AtomicU64,
 }
 
 /// How long a session is reused for downloads.
@@ -143,7 +145,8 @@ impl Client {
             session: Mutex::new(None),
             peers: Arc::default(),
             relay,
-            ranges: Mutex::new(None),
+            ranges: Arc::default(),
+            range_opens: std::sync::atomic::AtomicU64::new(0),
         })
     }
 

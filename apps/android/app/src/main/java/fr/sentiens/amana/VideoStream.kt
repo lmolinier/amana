@@ -34,12 +34,13 @@ class SpaceSource(private val c: AmanaClient, private val space: String, private
 }
 
 /** A video of a space, played as it arrives, with the player's controls (play, pause, jump). */
-class VideoStream(ctx: Context, private val source: SpaceSource, private val onFailure: () -> Unit) : FrameLayout(ctx) {
+class VideoStream(ctx: Context, private val source: SpaceSource, private val onControls: (Boolean) -> Unit, private val onFailure: () -> Unit) : FrameLayout(ctx) {
     private val surface = SurfaceView(ctx)
     private val player = MediaPlayer()
     private var ready = false
     private var released = false
     private val controller = MediaController(ctx)
+    private val hideControls = Runnable { onControls(false) }
 
     init {
         addView(surface, LayoutParams(-1, -1, Gravity.CENTER))
@@ -74,7 +75,10 @@ class VideoStream(ctx: Context, private val source: SpaceSource, private val onF
             override fun getAudioSessionId() = player.audioSessionId
         })
         controller.setAnchorView(this)
-        setOnClickListener { if (ready) { if (controller.isShowing) controller.hide() else controller.show(4000) } }
+        setOnClickListener {
+            if (!ready) return@setOnClickListener
+            if (controller.isShowing) { controller.hide(); onControls(false) } else { controller.show(CONTROLS_MS); onControls(true); removeCallbacks(hideControls); postDelayed(hideControls, CONTROLS_MS.toLong()) }
+        }
     }
 
     /** The video at its own proportions, as large as the view allows. */
@@ -92,8 +96,11 @@ class VideoStream(ctx: Context, private val source: SpaceSource, private val onF
     fun release() {
         if (released) return
         released = true
+        removeCallbacks(hideControls)
         runCatching { controller.hide() }
         runCatching { player.release() }
         runCatching { source.close() }
     }
+
+    private companion object { const val CONTROLS_MS = 4000 }
 }

@@ -9,10 +9,13 @@ use amana_shared_kernel::LockExt;
 
 use crate::{download, unexpected, Client, ClientError, DownloadOptions};
 
-/// How many chunks are kept for the reads that come next (a player reads a few kilobytes at a time).
-const KEEP: usize = 6;
-/// How many chunks after the ones asked for are fetched in the same go: the player is going there.
-const AHEAD: usize = 1;
+/// How many chunks are kept: the ones just read, and those fetched ahead.
+const KEEP: usize = 20;
+/// How many chunks after the last one read are fetched in the background: a player reads on, and
+/// a wait for the network at each chunk would make the video stutter.
+const PREFETCH: usize = 8;
+/// How many of them are fetched together, so that the first is there long before the last.
+const BATCH: usize = 2;
 
 /// The file being read: its record, where each chunk starts, and the chunks read last.
 pub(crate) struct Open {
@@ -21,10 +24,16 @@ pub(crate) struct Open {
     record: FileRecord,
     starts: Vec<u64>,
     cache: VecDeque<(usize, Arc<Vec<u8>>)>,
+    /// The chunk read last.
+    pos: usize,
+    /// Whether chunks are being fetched ahead already.
+    prefetching: bool,
+    /// Which opening this is: what a fetch ahead brings back to another file is dropped.
+    id: u64,
 }
 
 impl Open {
-    fn new(space: &str, path: &str, record: FileRecord) -> Self {
+    fn new(space: &str, path: &str, record: FileRecord, id: u64) -> Self {
         let mut at = 0u64;
         let starts = record
             .chunks
@@ -41,12 +50,32 @@ impl Open {
             record,
             starts,
             cache: VecDeque::new(),
+            pos: 0,
+            prefetching: false,
+            id,
         }
     }
 
     /// The chunk that holds the byte `at`.
     fn chunk_at(&self, at: u64) -> usize {
         self.starts.partition_point(|s| *s <= at).saturating_sub(1)
+    }
+
+    /// Drops the chunks farthest from where the player is reading, down to [`KEEP`].
+    fn evict(&mut self) {
+        while self.cache.len() > KEEP {
+            let pos = self.pos;
+            let Some(far) = self
+                .cache
+                .iter()
+                .enumerate()
+                .max_by_key(|(_, (i, _))| i.abs_diff(pos))
+                .map(|(k, _)| k)
+            else {
+                break;
+            };
+            self.cache.remove(far);
+        }
     }
 
     fn cached(&self, index: usize) -> Option<Arc<Vec<u8>>> {
@@ -72,7 +101,10 @@ impl Client {
             other => return unexpected(other),
         };
         let size = record.size;
-        *self.ranges.locked() = Some(Open::new(space, path, record));
+        let id = self
+            .range_opens
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *self.ranges.locked() = Some(Open::new(space, path, record, id));
         Ok(size)
     }
 
@@ -104,14 +136,7 @@ impl Client {
             }
             let end = size.min(offset.saturating_add(len as u64));
             let (first, last) = (open.chunk_at(offset), open.chunk_at(end - 1));
-            // Fetched only when a chunk that is asked for is not there; the next one comes with it.
-            let needed_missing = (first..=last).any(|i| open.cached(i).is_none());
-            let upto = if needed_missing {
-                (last + AHEAD).min(open.record.chunks.len() - 1)
-            } else {
-                last
-            };
-            let missing: Vec<(usize, amana_library::ChunkRef)> = (first..=upto)
+            let missing: Vec<(usize, amana_library::ChunkRef)> = (first..=last)
                 .filter(|i| open.cached(*i).is_none())
                 .map(|i| (i, open.record.chunks[i].clone()))
                 .collect();
@@ -168,16 +193,78 @@ impl Client {
             let to = ((end - start) as usize).min(chunk.len());
             out.extend_from_slice(&chunk[from..to]);
         }
-        // What was fetched is kept for the reads that follow (the last ones fit the cache).
+        // What was fetched is kept for the reads that follow.
         for (index, _) in &missing {
             if let Some(chunk) = have.get(index) {
                 open.cache.retain(|(i, _)| i != index);
                 open.cache.push_back((*index, chunk.clone()));
             }
         }
-        while open.cache.len() > KEEP {
-            open.cache.pop_front();
+        open.pos = last;
+        open.evict();
+        // The next chunks are fetched in the background while the player plays what it has.
+        let ahead: Vec<(usize, amana_library::ChunkRef)> = if open.prefetching {
+            Vec::new()
+        } else {
+            ((last + 1)..=(last + PREFETCH).min(open.record.chunks.len().saturating_sub(1)))
+                .filter(|i| open.cached(*i).is_none())
+                .map(|i| (i, open.record.chunks[i].clone()))
+                .collect()
+        };
+        let id = open.id;
+        if !ahead.is_empty() {
+            open.prefetching = true;
+        }
+        drop(guard);
+        if !ahead.is_empty() {
+            self.prefetch(id, ahead);
         }
         Ok(out)
+    }
+
+    /// Fetches `ahead` in the background, a few chunks at a time, into the cache of the file
+    /// `id`. A failure is dropped: the read that needs the chunk fetches it itself and reports.
+    fn prefetch(&self, id: u64, ahead: Vec<(usize, amana_library::ChunkRef)>) {
+        let stop = move |ranges: &Arc<std::sync::Mutex<Option<Open>>>| {
+            if let Some(open) = ranges.locked().as_mut().filter(|o| o.id == id) {
+                open.prefetching = false;
+            }
+        };
+        let Ok(session) = self.session() else {
+            stop(&self.ranges);
+            return;
+        };
+        let (network, peers, ranges) = (
+            self.network.clone(),
+            self.peers.clone(),
+            self.ranges.clone(),
+        );
+        self.runtime.spawn(async move {
+            for batch in ahead.chunks(BATCH) {
+                let refs: Vec<_> = batch.iter().map(|(_, c)| c.clone()).collect();
+                let Ok(plains) = download::fetch_chunks(
+                    &network,
+                    &session,
+                    &refs,
+                    DownloadOptions::default(),
+                    &peers,
+                )
+                .await
+                else {
+                    break;
+                };
+                let mut guard = ranges.locked();
+                let Some(open) = guard.as_mut().filter(|o| o.id == id) else {
+                    return;
+                };
+                for ((index, _), plain) in batch.iter().zip(plains) {
+                    if open.cached(*index).is_none() {
+                        open.cache.push_back((*index, Arc::new(plain)));
+                    }
+                }
+                open.evict();
+            }
+            stop(&ranges);
+        });
     }
 }

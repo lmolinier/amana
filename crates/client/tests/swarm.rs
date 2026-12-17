@@ -216,6 +216,17 @@ fn a_range_of_a_file_is_read_without_the_rest_of_it() {
         let end = (offset as usize + len).min(data.len());
         assert_eq!(got, data[offset as usize..end], "offset {offset} len {len}");
     }
+    // A player reading on from the start, a little at a time: the chunks ahead are fetched in the
+    // background, and what it gets is the file.
+    let mut played = Vec::new();
+    while played.len() < data.len() {
+        let got = client
+            .read_range("docs", "movie.bin", played.len() as u64, 64 * 1024)
+            .unwrap();
+        assert!(!got.is_empty());
+        played.extend_from_slice(&got);
+    }
+    assert_eq!(played, data);
     // Nothing past the end.
     assert!(client
         .read_range("docs", "movie.bin", data.len() as u64 + 10, 100)

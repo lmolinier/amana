@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+#### Fixed
+
+- Android: **video no longer stutters**: the chunks after the one being played are fetched in the background (the player used to wait for the network at each chunk). The viewer has a **full screen** button for videos, goes full screen by itself when the phone is turned on its side (and back when upright), and Back leaves the full screen.
+
 ## 0.11.0 — 2026-12-17
 
 #### Added

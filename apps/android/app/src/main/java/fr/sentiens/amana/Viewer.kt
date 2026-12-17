@@ -39,6 +39,55 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
     private var motionButton: View? = null
     private var motionVideo: android.widget.VideoView? = null
     private var stream: VideoStream? = null
+    /** The video fills the screen: no bar, no system bars, and the phone turned on its side if it is wide. */
+    private var fullscreen = false
+    /** Left by the button while the phone is still on its side: not entered again until it is upright. */
+    private var leftByHand = false
+    private val fullscreenButton: ImageView = ImageView(ctx).apply {
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setPadding(ctx.dp(10), ctx.dp(10), ctx.dp(10), ctx.dp(10))
+        background = ctx.shape(0x99000000.toInt(), 24)
+        setColorFilter(0xFFFFFFFF.toInt())
+        visibility = View.GONE
+        setOnClickListener { toggleFullscreen() }
+    }
+
+    /** What the screen shows of the system and of the viewer's bar, for a video that fills it or not. */
+    @Suppress("DEPRECATION")
+    private fun applyFullscreen(on: Boolean) {
+        fullscreen = on
+        top.visibility = if (on) View.GONE else View.VISIBLE
+        if (on) facts.visibility = View.GONE
+        fullscreenButton.setImageResource(if (on) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen)
+        val window = dialog.window ?: return
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.apply {
+                systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (on) hide(android.view.WindowInsets.Type.systemBars()) else show(android.view.WindowInsets.Type.systemBars())
+            }
+        } else {
+            window.decorView.systemUiVisibility = if (on) View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE else View.SYSTEM_UI_FLAG_VISIBLE
+        }
+    }
+
+    private fun toggleFullscreen() {
+        val landscape = (root?.width ?: 0) > (root?.height ?: 0)
+        if (fullscreen) {
+            leftByHand = landscape
+            applyFullscreen(false)
+            ctx.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        } else {
+            applyFullscreen(true)
+            if (!landscape) ctx.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+    }
+
+    /** The phone is turned: a video goes full screen on its side, and back when it is upright again. */
+    private fun turned(w: Int, h: Int) {
+        if (stream == null) return
+        if (w > h) { if (!fullscreen && !leftByHand) applyFullscreen(true) }
+        else { leftByHand = false; if (fullscreen) { applyFullscreen(false); ctx.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED } }
+    }
     private var root: FrameLayout? = null
     private val spinner = ProgressBar(ctx).apply { visibility = View.GONE }
     /** The spinner is shown once the picture has been awaited for a second, not before. */
@@ -181,6 +230,10 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         motionVideo = null
         stream?.let { it.release(); root?.removeView(it) }
         stream = null
+        fullscreenButton.visibility = View.GONE
+        if (fullscreen) applyFullscreen(false)
+        leftByHand = false
+        ctx.requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         image.visibility = View.VISIBLE
     }
 
@@ -195,8 +248,12 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
             if (mine != token) { r.getOrNull()?.close(); return@async }
             r.onFailure { openWithSystem(ctx, space, photo.path) }
             r.onSuccess { source ->
-                val view = VideoStream(ctx, source) { stopMotion(); openWithSystem(ctx, space, photo.path) }
+                val view = VideoStream(ctx, source, { shown -> fullscreenButton.visibility = if (shown) View.VISIBLE else View.GONE }) { stopMotion(); openWithSystem(ctx, space, photo.path) }
                 stream = view
+                fullscreenButton.setImageResource(R.drawable.ic_fullscreen)
+                fullscreenButton.visibility = View.VISIBLE
+                // On its side the phone starts the video full screen.
+                if ((root?.width ?: 0) > (root?.height ?: 0)) applyFullscreen(true)
                 root?.addView(view, 2, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
                 detail.visibility = View.GONE
             }
@@ -246,6 +303,8 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         root.addView(detail, FrameLayout.LayoutParams(-1, -1))
         root.addView(spinner, FrameLayout.LayoutParams(ctx.dp(40), ctx.dp(40), Gravity.CENTER))
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        root.addView(fullscreenButton, FrameLayout.LayoutParams(ctx.dp(48), ctx.dp(48), Gravity.END or Gravity.BOTTOM).apply { rightMargin = ctx.dp(16); bottomMargin = ctx.dp(110) })
+        root.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or2, ob -> if (r - l != or2 - ol || b - t != ob - ot) turned(r - l, b - t) }
         facts.setPadding(ctx.dp(20), ctx.dp(16), ctx.dp(20), ctx.dp(32))
         facts.setBackgroundColor(0xCC000000.toInt())
         root.addView(facts, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
@@ -277,6 +336,10 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         root.setOnTouchListener { _, e -> pinch.onTouchEvent(e); gestures.onTouchEvent(e) }
         dialog.setContentView(root)
         ctx.viewer = dialog
+        dialog.setOnKeyListener { _, key, e ->
+            // Back leaves the full screen first.
+            if (key == android.view.KeyEvent.KEYCODE_BACK && e.action == android.view.KeyEvent.ACTION_UP && fullscreen) { toggleFullscreen(); true } else false
+        }
         dialog.setOnDismissListener { stopMotion(); if (ctx.viewer === dialog) ctx.viewer = null }
         dialog.show()
         open()
