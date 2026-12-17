@@ -173,21 +173,37 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     }
 
     /**
-     * The folders of a space that hold pictures or videos, as cards like those of the backup: a few
-     * of the pictures, how many, and an eye to show the folder in the gallery or to hide it. All
-     * shown is the same as no choice: folders that appear later are shown too.
+     * The folders of a space as a tree of cards like those of the backup: a few of the pictures, how
+     * many, an arrow to open the subfolders and an eye to show the folder in the gallery or hide it,
+     * with what is inside it. All shown is the same as no choice: folders that appear later are
+     * shown too.
      */
     private fun chooseFolders(account: String, space: String, done: () -> Unit) {
         Node.async(ctx, { c -> GallerySettings.foldersOf(Library.cachedPhotos(ctx, account, space) ?: Library.photos(c, space).also { Library.storePhotos(ctx, account, space, it) }) }) { r ->
             r.onFailure { ctx.toast(Node.message(it)) }
             r.onSuccess { all ->
                 if (all.isEmpty()) { ctx.toast(ctx.s(R.string.settings_gallery_none)); return@onSuccess }
+                val own = all.toMap()
                 val dirs = all.map { it.first }
                 val on = (GallerySettings.folders(ctx, account, space).takeIf { it.isNotEmpty() } ?: dirs.toSet()).toMutableSet()
+                // Every folder on the way to a picture is in the tree, with or without pictures of its own.
+                val nodes = sortedSetOf<String>()
+                for (d in dirs) { var x = d; while (true) { nodes.add(x); if (x.isEmpty()) break; x = x.substringBeforeLast('/', "") } }
+                nodes.remove("")
+                if ("" in own) nodes.add("")
+                fun below(n: String) = dirs.filter { if (n.isEmpty()) it.isEmpty() else it == n || it.startsWith("$n/") }
+                fun parent(n: String) = n.substringBeforeLast('/', "")
+                fun depth(n: String) = if (n.isEmpty()) 0 else n.count { it == '/' }
+                val open = mutableSetOf<String>()
+                fun visible(n: String): Boolean { var x = n; while (x.contains('/')) { x = parent(x); if (x !in open) return false }; return true }
                 val box = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(12), ctx.dp(16), ctx.dp(16)) }
-                box.addView(ctx.muted(ctx.s(R.string.settings_gallery_folders_hint), 13f).apply { setPadding(ctx.dp(4), 0, 0, ctx.dp(6)) })
-                val cell = (ctx.resources.displayMetrics.widthPixels - ctx.dp(32 + 36 + 18 + 24)) / 4
-                for ((dir, pics) in all) {
+                val cell = (ctx.resources.displayMetrics.widthPixels - ctx.dp(32 + 36 + 18 + 24 + 16 * 3)) / 4
+                lateinit var render: () -> Unit
+                fun card(n: String): View {
+                    val pics = own[n].orEmpty()
+                    val subs = below(n)
+                    val children = nodes.any { it != n && it.startsWith("$n/") && n.isNotEmpty() }
+                    val total = subs.sumOf { own[it]?.size ?: 0 }
                     val eye = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_INSIDE; setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8)) }
                     val state = ctx.muted("", 13f)
                     val strip = LinearLayout(ctx).apply { setPadding(0, ctx.dp(10), 0, 0) }
@@ -199,34 +215,48 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
                             if (p.video) addView(ctx.icon(R.drawable.ic_play, R.color.accent_on, 20), FrameLayout.LayoutParams(ctx.dp(20), ctx.dp(20), android.view.Gravity.CENTER))
                         }, LinearLayout.LayoutParams(cell, cell).apply { rightMargin = ctx.dp(6) })
                     }
+                    val arrow = ctx.text(if (n in open) "▾" else "▸", 18f, R.color.muted).apply { gravity = android.view.Gravity.CENTER; setPadding(0, 0, ctx.dp(10), 0) }
+                    val name = n.substringAfterLast('/').ifEmpty { ctx.s(R.string.settings_gallery_root) }
                     val card = ctx.card(
                         LinearLayout(ctx).apply {
                             gravity = android.view.Gravity.CENTER_VERTICAL
+                            if (children) addView(arrow, LinearLayout.LayoutParams(ctx.dp(28), -2))
                             addView(LinearLayout(ctx).apply {
                                 orientation = LinearLayout.VERTICAL
-                                addView(ctx.text(dir.ifEmpty { ctx.s(R.string.settings_gallery_root) }, 16f, display = true))
+                                addView(ctx.text(name, 16f, display = true))
                                 addView(state)
                             }, LinearLayout.LayoutParams(0, -2, 1f))
                             addView(eye, LinearLayout.LayoutParams(ctx.dp(44), ctx.dp(44)))
                         },
-                        strip,
+                        *(if (pics.isEmpty()) emptyArray() else arrayOf(strip)),
                     )
-                    fun draw() {
-                        val yes = dir in on
-                        eye.setImageResource(if (yes) R.drawable.ic_eye else R.drawable.ic_eye_off)
-                        eye.setColorFilter(ctx.col(if (yes) R.color.accent else R.color.muted))
-                        eye.background = ctx.shape(ctx.col(if (yes) R.color.accent_soft else R.color.panel2), 22)
-                        state.text = ctx.resources.getQuantityString(R.plurals.settings_gallery_pictures, pics.size, pics.size) + " · " + ctx.s(if (yes) R.string.settings_gallery_shown else R.string.settings_gallery_hidden)
-                        strip.alpha = if (yes) 1f else 0.4f
-                    }
-                    draw()
-                    card.setOnClickListener {
-                        if (dir in on) on.remove(dir) else on.add(dir)
+                    val shown = subs.count { it in on }
+                    val yes = shown == subs.size
+                    val none = shown == 0
+                    eye.setImageResource(if (none) R.drawable.ic_eye_off else R.drawable.ic_eye)
+                    eye.setColorFilter(ctx.col(if (none) R.color.muted else R.color.accent))
+                    eye.alpha = if (yes || none) 1f else 0.55f
+                    eye.background = ctx.shape(ctx.col(if (none) R.color.panel2 else R.color.accent_soft), 22)
+                    state.text = ctx.resources.getQuantityString(R.plurals.settings_gallery_pictures, total, total) + " · " +
+                        ctx.s(if (yes) R.string.settings_gallery_shown else if (none) R.string.settings_gallery_hidden else R.string.settings_gallery_partial)
+                    strip.alpha = if (none) 0.4f else 1f
+                    // The eye shows or hides the folder and what is in it; the rest of the card opens the subfolders.
+                    eye.setOnClickListener {
+                        val next = on.toMutableSet().apply { if (yes) removeAll(subs.toSet()) else addAll(subs) }
+                        if (next.isEmpty()) { ctx.toast(ctx.s(R.string.settings_gallery_none_left)); return@setOnClickListener }
+                        on.clear(); on.addAll(next)
                         GallerySettings.setFolders(ctx, account, space, if (on.size == dirs.size) emptySet() else on)
-                        draw(); done()
+                        done(); render()
                     }
-                    box.addView(card, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
+                    if (children) card.setOnClickListener { if (!open.remove(n)) open.add(n); render() }
+                    return card
                 }
+                render = {
+                    box.removeAllViews()
+                    box.addView(ctx.muted(ctx.s(R.string.settings_gallery_folders_hint), 13f).apply { setPadding(ctx.dp(4), 0, 0, ctx.dp(6)) })
+                    for (n in nodes) if (visible(n)) box.addView(card(n), LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8); leftMargin = ctx.dp(16) * depth(n) })
+                }
+                render()
                 android.app.AlertDialog.Builder(ctx, R.style.Theme_Amana_Dialog)
                     .setTitle(ctx.s(R.string.settings_gallery_choose_title, space))
                     .setView(ScrollView(ctx).apply { addView(box) })

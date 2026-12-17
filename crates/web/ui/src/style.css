@@ -280,4 +280,5 @@ a:hover { text-decoration: underline; }
 
 .gallery-space { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
 .gallery-space:first-of-type { margin-top: 10px; }
-.gallery-folders { display: flex; flex-wrap: wrap; gap: 6px; }
+.gallery-folders { display: flex; flex-direction: column; gap: 6px; }
+.gallery-node { display: flex; align-items: center; gap: 8px; }

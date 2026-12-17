@@ -31,10 +31,35 @@ const inFolders = (name, list) => {
   return folders.length ? list.filter((p) => folders.includes(dirOf(p))) : list;
 };
 const galleries = computed(() => spaces.value.filter((s) => isOn(s.name)));
+// The folders as a tree: every folder on the way to a picture, with what it holds in all.
+const openDirs = ref(new Set());
 const dirsOf = (list) => {
-  const all = new Map();
-  for (const p of list) all.set(dirOf(p), (all.get(dirOf(p)) ?? 0) + 1);
-  return [...all].sort((x, y) => x[0].localeCompare(y[0])).map(([dir, count]) => ({ dir, count }));
+  const own = new Map();
+  for (const p of list) own.set(dirOf(p), (own.get(dirOf(p)) ?? 0) + 1);
+  const nodes = new Set();
+  for (const d of own.keys()) { let x = d; while (x) { nodes.add(x); x = x.includes('/') ? x.slice(0, x.lastIndexOf('/')) : ''; } }
+  if (own.has('')) nodes.add('');
+  return { own, nodes: [...nodes].sort((x, y) => (x === '' ? -1 : y === '' ? 1 : x.localeCompare(y))) };
+};
+const within = (choice, dir) => [...choice.own.keys()].filter((d) => (dir === '' ? d === '' : d === dir || d.startsWith(dir + '/')));
+const treeOf = (name) => {
+  const choice = folderChoices.value[name];
+  const visible = (dir) => { let x = dir; while (x.includes('/')) { x = x.slice(0, x.lastIndexOf('/')); if (!openDirs.value.has(name + '\u0000' + x)) return false; } return true; };
+  return choice.nodes.filter(visible).map((dir) => {
+    const subs = within(choice, dir);
+    const shown = subs.filter((d) => isShown(name, d)).length;
+    return {
+      dir, label: dir.slice(dir.lastIndexOf('/') + 1) || 'Top of the space', depth: dir ? dir.split('/').length - 1 : 0,
+      count: subs.reduce((n, d) => n + choice.own.get(d), 0),
+      children: dir !== '' && choice.nodes.some((x) => x.startsWith(dir + '/')),
+      state: shown === subs.length ? 'all' : shown === 0 ? 'none' : 'some',
+    };
+  });
+};
+const toggleOpen = (name, dir) => {
+  const key = name + '\u0000' + dir, next = new Set(openDirs.value);
+  if (!next.delete(key)) next.add(key);
+  openDirs.value = next;
 };
 const isShown = (name, dir) => !foldersOf(name).length || foldersOf(name).includes(dir);
 async function showFolders(name) {
@@ -47,10 +72,14 @@ function toggleSpace(name) {
   if (space.value === name && !isOn(name)) openFirst();
   else if (!space.value && isOn(name)) openFirst();
 }
-function toggleFolder(name, dir) {
-  const all = folderChoices.value[name].map((f) => f.dir);
+// The eye of a folder shows it, with what is in it, or hides it. All shown is the same as no choice.
+function toggleFolder(name, node) {
+  const choice = folderChoices.value[name];
+  const all = [...choice.own.keys()];
+  const subs = within(choice, node.dir);
   const on = new Set(foldersOf(name).length ? foldersOf(name) : all);
-  if (on.has(dir)) on.delete(dir); else on.add(dir);
+  for (const d of subs) { if (node.state === 'all') on.delete(d); else on.add(d); }
+  if (!on.size) { toast('Keep at least one folder, or turn the gallery off.'); return; }
   change(name, (o) => { if (on.size === all.length) delete o.folders; else o.folders = [...on].sort(); });
   if (space.value === name) load();
 }
@@ -342,10 +371,13 @@ onBeforeUnmount(() => { token++; clearTimeout(timer); window.removeEventListener
         <button class="btn" :class="{ primary: isOn(s.name) }" :title="isOn(s.name) ? 'Turn the gallery off' : 'Turn the gallery on'" @click="toggleSpace(s.name)">{{ isOn(s.name) ? 'On' : 'Off' }}</button>
       </div>
       <div v-if="isOn(s.name) && folderChoices[s.name]" class="gallery-folders">
-        <div v-if="!folderChoices[s.name].length" class="sub">No picture in this space yet.</div>
-        <button v-for="f in folderChoices[s.name]" :key="f.dir" class="chip" :class="{ on: isShown(s.name, f.dir) }" @click="toggleFolder(s.name, f.dir)">
-          <Icon name="folder" :size="16" /> {{ f.dir || 'Top of the space' }} <small>{{ f.count }}</small>
-        </button>
+        <div v-if="!folderChoices[s.name].nodes.length" class="sub">No picture in this space yet.</div>
+        <div v-for="n in treeOf(s.name)" :key="n.dir" class="gallery-node" :style="{ marginLeft: n.depth * 18 + 'px' }">
+          <button class="btn" :disabled="!n.children" @click="toggleOpen(s.name, n.dir)">{{ n.children ? (openDirs.has(s.name + '\u0000' + n.dir) ? '▾' : '▸') : '·' }}</button>
+          <span class="grow"><Icon name="folder" :size="16" /> {{ n.label }} <small>{{ n.count }}</small></span>
+          <span v-if="n.state === 'some'" class="sub">partly shown</span>
+          <button class="btn" :class="{ primary: n.state !== 'none' }" :title="n.state === 'all' ? 'Hide this folder and what is in it' : 'Show this folder and what is in it'" @click="toggleFolder(s.name, n)">{{ n.state === 'none' ? 'Hidden' : n.state === 'all' ? 'Shown' : 'Some' }}</button>
+        </div>
       </div>
     </div>
   </div>

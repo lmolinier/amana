@@ -59,9 +59,11 @@
     <plurals name="settings_gallery_folders"><item quantity="one">%1$d folder</item><item quantity="other">%1$d folders</item></plurals>
     <string name="settings_gallery_choose">Choose the folders</string>
     <string name="settings_gallery_root">Top of the space</string>
+    <string name="settings_gallery_partial">Partly shown</string>
+    <string name="settings_gallery_none_left">Keep at least one folder, or turn the gallery off.</string>
     <string name="settings_gallery_shown">Shown</string>
     <string name="settings_gallery_hidden">Hidden</string>
-    <string name="settings_gallery_folders_hint">Tap a folder to show it in the gallery or to hide it.</string>
+    <string name="settings_gallery_folders_hint">The eye shows a folder, with what is in it, or hides it; tap a folder to open its subfolders.</string>
     <string name="settings_gallery_close">Done</string>
     <string name="settings_gallery_choose_title">Folders of %1$s</string>
     <string name="settings_gallery_none">No picture in this space yet.</string>

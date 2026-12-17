@@ -59,9 +59,11 @@
     <plurals name="settings_gallery_folders"><item quantity="one">%1$d dossier</item><item quantity="other">%1$d dossiers</item></plurals>
     <string name="settings_gallery_choose">Choisir les dossiers</string>
     <string name="settings_gallery_root">Racine de l\'espace</string>
+    <string name="settings_gallery_partial">Partiellement affiché</string>
+    <string name="settings_gallery_none_left">Gardez au moins un dossier, ou désactivez la galerie.</string>
     <string name="settings_gallery_shown">Affiché</string>
     <string name="settings_gallery_hidden">Masqué</string>
-    <string name="settings_gallery_folders_hint">Touchez un dossier pour l\'afficher dans la galerie ou le masquer.</string>
+    <string name="settings_gallery_folders_hint">L\'œil affiche un dossier, avec ce qu\'il contient, ou le masque ; touchez un dossier pour ouvrir ses sous-dossiers.</string>
     <string name="settings_gallery_close">Terminé</string>
     <string name="settings_gallery_choose_title">Dossiers de %1$s</string>
     <string name="settings_gallery_none">Aucune photo dans cet espace pour l\'instant.</string>
