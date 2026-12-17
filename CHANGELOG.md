@@ -4,7 +4,7 @@
 
 #### Fixed
 
-- Android: the **gallery shows the videos** again (with their thumbnail and a play button; tapping opens the system player). They were dropped from the list because only picture extensions were kept.
+- Android: the **gallery shows the videos** again (with their thumbnail and a play button; tapping opens the system player), and the **HEIC, AVIF and TIFF** pictures. They were dropped from the list because only picture extensions were kept.
 - The node no longer runs out of memory when replicating a large library to a host that lacks many chunks: replication used to start one task per missing chunk (hundreds of thousands at once); it now keeps a few in flight and starts the next as each ends. On a node with a 420 MB cap this was killing the daemon every ~2 h.
 
 ## 0.10.10 — 2026-12-14

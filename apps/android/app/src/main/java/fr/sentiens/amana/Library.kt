@@ -37,8 +37,14 @@ fun isPicture(name: String) = name.substringAfterLast('.', "").lowercase() in PI
 
 fun isReserved(path: String) = path.substringBefore('/') in setOf(THUMBNAILS, ".sheets", ".index", ALBUMS)
 
-/** What the gallery lists: the pictures and the videos (shown with the picture the node made of them). */
-fun isGalleryMedia(name: String) = isPicture(name) || name.substringAfterLast('.', "").lowercase() in VIDEO_EXTENSIONS
+/** The pictures the node converts to make a thumbnail (its own list is in `media.rs`): the phone may not decode them full size. */
+private val CONVERTED_EXTENSIONS = setOf("heic", "heif", "hif", "avif", "tif", "tiff")
+
+/** What the gallery lists: the pictures, the converted ones and the videos (shown with the picture the node made of them). */
+fun isGalleryMedia(name: String): Boolean {
+    val ext = name.substringAfterLast('.', "").lowercase()
+    return ext in PICTURES || ext in CONVERTED_EXTENSIONS || ext in VIDEO_EXTENSIONS
+}
 
 private val BACKUP_MONTH = Regex("(?:^|/)(\\d{4})/(\\d{2})/")
 
