@@ -95,6 +95,9 @@ pub struct NetOptions {
     /// `amana-peer:` tickets of directory nodes to start from (the bootstrap list). Others are
     /// learned from them.
     pub directory_seeds: Vec<String>,
+    /// The signed bootstrap list: its cached directory nodes are used at once, and it is
+    /// refreshed while the network runs.
+    pub bootstrap: Option<BootstrapOptions>,
 }
 
 impl Default for NetOptions {
@@ -113,6 +116,7 @@ impl Default for NetOptions {
             rendezvous: None,
             serve_directory: false,
             directory_seeds: Vec::new(),
+            bootstrap: None,
         }
     }
 }
@@ -130,6 +134,8 @@ pub(crate) struct NetState {
     /// Configured rendezvous service, and its last publication.
     pub(crate) rendezvous: Option<rendezvous::RendezvousState>,
     _rendezvous_tick: Option<mpsc::Sender<()>>,
+    /// Keeps the bootstrap refresh alive; dropped when the network stops.
+    _bootstrap_tick: Option<mpsc::Sender<()>>,
     /// Directory nodes known to this node, and the directory it serves, if any.
     pub(crate) directory: Arc<directory::DirectoryBook>,
     pub(crate) directory_server: Option<Arc<directory::DirectoryServer>>,
@@ -201,6 +207,7 @@ fn net_err(e: NetError) -> NodeError {
 }
 
 mod backend;
+mod bootstrap;
 mod directory;
 mod fetch;
 mod peers;
@@ -209,6 +216,7 @@ mod rendezvous;
 mod sync;
 
 use backend::NodeBackend;
+pub use bootstrap::BootstrapOptions;
 pub(crate) use remote::parse_device;
 pub(crate) use sync::{choose_hosts, Replicated};
 
@@ -243,6 +251,12 @@ impl Node {
         for ticket in &options.directory_seeds {
             book.add(ticket);
         }
+        // The last list accepted gives a first set of directory nodes at once.
+        if let Some(bootstrap) = &options.bootstrap {
+            for ticket in bootstrap.cached_directory_nodes(self.clock.now().as_secs()) {
+                book.add(&ticket);
+            }
+        }
         let directory_server = options.serve_directory.then(|| {
             Arc::new(directory::DirectoryServer::new(
                 self.clock.clone(),
@@ -264,6 +278,13 @@ impl Node {
             let (tx, rx) = mpsc::channel::<()>();
             (Some(tx), Some(rx))
         };
+        let (bootstrap_tick, bootstrap_wake) = match &options.bootstrap {
+            Some(_) => {
+                let (tx, rx) = mpsc::channel::<()>();
+                (Some(tx), Some(rx))
+            }
+            None => (None, None),
+        };
         let auto_sync = options.auto_sync;
         let state = Arc::new(NetState {
             handle,
@@ -277,6 +298,7 @@ impl Node {
                 .as_deref()
                 .map(rendezvous::RendezvousState::new),
             _rendezvous_tick: rendezvous_tick,
+            _bootstrap_tick: bootstrap_tick,
             directory: book,
             directory_server,
             directory_activity: Mutex::new(directory::DirectoryActivity::default()),
@@ -292,6 +314,11 @@ impl Node {
         Node::spawn_limits_clock(Arc::downgrade(self), limits_wake).map_err(NodeError::Io)?;
         if let Some(wake) = rendezvous_wake {
             Node::spawn_rendezvous_publisher(Arc::downgrade(self), wake).map_err(NodeError::Io)?;
+        }
+
+        if let (Some(bootstrap), Some(wake)) = (options.bootstrap.clone(), bootstrap_wake) {
+            Node::spawn_bootstrap_refresh(Arc::downgrade(self), bootstrap, wake)
+                .map_err(NodeError::Io)?;
         }
 
         // Missing chunks are fetched from peers.

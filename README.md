@@ -654,11 +654,17 @@ compare_congestion -- --ignored --nocapture`.
 | `amana-net` | Transport (iroh, QUIC), certificate handshake, access rights, chunk exchange protocol, versions, roster and hosting |
 | `amana-node` | Application layer: passphrase vault (Argon2id), state encrypted at rest, on-disk heads, `Node` facade, network (read on demand, replication, synchronization), audit, verification and garbage collection, limits, retention, **quotas**, **family accounts** (registry, enrollment, routing, sharing, usage history), control protocol |
 | `amana-rendezvous-proto` | Rendezvous service protocol: signed requests (member key), routes, checks. No I/O |
-| `amana-rendezvous` | Rendezvous service: policy (authentication, replay, quotas, admission), SQLite storage, HTTP (axum) |
+| `amana-rendezvous` | Rendezvous service: policy core (authentication, replay, quotas, admission), then, behind the `server` feature, SQLite storage and HTTP (axum). The node embeds the core only, for the distributed directory |
 | `amana-rendezvous-client` | Synchronous client of the service; revalidates everything the server returns |
+| `amana-bootstrap` | The signed bootstrap list (directory nodes, relays): format, signature check (key pinned in the binary), cache, fetch. The node refreshes it |
 | `amana-remote` | Wire API of the remote control channel (requests, replies, shared transfer objects). No I/O |
 | `amana-client` | Thin client: control calls, upload, and **multi-peer download** with local decryption and verification |
-| `amana` (apps) | `amana` binaries (CLI: arguments -> control requests, no business logic) and `amanad` (daemon); `render` formats the replies |
+| `amana-faces` | The face index of a space as the apps read it: records, vectors, grouping into persons. No model, no image decoding (small enough for a phone) |
+| `amana-photos` | Thumbnails, metadata and face index of the pictures: a node `Hook` (holds the models) |
+| `amana-plugins` | External plugins: programs the daemon starts and talks to in JSON lines, see [docs/plugins.md](docs/plugins.md) |
+| `amana-web` | Web interface served by `amanad --web`, on top of the `Node` facade |
+| `amana-ffi` | Swift bindings (UniFFI) of the client, for the macOS Finder integration |
+| `amana` (apps) | `amana` binaries (CLI: arguments -> control requests, no business logic) and `amanad` (daemon: composition root, see below); `render` formats the replies |
 
 ```text
 amana / amanad ──► node ──► net ─────────┐         (domain: library, community, identity,
@@ -670,11 +676,19 @@ amana / amanad ──► node ──► net ─────────┐      
                      └──► community ──────┘
 ```
 
-**Dependency rule** (checked with `cargo metadata`, see below): domain crates depend on no adapter.
+**Dependency rule** (checked on the real graph by `apps/amana/tests/architecture.rs`, which runs `cargo metadata`): domain crates depend on no adapter.
 `library` knows only the `ChunkStore` port (`storage` crate, no I/O) and never `store-fs`; the disk
 adapter is a dependency of `library` only in tests. Ports are declared on the domain side
 (`ChunkStore`, `HeadStore`, `Clock`, `Backend`) and implemented by the adapters; the node
 assembles them.
+
+**The daemon is the composition root.** `amanad` reads the settings (command line, `AMANAD_*`
+variables, `amanad.toml`, in that order of precedence), builds the `Node`, and hands it the
+adapters and hooks (`NetOptions`, `amana-photos`, `amana-plugins`); it runs the control socket and
+the web interface and ends everything cleanly on a signal. It holds no policy: the periodic work
+(synchronization, audits, scrub, bootstrap refresh) belongs to the node, which stops it with the
+network. The tests of the layers above also check that the layers below do not know them (the
+node knows neither `web`, `photos` nor `plugins`).
 
 ## On disk
 
@@ -807,7 +821,9 @@ applications. Four parts, with what was found and fixed, and what remains.
 - `netnode.rs` (1500 lines) is split into modules (`peers`, `fetch`, `sync`, `backend`).
 - Deviations **left as they are**: `SystemClock` lives in the shared kernel (a system clock call in
   a domain crate, accepted: it is the `Clock` adapter); the transport (iroh) is in `amana-net`
-  with the protocol, not in a separate adapter crate; metadata is in files (JSON/postcard) and not
+  with the protocol, not in a separate adapter crate; the node embeds the policy core of
+  `amana-rendezvous` (without its HTTP and SQLite `server` feature, checked by the architecture
+  test) to serve the distributed directory, rather than having it in a crate of its own; metadata is in files (JSON/postcard) and not
   in SQLite as in the initial plan.
 
 **2. Sharing code.** Private/atomic write helpers duplicated in three crates -> one module

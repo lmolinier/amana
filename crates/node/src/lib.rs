@@ -66,7 +66,7 @@ pub use maintenance::{
     PackInfo, PackSummary, ScrubStatus, StorageSummary, DEFAULT_GC_GRACE,
 };
 pub use memory::{MemoryItem, MemoryReport};
-pub use netnode::NetOptions;
+pub use netnode::{BootstrapOptions, NetOptions};
 pub use node::Node;
 pub use quota::{QuotaPolicy, QuotaUpdate};
 pub use retention::{Change, RetentionInfo, RetentionPolicy, SpaceRetention};

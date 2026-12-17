@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+#### Changed
+
+- Daemon: **the bootstrap list is refreshed by the node**, not by `amanad`: `NetOptions::bootstrap` gives the URL, the key and the cache; the node uses the cached directory nodes at once, refreshes the list a day apart (ten minutes after a failure) and stops the refresh with the network. `amanad`'s `run` is split into functions (network options, accounts, web interface, stop).
+
+#### Added
+
+- **An architecture test** (`apps/amana/tests/architecture.rs`) checks the dependency rule on the real graph: the domain depends on no adapter, only the node wires `store-fs`, the lower layers do not know the node, and the node embeds the rendezvous core without its server. The README's crate table lists the crates that were missing.
+
 ## 0.11.2 — 2026-12-17
 
 #### Changed

@@ -240,23 +240,11 @@ fn main() -> ExitCode {
     }
 }
 
-/// Where the bootstrap list comes from and how it is checked.
-struct BootstrapSettings {
-    url: String,
-    key: amana_crypto::VerifyingKey,
-    cache: PathBuf,
-}
-
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
-}
-
-fn bootstrap_settings(
+/// The signed bootstrap list, as the node is asked to follow it (`None` with `--no-bootstrap`).
+fn bootstrap_options(
     args: &RunArgs,
     data_dir: &Path,
-) -> Result<Option<BootstrapSettings>, String> {
+) -> Result<Option<amana_node::BootstrapOptions>, String> {
     if args.no_bootstrap {
         return Ok(None);
     }
@@ -265,54 +253,64 @@ fn bootstrap_settings(
             .ok_or("--bootstrap-key: 64 hexadecimal characters expected")?,
         None => amana_bootstrap::pinned_key(),
     };
-    Ok(Some(BootstrapSettings {
+    Ok(Some(amana_node::BootstrapOptions {
         url: args.bootstrap_url.clone(),
         key,
         cache: data_dir.join("bootstrap-list.json"),
+        report: |message| eprintln!("amanad: {message}"),
     }))
 }
 
-/// Fetches the signed list now and then a day apart; its directory nodes are handed to the node.
-/// A failure is not fatal: the cached list (or the flags) remain.
-fn spawn_bootstrap_refresh(
-    node: Arc<Node>,
-    settings: BootstrapSettings,
-    shutdown: Arc<AtomicBool>,
-) {
-    std::thread::spawn(move || {
-        let mut last_serial = 0;
-        while !shutdown.load(std::sync::atomic::Ordering::SeqCst) {
-            let mut wait = 24 * 3600;
-            let cache = amana_bootstrap::Cache {
-                path: &settings.cache,
-            };
-            match amana_bootstrap::refresh(&settings.url, &cache, &settings.key, unix_now()) {
-                Ok(list) => {
-                    let added = node.directory_add_nodes(&list.directory_nodes);
-                    if list.serial != last_serial {
-                        last_serial = list.serial;
-                        eprintln!(
-                            "amanad: bootstrap list {}: {} directory node(s) ({added} new), {} relay(s)",
-                            list.serial,
-                            list.directory_nodes.len(),
-                            list.relays.len()
-                        );
-                    }
-                }
-                Err(e) => {
-                    eprintln!("amanad: bootstrap list: {e}");
-                    wait = 600;
-                }
-            }
-            // A day, or a retry in ten minutes after a failure; woken early by the shutdown.
-            for _ in 0..wait {
-                if shutdown.load(std::sync::atomic::Ordering::SeqCst) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_secs(1));
-            }
+/// The network settings of the daemon, from its flags.
+fn net_options(
+    args: &RunArgs,
+    bootstrap: Option<amana_node::BootstrapOptions>,
+) -> Result<NetOptions, String> {
+    let mut options = NetOptions::default();
+    if !args.listen.is_empty() {
+        options.listen = args.listen.clone();
+    }
+    options.advertise = args.advertise.clone();
+    options.auto_sync = args.sync_interval > 0;
+    options.sync_interval = Duration::from_secs(args.sync_interval.max(1));
+    options.timeouts.stall = Duration::from_secs(args.stall_timeout.max(5));
+    options.congestion = match args.congestion {
+        CongestionArg::Cubic => amana_node::Congestion::Cubic,
+        CongestionArg::Bbr => amana_node::Congestion::Bbr,
+    };
+    options.portmap = !args.no_portmap;
+    options.rendezvous = args.rendezvous.clone();
+    options.serve_directory = args.serve_directory;
+    options.directory_seeds = args.directory_nodes.clone();
+    options.bootstrap = bootstrap;
+    options.audit_interval = Duration::from_secs(args.audit_interval_hours * 3600);
+    if let Some(url) = &args.relay {
+        let mut relay = amana_node::RelaySettings::new(url.clone());
+        relay.quic_port = args.relay_quic_port;
+        if let Some(file) = &args.relay_token_file {
+            let token =
+                fs::read_to_string(file).map_err(|e| format!("reading the relay token: {e}"))?;
+            relay.auth_token = Some(token.trim().to_string());
         }
-    });
+        if let Some(file) = &args.relay_ca {
+            relay.extra_ca_pem =
+                Some(fs::read(file).map_err(|e| format!("reading the relay certificate: {e}"))?);
+        }
+        options.relay = Some(relay);
+    }
+    Ok(options)
+}
+
+/// What a family account is started with: the daemon's interfaces, on ports chosen by the system,
+/// and without the bootstrap refresh (the daemon's own node does it).
+fn account_net_options(options: &NetOptions) -> NetOptions {
+    let mut for_accounts = options.clone();
+    for address in &mut for_accounts.listen {
+        address.set_port(0);
+    }
+    for_accounts.advertise = Vec::new();
+    for_accounts.bootstrap = None;
+    for_accounts
 }
 
 fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
@@ -327,8 +325,8 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
         }
     }
     amana_shared_kernel::memory::watch();
-    let bootstrap = bootstrap_settings(&args, data_dir)?;
-    let source = PassphraseSource::from_flags(args.passphrase_file, args.passphrase_stdin);
+    let bootstrap = bootstrap_options(&args, data_dir)?;
+    let source = PassphraseSource::from_flags(args.passphrase_file.clone(), args.passphrase_stdin);
     let passphrase = read_passphrase(&source, "Passphrase: ", false)?;
     let node = Arc::new(Node::open(data_dir, &passphrase).map_err(|e| e.to_string())?);
     drop(passphrase);
@@ -344,7 +342,7 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
     let plugins = Arc::new(load_plugins(args.plugins_file.as_deref(), data_dir)?);
     start_hooks(&node, args.no_thumbnails, &plugins, data_dir)?;
 
-    let socket = args.socket.unwrap_or_else(|| socket_path(data_dir));
+    let socket = args.socket.clone().unwrap_or_else(|| socket_path(data_dir));
     let listener =
         control::bind_socket(&socket).map_err(|e| format!("socket {}: {e}", socket.display()))?;
 
@@ -384,56 +382,8 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
     }
     let mut account_net: Option<NetOptions> = None;
     if !args.no_network {
-        let mut options = NetOptions::default();
-        if !args.listen.is_empty() {
-            options.listen = args.listen;
-        }
-        options.advertise = args.advertise;
-        options.auto_sync = args.sync_interval > 0;
-        options.sync_interval = Duration::from_secs(args.sync_interval.max(1));
-        options.timeouts.stall = Duration::from_secs(args.stall_timeout.max(5));
-        options.congestion = match args.congestion {
-            CongestionArg::Cubic => amana_node::Congestion::Cubic,
-            CongestionArg::Bbr => amana_node::Congestion::Bbr,
-        };
-        options.portmap = !args.no_portmap;
-        options.rendezvous = args.rendezvous.clone();
-        options.serve_directory = args.serve_directory;
-        options.directory_seeds = args.directory_nodes.clone();
-        // The last list we accepted gives a first set of directory nodes at once.
-        if let Some(settings) = &bootstrap {
-            let cache = amana_bootstrap::Cache {
-                path: &settings.cache,
-            };
-            if let Some(list) = cache.load(&settings.key, unix_now()) {
-                options.directory_seeds.extend(list.directory_nodes);
-            }
-        }
-        options.audit_interval = Duration::from_secs(args.audit_interval_hours * 3600);
-        if let Some(url) = &args.relay {
-            let mut relay = amana_node::RelaySettings::new(url.clone());
-            relay.quic_port = args.relay_quic_port;
-            if let Some(file) = &args.relay_token_file {
-                let token = std::fs::read_to_string(file)
-                    .map_err(|e| format!("reading the relay token: {e}"))?;
-                relay.auth_token = Some(token.trim().to_string());
-            }
-            if let Some(file) = &args.relay_ca {
-                relay.extra_ca_pem = Some(
-                    std::fs::read(file)
-                        .map_err(|e| format!("reading the relay certificate: {e}"))?,
-                );
-            }
-            options.relay = Some(relay);
-        }
-        // Accounts listen on the same interfaces as the daemon, on ports chosen by the system.
-        let mut for_accounts = options.clone();
-        for address in &mut for_accounts.listen {
-            address.set_port(0);
-        }
-        for_accounts.advertise = Vec::new();
-        for_accounts.portmap = options.portmap;
-        account_net = Some(for_accounts);
+        let options = net_options(&args, bootstrap)?;
+        account_net = Some(account_net_options(&options));
         let info = node
             .start_network(runtime.handle().clone(), options)
             .map_err(|e| {
@@ -449,39 +399,19 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
             info.addresses.join(", ")
         );
         eprintln!("amanad: to be reached, give out the ticket from `amana net info`");
-        if let Some(settings) = bootstrap {
-            spawn_bootstrap_refresh(node.clone(), settings, shutdown.clone());
-        }
     } else {
         eprintln!("amanad: network disabled (--no-network)");
     }
 
     // Family accounts: each is a node of its own, started like this one.
-    let launcher: AccountLauncher = {
-        let handle = runtime.handle().clone();
-        let scrub_interval = Duration::from_secs(args.scrub_interval_days * 24 * 3600);
-        let no_thumbnails = args.no_thumbnails;
-        let plugins = plugins.clone();
-        let data_dir = data_dir.to_path_buf();
-        Arc::new(move |account: &Arc<Node>| {
-            account.apply_limits_now();
-            // A plugin reads the files of the accounts it works for: only those that asked.
-            let for_accounts: Vec<_> = plugins
-                .iter()
-                .filter(|p| p.family_accounts)
-                .cloned()
-                .collect();
-            start_hooks(account, no_thumbnails, &for_accounts, &data_dir)
-                .map_err(amana_node::NodeError::Corrupted)?;
-            account
-                .start_maintenance(amana_node::MaintenanceOptions { scrub_interval })
-                .map_err(amana_node::NodeError::Io)?;
-            if let Some(options) = &account_net {
-                account.start_network(handle.clone(), options.clone())?;
-            }
-            Ok(())
-        })
-    };
+    let launcher = account_launcher(
+        runtime.handle().clone(),
+        Duration::from_secs(args.scrub_interval_days * 24 * 3600),
+        args.no_thumbnails,
+        plugins.clone(),
+        data_dir.to_path_buf(),
+        account_net,
+    );
     let kdf = if args.insecure_fast_kdf {
         amana_node::KdfParams::INSECURE_FAST
     } else {
@@ -494,37 +424,27 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
             .map_err(|e| format!("accounts: {e}"))?;
     }
 
-    let web = match args.web {
-        Some(address) => {
-            let listener = std::net::TcpListener::bind(address)
-                .map_err(|e| format!("web interface on {address}: {e}"))?;
-            eprintln!("amanad: web interface on http://{address}/");
-            if !address.ip().is_loopback() {
-                eprintln!(
-                    "amanad: warning: {address} is not a loopback address and the web interface \
-                     speaks plain HTTP: put a reverse proxy with TLS in front of it"
-                );
-            }
-            let (node, shutdown) = (node.clone(), shutdown.clone());
-            Some(std::thread::spawn(move || {
-                if let Err(e) = amana_web::serve(node, listener, shutdown) {
-                    eprintln!("amanad: web interface stopped: {e}");
-                }
-            }))
-        }
-        None => None,
-    };
+    let web = args
+        .web
+        .map(|address| start_web(address, node.clone(), shutdown.clone()))
+        .transpose()?;
 
     let result = control::serve(node.clone(), listener, shutdown.clone())
         .map_err(|e| format!("server: {e}"));
     // `control::serve` returns on `amana stop` too, which does not set the signal flag.
     shutdown.store(true, std::sync::atomic::Ordering::SeqCst);
-    // The stop below waits for the web interface (its open connections), the accounts and the
-    // network, and any of them can hang on a client or a disk that does not answer. The service
-    // manager gives up after 30 s and kills the process wherever it is, in the middle of a write,
-    // with the socket file left behind: end it ourselves before that, with the socket removed.
+    stop(&node, web, &socket);
+    result
+}
+
+/// Stops the web interface, the accounts and the network, and removes the socket.
+///
+/// Each of them can hang on a client or a disk that does not answer. The service manager gives up
+/// after 30 s and kills the process wherever it is, in the middle of a write, with the socket file
+/// left behind: end it ourselves before that, with the socket removed.
+fn stop(node: &Node, web: Option<std::thread::JoinHandle<()>>, socket: &Path) {
     {
-        let socket = socket.clone();
+        let socket = socket.to_path_buf();
         let _ = std::thread::Builder::new()
             .name("amana-stop".into())
             .spawn(move || {
@@ -539,9 +459,59 @@ fn run(data_dir: &Path, args: RunArgs) -> Result<(), String> {
     }
     node.accounts_stop();
     node.stop_network();
-    let _ = fs::remove_file(&socket);
+    let _ = fs::remove_file(socket);
     eprintln!("amanad: stopped");
-    result
+}
+
+/// Serves the web interface on its own thread.
+fn start_web(
+    address: SocketAddr,
+    node: Arc<Node>,
+    shutdown: Arc<AtomicBool>,
+) -> Result<std::thread::JoinHandle<()>, String> {
+    let listener = std::net::TcpListener::bind(address)
+        .map_err(|e| format!("web interface on {address}: {e}"))?;
+    eprintln!("amanad: web interface on http://{address}/");
+    if !address.ip().is_loopback() {
+        eprintln!(
+            "amanad: warning: {address} is not a loopback address and the web interface \
+             speaks plain HTTP: put a reverse proxy with TLS in front of it"
+        );
+    }
+    Ok(std::thread::spawn(move || {
+        if let Err(e) = amana_web::serve(node, listener, shutdown) {
+            eprintln!("amanad: web interface stopped: {e}");
+        }
+    }))
+}
+
+/// Family accounts: each is a node of its own, started like the daemon's.
+fn account_launcher(
+    handle: tokio::runtime::Handle,
+    scrub_interval: Duration,
+    no_thumbnails: bool,
+    plugins: Arc<Vec<amana_plugins::PluginSpec>>,
+    data_dir: PathBuf,
+    net: Option<NetOptions>,
+) -> AccountLauncher {
+    Arc::new(move |account: &Arc<Node>| {
+        account.apply_limits_now();
+        // A plugin reads the files of the accounts it works for: only those that asked.
+        let for_accounts: Vec<_> = plugins
+            .iter()
+            .filter(|p| p.family_accounts)
+            .cloned()
+            .collect();
+        start_hooks(account, no_thumbnails, &for_accounts, &data_dir)
+            .map_err(amana_node::NodeError::Corrupted)?;
+        account
+            .start_maintenance(amana_node::MaintenanceOptions { scrub_interval })
+            .map_err(amana_node::NodeError::Io)?;
+        if let Some(options) = &net {
+            account.start_network(handle.clone(), options.clone())?;
+        }
+        Ok(())
+    })
 }
 
 /// How long the stop may take before the daemon ends itself (the service files give it 30 s).

@@ -154,3 +154,52 @@ fn a_node_that_does_not_serve_the_directory_refuses_it() {
     assert!(matches!(err, amana_node::NodeError::Network(_)), "{err}");
     assert!(!plain.node.net_info().unwrap().directory.unwrap().serving);
 }
+
+static BOOTSTRAP_REPORTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+#[test]
+fn the_cached_bootstrap_list_gives_directory_nodes_even_when_it_cannot_be_fetched() {
+    use amana_bootstrap::{sign, Source};
+    use amana_crypto::SigningKey;
+    use amana_node::BootstrapOptions;
+    use amana_shared_kernel::{Clock, SystemClock};
+
+    let rt = Runtime::new().unwrap();
+    let d1 = directory_node(&rt, vec![]);
+    let key = SigningKey::generate();
+    let cache = tempfile::tempdir().unwrap();
+    let path = cache.path().join("bootstrap-list.json");
+    let list = sign(
+        Source {
+            directory_nodes: vec![d1.ticket()],
+            relays: vec![],
+        },
+        &key,
+        SystemClock.now().as_secs(),
+        Duration::from_secs(3600),
+    )
+    .unwrap();
+    std::fs::write(&path, serde_json::to_vec(&list).unwrap()).unwrap();
+
+    let options = BootstrapOptions {
+        // Nobody listens there: the fetch fails at once, the cache still serves.
+        url: "http://127.0.0.1:9/bootstrap.json".into(),
+        key: key.verifying_key(),
+        cache: path,
+        report: |message| BOOTSTRAP_REPORTS.lock().unwrap().push(message.to_string()),
+    };
+    let alice = user_with_bootstrap(&rt, options);
+    assert_eq!(nodes_known(&alice), 1, "the cached directory node is known");
+    // The refresh thread falls back on the cache too: the list is reported as a new one.
+    wait_for("the list is reported", || {
+        BOOTSTRAP_REPORTS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|m| m.starts_with("bootstrap list"))
+    });
+}
+
+fn user_with_bootstrap(rt: &Runtime, options: amana_node::BootstrapOptions) -> Member {
+    Member::with_options(rt, move |o| o.bootstrap = Some(options))
+}
