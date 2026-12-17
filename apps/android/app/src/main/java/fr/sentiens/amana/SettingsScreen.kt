@@ -17,6 +17,7 @@ import kotlin.concurrent.thread
  */
 class SettingsScreen(act: MainActivity) : Screen(act) {
     private val ctx = act
+    private val galleryBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private val accountsBox = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     private val key = ctx.text("", 12f, R.color.muted).apply { setTextIsSelectable(true); typeface = android.graphics.Typeface.MONOSPACE }
     private val copy: TextView
@@ -54,6 +55,13 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
             cacheRow(CacheSettings.Kind.ORIGINALS, R.string.settings_cache_originals),
             peopleRow(),
             peopleMarkRow(),
+        ), gap())
+
+        // --- Gallery: which spaces have one, and which folders it shows ---
+        column.addView(ctx.card(
+            title(ctx.s(R.string.settings_gallery_title)),
+            note(ctx.s(R.string.settings_gallery_note)),
+            galleryBox,
         ), gap())
 
         // --- Files app ---
@@ -118,6 +126,61 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
     })
 
     /** One cache: what it holds and how far it may grow (a tap changes it), and a button to empty it. */
+    /** One line for each space: whether its gallery is on and what it shows; a tap changes it. */
+    private fun drawGallery() {
+        val account = Accounts.activeId(ctx)
+        if (Config.loadTicket(ctx) == null) { galleryBox.removeAllViews(); return }
+        Node.async(ctx, { c -> c.spaces().map { it.name } }) { r ->
+            galleryBox.removeAllViews()
+            r.onFailure { galleryBox.addView(ctx.muted(ctx.s(R.string.settings_gallery_unreachable), 13f)) }
+            r.onSuccess { names -> names.forEach { galleryBox.addView(galleryRow(account, it)) } }
+        }
+    }
+
+    private fun galleryRow(account: String, space: String): View {
+        val line = ctx.muted("", 12f)
+        fun show() {
+            val folders = GallerySettings.folders(ctx, account, space)
+            line.text = when {
+                !GallerySettings.isOn(ctx, account, space) -> ctx.s(R.string.settings_gallery_off)
+                folders.isEmpty() -> ctx.s(R.string.settings_gallery_all)
+                else -> ctx.resources.getQuantityString(R.plurals.settings_gallery_folders, folders.size, folders.size)
+            }
+        }
+        show()
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, ctx.dp(8), 0, ctx.dp(8))
+            addView(ctx.text(space, 15f))
+            addView(line)
+            setOnClickListener {
+                val on = GallerySettings.isOn(ctx, account, space)
+                ctx.menu(space, listOf(
+                    ctx.s(if (on) R.string.settings_gallery_turn_off else R.string.settings_gallery_turn_on) to { GallerySettings.setOn(ctx, account, space, !on); show() },
+                    ctx.s(R.string.settings_gallery_choose) to { chooseFolders(account, space) { show() } },
+                ))
+            }
+        }
+    }
+
+    /** The folders of a space that hold pictures or videos, to tick: none ticked is the whole space. */
+    private fun chooseFolders(account: String, space: String, done: () -> Unit) {
+        Node.async(ctx, { c -> GallerySettings.foldersOf(Library.cachedPhotos(ctx, account, space) ?: Library.photos(c, space).also { Library.storePhotos(ctx, account, space, it) }) }) { r ->
+            r.onFailure { ctx.toast(Node.message(it)) }
+            r.onSuccess { all ->
+                if (all.isEmpty()) { ctx.toast(ctx.s(R.string.settings_gallery_none)); return@onSuccess }
+                val chosen = GallerySettings.folders(ctx, account, space).toMutableSet()
+                android.app.AlertDialog.Builder(ctx, R.style.Theme_Amana_Dialog)
+                    .setTitle(ctx.s(R.string.settings_gallery_choose_title, space))
+                    .setMultiChoiceItems(all.toTypedArray(), BooleanArray(all.size) { all[it] in chosen }) { _, i, on -> if (on) chosen.add(all[i]) else chosen.remove(all[i]) }
+                    .setPositiveButton(R.string.dialog_ok) { _, _ -> GallerySettings.setFolders(ctx, account, space, chosen); done() }
+                    .setNeutralButton(R.string.settings_gallery_reset) { _, _ -> GallerySettings.setFolders(ctx, account, space, emptySet()); done() }
+                    .setNegativeButton(R.string.dialog_cancel, null)
+                    .show()
+            }
+        }
+    }
+
     /** How many persons the gallery shows at most. */
     private fun peopleRow(): View {
         val line = ctx.muted("", 12f)
@@ -246,7 +309,7 @@ class SettingsScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    override fun onShow() { draw(); drawCaches(); jobs.start() }
+    override fun onShow() { draw(); drawCaches(); drawGallery(); jobs.start() }
 
     override fun onHide() = jobs.stop()
 }

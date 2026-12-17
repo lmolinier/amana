@@ -178,7 +178,18 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         column.addView(actionBar, LinearLayout.LayoutParams(-1, -2))
     }
 
-    override fun onShow() = load()
+    /** The version of the gallery settings the pictures on screen were chosen with. */
+    private var seenSettings = GallerySettings.version
+
+    override fun onShow() {
+        if (seenSettings != GallerySettings.version) {
+            seenSettings = GallerySettings.version
+            // A space may have been switched off, or its folders changed: start again from the node's list.
+            if (space != null && !GallerySettings.isOn(ctx, Accounts.activeId(ctx), space!!)) space = null
+            loaded = false; photos = emptyList(); albums = emptyList(); spots = null; people = null; view = null
+            load(true)
+        } else load()
+    }
 
     /** The words typed are sent to the node, which finds the pictures; nothing is sent for nothing, and an answer that is not the latest is dropped. */
     private val runSearch = Runnable {
@@ -238,14 +249,15 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         if (!force && loaded && System.currentTimeMillis() - lastRefresh < 30_000) { draw(); return }
         val account = Accounts.activeId(ctx)
         val wanted = space ?: Library.lastSpace(ctx, account) ?: PhotoSettings(ctx).space
+        val wantedOn = GallerySettings.isOn(ctx, account, wanted)
         val mine = ++generation
         if (force) Thumbs.forget(wanted)
-        if (!loaded) thread {
+        if (!loaded && wantedOn) thread {
             val cached = Library.cachedPhotos(ctx, account, wanted)
             val cachedAlbums = Library.cachedAlbums(ctx, account, wanted)
             if (cached != null) ctx.runOnUiThread {
                 if (mine == generation && !loaded) {
-                    space = wanted; spaces = listOf(wanted); photos = cached; albums = cachedAlbums ?: emptyList(); loaded = true
+                    space = wanted; spaces = listOf(wanted); photos = GallerySettings.shown(ctx, account, wanted, cached); albums = cachedAlbums ?: emptyList(); loaded = true
                     Thumbs.preloadAll(ctx, wanted, cached.map { it.stem })
                     draw()
                 }
@@ -254,7 +266,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         refreshing = true
         val seenSeq = if (force) null else knownSeq?.takeIf { loaded && space == wanted }
         Node.async(ctx, { c ->
-            val all = c.spaces().map { it.name }
+            val all = GallerySettings.on(ctx, account, c.spaces().map { it.name })
             val use = wanted.takeIf { it in all } ?: all.firstOrNull()
             // The list is read again only if the space has a newer version than the one it was read
             // at: asking costs one small answer, the list tens of thousands of rows (and a rewrite
@@ -270,9 +282,10 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             r.onSuccess { (all, use, seq, fetched) ->
                 spaces = all; space = use; error = null; loaded = true; lastRefresh = System.currentTimeMillis()
                 if (fetched != null) {
-                    photos = fetched; knownSeq = seq
-                    selected.retainAll(fetched.map { it.hash }.toSet())
-                    if (use != null) { Thumbs.prefetch(ctx, use, fetched.take(96).map { it.stem }); Thumbs.preloadAll(ctx, use, fetched.map { it.stem }) }
+                    val shown = if (use != null) GallerySettings.shown(ctx, account, use, fetched) else fetched
+                    photos = shown; knownSeq = seq
+                    selected.retainAll(shown.map { it.hash }.toSet())
+                    if (use != null) { Thumbs.prefetch(ctx, use, shown.take(96).map { it.stem }); Thumbs.preloadAll(ctx, use, shown.map { it.stem }) }
                 }
                 loadAlbums(mine, account, use)
             }.onFailure { if (!loaded) error = Node.message(it) else ctx.toast(Node.message(it)) }

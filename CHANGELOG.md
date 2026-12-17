@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+#### Added
+
+- **Galleries to configure**, on Android (Settings → Gallery) and on the web (the Galleries button): each space has its own gallery, which can be turned off, and shows all its folders or only the ones chosen. Kept on the phone or in the browser, nothing changes on the node.
+
 #### Changed
 
 - The **Photos** tab is now called **Gallery** (**Galerie** in French), on Android and on the web.

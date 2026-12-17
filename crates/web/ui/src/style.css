@@ -277,3 +277,7 @@ a:hover { text-decoration: underline; }
 .choice .mini img { width: 100%; height: 100%; object-fit: cover; }
 .qr { display: flex; justify-content: center; margin: 4px 0 14px; } .qr svg { border-radius: 10px; border: 1px solid var(--line); max-width: 100%; height: auto; }
 .quota { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; } .quota label { display: block; margin-top: 8px; }
+
+.gallery-space { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line); }
+.gallery-space:first-of-type { margin-top: 10px; }
+.gallery-folders { display: flex; flex-direction: column; gap: 6px; padding-left: 4px; }

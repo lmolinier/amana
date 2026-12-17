@@ -38,7 +38,7 @@
     <string name="photos_unreachable_title">Nœud injoignable</string>
     <string name="photos_try_again">Réessayer</string>
     <string name="photos_no_space_title">Pas encore d’espace</string>
-    <string name="photos_no_space_hint">Créez un espace dans Fichiers, ou activez la sauvegarde des photos dans les Réglages.</string>
+    <string name="photos_no_space_hint">Créez un espace dans Fichiers, activez la sauvegarde des photos, ou activez une galerie dans les Réglages.</string>
     <string name="photos_no_album_title">Pas encore d’album</string>
     <string name="photos_no_album_hint">Les albums regroupent des images sans les déplacer.</string>
     <string name="photos_new_album">Nouvel album</string>
@@ -51,6 +51,18 @@
     <string name="photos_no_people_title">Aucune personne pour le moment</string>
     <string name="photos_no_people_hint">Le nœud cherche les visages quand son index des visages est activé (réglage faces de l\'espace) ; les personnes trouvées apparaîtront ici.</string>
     <string name="settings_people_limit">Personnes affichées</string>
+    <string name="settings_gallery_title">Galerie</string>
+    <string name="settings_gallery_note">Chaque espace a sa galerie. Désactivez-en une, ou choisissez les dossiers qu\'elle montre.</string>
+    <string name="settings_gallery_off">Désactivée</string>
+    <string name="settings_gallery_all">Tous les dossiers</string>
+    <plurals name="settings_gallery_folders"><item quantity="one">%1$d dossier</item><item quantity="other">%1$d dossiers</item></plurals>
+    <string name="settings_gallery_turn_on">Activer la galerie</string>
+    <string name="settings_gallery_turn_off">Désactiver la galerie</string>
+    <string name="settings_gallery_choose">Choisir les dossiers…</string>
+    <string name="settings_gallery_choose_title">Dossiers de %1$s</string>
+    <string name="settings_gallery_none">Aucune photo dans cet espace pour l\'instant.</string>
+    <string name="settings_gallery_reset">Tous les dossiers</string>
+    <string name="settings_gallery_unreachable">Les espaces n\'ont pas pu être lus.</string>
     <string name="settings_people_mark">Visage dans les photos d\'une personne</string>
     <string name="settings_people_mark_none">Centré seulement</string>
     <string name="settings_people_mark_frame">Centré, avec un cadre</string>

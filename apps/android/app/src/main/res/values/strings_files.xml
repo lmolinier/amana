@@ -38,7 +38,7 @@
     <string name="photos_unreachable_title">Cannot reach the node</string>
     <string name="photos_try_again">Try again</string>
     <string name="photos_no_space_title">No space yet</string>
-    <string name="photos_no_space_hint">Create a space in Files, or turn on photo backup in Settings.</string>
+    <string name="photos_no_space_hint">Create a space in Files, turn on photo backup, or turn a gallery on in Settings.</string>
     <string name="photos_no_album_title">No album yet</string>
     <string name="photos_no_album_hint">Albums group pictures without moving them.</string>
     <string name="photos_new_album">New album</string>
@@ -51,6 +51,18 @@
     <string name="photos_no_people_title">No people yet</string>
     <string name="photos_no_people_hint">Faces are looked for by the node when its face index is on (setting faces of the space); the persons found will appear here.</string>
     <string name="settings_people_limit">People shown</string>
+    <string name="settings_gallery_title">Gallery</string>
+    <string name="settings_gallery_note">Each space has its own gallery. Turn one off, or choose the folders it shows.</string>
+    <string name="settings_gallery_off">Off</string>
+    <string name="settings_gallery_all">All folders</string>
+    <plurals name="settings_gallery_folders"><item quantity="one">%1$d folder</item><item quantity="other">%1$d folders</item></plurals>
+    <string name="settings_gallery_turn_on">Turn the gallery on</string>
+    <string name="settings_gallery_turn_off">Turn the gallery off</string>
+    <string name="settings_gallery_choose">Choose the folders…</string>
+    <string name="settings_gallery_choose_title">Folders of %1$s</string>
+    <string name="settings_gallery_none">No picture in this space yet.</string>
+    <string name="settings_gallery_reset">All folders</string>
+    <string name="settings_gallery_unreachable">The spaces could not be read.</string>
     <string name="settings_people_mark">Face in the pictures of a person</string>
     <string name="settings_people_mark_none">Centred only</string>
     <string name="settings_people_mark_frame">Centred, with a frame</string>
