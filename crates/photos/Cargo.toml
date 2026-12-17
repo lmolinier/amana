@@ -1,16 +1,16 @@
 [package]
 name = "amana-photos"
-version = "0.11.1"
+version = "0.11.2"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 description = "Thumbnails and metadata of the pictures of a space, kept up to date by a node hook"
 
 [dependencies]
-amana-faces = { version = "0.11.1", path = "../faces" }
-amana-crypto = { version = "0.11.1", path = "../crypto" }
-amana-node = { version = "0.11.1", path = "../node" }
-amana-shared-kernel = { version = "0.11.1", path = "../shared-kernel" }
+amana-faces = { version = "0.11.2", path = "../faces" }
+amana-crypto = { version = "0.11.2", path = "../crypto" }
+amana-node = { version = "0.11.2", path = "../node" }
+amana-shared-kernel = { version = "0.11.2", path = "../shared-kernel" }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 jpeg-decoder = { version = "0.3", default-features = false }
 jpeg-encoder = "0.7"
