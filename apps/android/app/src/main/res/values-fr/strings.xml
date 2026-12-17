@@ -132,5 +132,6 @@
     <string name="settings_note">L’application elle-même, la même quel que soit le compte : copies locales, caches, fichiers et sécurité. Les comptes, et ce qui dépend de chacun, sont dans le menu en haut à droite.</string>
     <string name="settings_account_section">Compte %1$s</string>
     <string name="settings_account_section_note">Ce qui dépend du compte en cours : ses galeries, le travail du nœud et la clé de ce téléphone pour lui.</string>
-    <string name="account_settings">Réglages du compte</string>
+    <string name="account_node">Nœud</string>
+    <string name="account_config">Configuration</string>
 </resources>

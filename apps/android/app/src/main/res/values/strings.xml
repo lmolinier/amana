@@ -143,5 +143,6 @@
     <string name="settings_note">The app itself, the same whichever account is in use: local copies, caches, files and security. The accounts, and what belongs to each, are in the menu at the top right.</string>
     <string name="settings_account_section">Account %1$s</string>
     <string name="settings_account_section_note">What belongs to the account in use: its galleries, the node\u2019s work and this phone\u2019s key for it.</string>
-    <string name="account_settings">Account settings</string>
+    <string name="account_node">Node</string>
+    <string name="account_config">Settings</string>
 </resources>

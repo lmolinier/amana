@@ -102,52 +102,98 @@ class AccountSheet(private val act: MainActivity) {
                         else -> act.s(R.string.backup_connected)
                     }, 13f, color))
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(12) })
-            addView(act.iconButton(R.drawable.ic_settings) { dialog.dismiss(); AccountSettings(act).show() }.apply { contentDescription = act.s(R.string.account_settings) })
         })
-        if (link.state == NodeLink.State.OK || link.state == NodeLink.State.SLOW) {
-            box.addView(LinearLayout(act).apply {
-                setPadding(0, act.dp(12), 0, 0)
-                val way = when (link.route) { NodeLink.RELAY -> R.string.link_relay; NodeLink.LOCAL -> R.string.link_local; else -> R.string.link_direct }
-                addView(tile(act.s(R.string.link_route), act.s(way), R.color.text), LinearLayout.LayoutParams(0, -2, 1f))
-                addView(tile(act.s(R.string.link_latency), if (link.rttMs >= 0) "${link.rttMs} ms" else "–", color),
-                    LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(8) })
-            })
-        }
+        if (link.state == NodeLink.State.OK || link.state == NodeLink.State.SLOW) box.addView(nodeBlock(link, color))
         box.addView(backupBlock(a))
+        box.addView(configBlock())
         box.contentDescription = act.s(R.string.account_chip_description, a.name) + ". " + link.detail
         return box
     }
 
-    private fun tile(label: String, value: String, valueColor: Int) = LinearLayout(act).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(act.dp(12), act.dp(8), act.dp(12), act.dp(8))
-        background = act.shape(act.col(R.color.panel), 12)
-        addView(act.muted(label, 11f))
-        addView(act.text(value, 15f, valueColor))
-    }
-
-    private fun backupBlock(a: Account) = LinearLayout(act).apply {
+    /** A panel of the account's card, one under the other. */
+    private fun panel(vararg children: View) = LinearLayout(act).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(act.dp(12), act.dp(10), act.dp(12), act.dp(10))
         background = act.shape(act.col(R.color.panel), 12)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = act.dp(8) }
-        addView(act.muted(act.s(R.string.sheet_backup_title), 11f))
+        children.forEach { addView(it) }
+    }
+
+    /** The node: the way it is reached, and the latency as a bar that fills as it grows. */
+    private fun nodeBlock(link: NodeLink.Status, color: Int): View {
+        val way = when (link.route) { NodeLink.RELAY -> R.string.link_relay; NodeLink.LOCAL -> R.string.link_local; else -> R.string.link_direct }
+        val share = if (link.rttMs >= 0) (link.rttMs.coerceAtMost(LATENCY_FULL_MS)).toFloat() / LATENCY_FULL_MS else 0f
+        return panel(
+            act.muted(act.s(R.string.account_node), 11f),
+            LinearLayout(act).apply {
+                setPadding(0, act.dp(2), 0, act.dp(6))
+                addView(act.muted(act.s(R.string.link_route), 12f), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(act.text(act.s(way), 15f))
+            },
+            LinearLayout(act).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(act.muted(act.s(R.string.link_latency), 12f), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(act.text(if (link.rttMs >= 0) "${link.rttMs} ms" else "–", 15f, color))
+            },
+            LinearLayout(act).apply {
+                weightSum = 1f
+                background = act.shape(act.col(R.color.line), 4)
+                addView(View(act).apply { background = act.shape(act.col(color), 4) }, LinearLayout.LayoutParams(0, act.dp(6), share.coerceAtLeast(0.03f)))
+                addView(View(act), LinearLayout.LayoutParams(0, act.dp(6), 1f - share.coerceAtLeast(0.03f)))
+                layoutParams = LinearLayout.LayoutParams(-1, act.dp(6)).apply { topMargin = act.dp(6) }
+            },
+        )
+    }
+
+    /** The last panel: the account's own settings, on their page. */
+    private fun configBlock(): View = panel(
+        LinearLayout(act).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(act.text(act.s(R.string.account_config), 15f), LinearLayout.LayoutParams(0, -2, 1f))
+            addView(act.icon(R.drawable.ic_settings, R.color.muted, 20), LinearLayout.LayoutParams(act.dp(20), act.dp(20)))
+        },
+    ).apply {
+        background = act.pressable(act.col(R.color.panel), 12)
+        isClickable = true
+        setOnClickListener { dialog.dismiss(); AccountSettings(act).show() }
+    }
+
+    /** The photo backup: a pictogram, lit when it is on, and where it stands; a tap opens its tab. */
+    private fun backupBlock(a: Account): View {
+        val on = PhotoSettings(act, a.id).enabled
         val run = SyncProgress.of(a.id)
+        val head = LinearLayout(act).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(FrameLayout(act).apply {
+                background = act.shape(act.col(if (on) R.color.accent else R.color.line), 34)
+                addView(act.icon(if (on) R.drawable.ic_cloud else R.drawable.ic_cloud_off, if (on) R.color.accent_on else R.color.muted, 18)
+                    .apply { layoutParams = FrameLayout.LayoutParams(act.dp(18), act.dp(18), Gravity.CENTER) })
+            }, LinearLayout.LayoutParams(act.dp(34), act.dp(34)))
+            addView(LinearLayout(act).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(act.muted(act.s(R.string.sheet_backup_title), 11f))
+                if (run != null && run.stage == SyncProgress.State.UPLOADING && run.total > 0) addView(act.text(act.s(R.string.sheet_backup_running), 15f, R.color.accent))
+                else backupText(a).let { (text, tint) -> addView(act.text(text, 15f, tint)) }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(12) })
+        }
+        val progress = mutableListOf<View>(head)
         if (run != null && run.stage == SyncProgress.State.UPLOADING && run.total > 0) {
-            addView(act.text(act.s(R.string.sheet_backup_running), 15f, R.color.accent))
-            addView(android.widget.ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
+            progress += android.widget.ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
                 max = 1000
-                progress = if (run.totalBytes > 0) (1000L * run.doneBytes / run.totalBytes).toInt() else (1000L * run.done / run.total).toInt()
+                this.progress = if (run.totalBytes > 0) (1000L * run.doneBytes / run.totalBytes).toInt() else (1000L * run.done / run.total).toInt()
                 progressTintList = android.content.res.ColorStateList.valueOf(act.col(R.color.accent))
                 progressBackgroundTintList = android.content.res.ColorStateList.valueOf(act.col(R.color.line))
-            }, LinearLayout.LayoutParams(-1, act.dp(8)).apply { topMargin = act.dp(8); bottomMargin = act.dp(6) })
-            addView(act.muted(
+                layoutParams = LinearLayout.LayoutParams(-1, act.dp(8)).apply { topMargin = act.dp(8); bottomMargin = act.dp(6) }
+            }
+            progress += act.muted(
                 listOf(act.s(R.string.backup_st_done_of, run.done, run.total), if (run.speed > 0) BackupText.rate(run.speed) else "")
-                    .filter { it.isNotEmpty() }.joinToString(" · "), 12f))
-            run.active.firstOrNull()?.let { addView(act.muted(it, 11f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE }) }
-        } else {
-            val (text, tint) = backupText(a)
-            addView(act.text(text, 15f, tint))
+                    .filter { it.isNotEmpty() }.joinToString(" · "), 12f)
+            run.active.firstOrNull()?.let { progress += act.muted(it, 11f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE } }
+        }
+        return panel(*progress.toTypedArray()).apply {
+            background = act.pressable(act.col(R.color.panel), 12)
+            isClickable = true
+            setOnClickListener { dialog.dismiss(); act.show(BACKUP_TAB) }
         }
     }
 
@@ -193,5 +239,11 @@ class AccountSheet(private val act: MainActivity) {
             if (note != null) addView(act.muted(note, 12f))
         }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(12) })
         if (trail != null) addView(act.text(trail, 18f, R.color.accent))
+    }
+
+    private companion object {
+        /** The latency at which the bar is full. */
+        const val LATENCY_FULL_MS = 300L
+        const val BACKUP_TAB = 2
     }
 }

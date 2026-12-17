@@ -4,7 +4,7 @@
 
 #### Changed
 
-- Android: the settings are split. What belongs to **the account in use** (its galleries, the node's work, this phone's key for it) is on its own page, opened by the **settings button in the account's card** of the account menu at the top right; there is no second list of accounts in Settings. The **Settings** tab keeps what is the phone's own and the same whichever account is in use (local copies, caches, Files app, security). The "Advanced" heading is gone.
+- Android: the settings are split. The account's card in the account menu (top right) has a **Node** panel (how it is reached, and the latency as a bar), the **photo backup** as a lit or crossed-out pictogram that opens the Backup tab, and a last **Configuration** panel that opens the account's own page (its galleries, the node's work, this phone's key for it). There is no second list of accounts in Settings. The **Settings** tab keeps what is the phone's own and the same whichever account is in use (local copies, caches, Files app, security). The "Advanced" heading is gone.
 
 ## 0.11.1 — 2026-12-17
 
