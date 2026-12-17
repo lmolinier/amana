@@ -3,7 +3,7 @@
   The words of the app. English is the default; res/values-fr/ has the French. A new text goes here
   first, named by the screen it belongs to (login_, account_, settings_, dialog_, error_), and is
   read with getString(R.string.x) or UiText. Screens written before the i18n are being moved here
-  one by one: what is not here yet is still in the code (the Backup, Files and Photos tabs, the
+  one by one: what is not here yet is still in the code (the Backup, Files and Gallery tabs, the
   documents provider, the backup's notification).
 -->
 <resources>
@@ -11,7 +11,7 @@
 
     <!-- Tabs and top bar -->
     <string name="tab_files">Files</string>
-    <string name="tab_photos">Photos</string>
+    <string name="tab_photos">Gallery</string>
     <string name="tab_backup">Backup</string>
     <string name="tab_settings">Settings</string>
     <string name="account_chip_description">Accounts. In use: %1$s</string>

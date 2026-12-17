@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+#### Changed
+
+- The **Photos** tab is now called **Gallery** (**Galerie** in French), on Android and on the web.
+
 #### Fixed
 
 - Android: the **gallery shows the videos** again (with their thumbnail and a play button; tapping opens the system player), and the **HEIC, AVIF and TIFF** pictures. They were dropped from the list because only picture extensions were kept.

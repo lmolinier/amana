@@ -5,5 +5,5 @@ import Gallery from './views/Gallery.vue';
 
 export const APPS = [
   { id: 'files', name: 'Files', icon: 'folder', component: Files },
-  { id: 'gallery', name: 'Photos', icon: 'gallery', component: Gallery },
+  { id: 'gallery', name: 'Gallery', icon: 'gallery', component: Gallery },
 ];

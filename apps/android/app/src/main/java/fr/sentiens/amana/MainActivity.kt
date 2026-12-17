@@ -14,7 +14,7 @@ import androidx.core.view.ViewCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.core.view.WindowInsetsCompat
 
-/** Files, Photos, Backup and Settings, in the look of the web interface. */
+/** Files, Gallery, Backup and Settings, in the look of the web interface. */
 class MainActivity : ComponentActivity() {
     private lateinit var screens: List<Screen>
     private lateinit var tabs: List<LinearLayout>

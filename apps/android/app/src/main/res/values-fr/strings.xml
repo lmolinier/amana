@@ -2,7 +2,7 @@
 <resources>
     <!-- Onglets et barre du haut -->
     <string name="tab_files">Fichiers</string>
-    <string name="tab_photos">Photos</string>
+    <string name="tab_photos">Galerie</string>
     <string name="tab_backup">Sauvegarde</string>
     <string name="tab_settings">Réglages</string>
     <string name="account_chip_description">Comptes. En cours : %1$s</string>

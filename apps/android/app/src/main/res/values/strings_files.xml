@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Files and Photos tabs, the picture viewer and the documents provider. -->
+<!-- The Files and Gallery tabs, the picture viewer and the documents provider. -->
 <resources>
     <!-- Files -->
     <string name="files_no_account_title">No account yet</string>

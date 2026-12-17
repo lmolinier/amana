@@ -267,7 +267,7 @@ onBeforeUnmount(() => { token++; clearTimeout(timer); window.removeEventListener
 <template>
   <div class="page-head">
     <div>
-      <h1>{{ album ? album.name : 'Photos' }}</h1>
+      <h1>{{ album ? album.name : 'Gallery' }}</h1>
       <div class="sub">
         <template v-if="album">{{ count(album) }} picture{{ count(album) === 1 ? '' : 's' }} · album of {{ space }}</template>
         <template v-else>{{ photos.length }} picture{{ photos.length === 1 ? '' : 's' }}{{ space ? ' in ' + space : '' }}</template>
