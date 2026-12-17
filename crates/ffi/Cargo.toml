@@ -1,6 +1,6 @@
 [package]
 name = "amana-ffi"
-version = "0.10.10"
+version = "0.11.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -15,9 +15,9 @@ path = "src/bin/uniffi-bindgen.rs"
 crate-type = ["staticlib", "cdylib", "lib"]
 
 [dependencies]
-amana-client = { version = "0.10.0", path = "../client" }
-amana-crypto = { version = "0.10.0", path = "../crypto" }
-amana-faces = { version = "0.10.0", path = "../faces" }
+amana-client = { version = "0.11.0", path = "../client" }
+amana-crypto = { version = "0.11.0", path = "../crypto" }
+amana-faces = { version = "0.11.0", path = "../faces" }
 serde_json = "1.0.154"
 thiserror = "2.0.21"
 uniffi = { version = "0.33.0", features = ["cli"] }
