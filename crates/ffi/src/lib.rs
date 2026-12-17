@@ -941,6 +941,23 @@ impl AmanaClient {
         }
     }
 
+    /// Opens a file to be read by ranges (see [`AmanaClient::read_range`]) and gives its size.
+    pub fn open_range(&self, space: String, path: String) -> Result<u64, AmanaError> {
+        Ok(self.inner.open_range(&space, &path)?)
+    }
+
+    /// Reads up to `len` bytes of a file from `offset`, fetching only the chunks that hold them
+    /// (a player's reads: a video starts at once and can jump). Less at the end, nothing past it.
+    pub fn read_range(
+        &self,
+        space: String,
+        path: String,
+        offset: u64,
+        len: u32,
+    ) -> Result<Vec<u8>, AmanaError> {
+        Ok(self.inner.read_range(&space, &path, offset, len as usize)?)
+    }
+
     /// Creates an empty folder (and the folders above it).
     pub fn make_dir(&self, space: String, path: String) -> Result<(), AmanaError> {
         Ok(self.inner.mkdir(&space, &path)?)

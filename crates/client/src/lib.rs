@@ -14,6 +14,7 @@
 mod backend;
 mod download;
 mod key;
+mod ranges;
 
 use amana_shared_kernel::LockExt;
 use std::{
@@ -111,6 +112,8 @@ pub struct Client {
     peers: Arc<download::Peers>,
     /// The relay this client was given, to show in a diagnosis.
     relay: Option<String>,
+    /// The file being read by ranges (a video that plays), and the chunks of it read last.
+    ranges: Mutex<Option<ranges::Open>>,
 }
 
 /// How long a session is reused for downloads.
@@ -140,6 +143,7 @@ impl Client {
             session: Mutex::new(None),
             peers: Arc::default(),
             relay,
+            ranges: Mutex::new(None),
         })
     }
 

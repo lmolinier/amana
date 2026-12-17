@@ -8,7 +8,7 @@ use std::{
 };
 
 use amana_crypto::Hasher;
-use amana_library::{open_chunk, FileRecord};
+use amana_library::{open_chunk, ChunkRef, FileRecord};
 use amana_net::{Fetched, Network, Outcome, PartialChunk, Peer, Swarm, Verify};
 use amana_remote::Session;
 use tokio::{sync::mpsc, time::timeout};
@@ -181,6 +181,57 @@ pub(crate) async fn download(
         peers_reached,
         shares,
     })
+}
+
+/// The plain content of some chunks of a file, in the order given, each from whichever peer has
+/// it and checked as it arrives: what a player that jumps about in a video needs, instead of the
+/// whole file.
+pub(crate) async fn fetch_chunks(
+    network: &Network,
+    session: &Session,
+    chunks: &[ChunkRef],
+    options: DownloadOptions,
+    peers: &Arc<Peers>,
+) -> Result<Vec<Vec<u8>>, ClientError> {
+    if chunks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sources = connect_all(network, session, options, peers).await;
+    if sources.is_empty() {
+        return Err(ClientError::Invalid(
+            "no peer could be reached to download from".into(),
+        ));
+    }
+    let per_peer = options.parallelism.max(1).div_ceil(sources.len()).max(4);
+    let owned = Arc::new(chunks.to_vec());
+    let verify: Verify<Vec<u8>> = {
+        let chunks = owned.clone();
+        Box::new(move |index, sealed| open_chunk(&chunks[index], sealed).ok())
+    };
+    let mut swarm = Swarm::start(
+        sources.into_iter().map(|s| s.peer).collect(),
+        chunks.iter().map(|c| PartialChunk::new(c.id)).collect(),
+        per_peer,
+        verify,
+    );
+    swarm.allow(chunks.len());
+    let mut got: Vec<Option<Vec<u8>>> = vec![None; chunks.len()];
+    for _ in 0..chunks.len() {
+        let Some(Fetched { index, outcome }) = swarm.next().await else {
+            break;
+        };
+        match outcome {
+            Outcome::Done { value, .. } => got[index] = Some(value),
+            Outcome::Missing | Outcome::Interrupted(_) => {
+                return Err(ClientError::Invalid(
+                    "a chunk of the file is unavailable on every reachable peer".into(),
+                ));
+            }
+        }
+    }
+    got.into_iter()
+        .map(|c| c.ok_or_else(|| ClientError::Invalid("a chunk of the file did not arrive".into())))
+        .collect()
 }
 
 /// The peers the node vouches for: the ones already connected, else the first that answers (and

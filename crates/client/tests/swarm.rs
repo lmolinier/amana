@@ -190,6 +190,49 @@ fn commands_upload_and_list_through_the_control_channel() {
 }
 
 #[test]
+fn a_range_of_a_file_is_read_without_the_rest_of_it() {
+    let s = setup();
+    let alice = Member::new(&s.rt);
+    alice.node.create_space("docs").unwrap();
+    let data = random(12 * 1024 * 1024, 11);
+    alice
+        .node
+        .add_file("docs", "movie.bin", std::io::Cursor::new(data.clone()))
+        .unwrap();
+    let client = authorized(&s, &alice, "laptop");
+
+    assert_eq!(
+        client.open_range("docs", "movie.bin").unwrap(),
+        data.len() as u64
+    );
+    // The start, a few kilobytes in the middle, a read that crosses chunks, and the end.
+    for (offset, len) in [
+        (0u64, 4096usize),
+        (5_000_123, 70_000),
+        (1_000_000, 6 * 1024 * 1024),
+        (data.len() as u64 - 1000, 5000),
+    ] {
+        let got = client.read_range("docs", "movie.bin", offset, len).unwrap();
+        let end = (offset as usize + len).min(data.len());
+        assert_eq!(got, data[offset as usize..end], "offset {offset} len {len}");
+    }
+    // Nothing past the end.
+    assert!(client
+        .read_range("docs", "movie.bin", data.len() as u64 + 10, 100)
+        .unwrap()
+        .is_empty());
+    // A file that is not open yet is opened by the first read.
+    alice
+        .node
+        .add_file("docs", "b.bin", std::io::Cursor::new(vec![7u8; 5000]))
+        .unwrap();
+    assert_eq!(
+        client.read_range("docs", "b.bin", 4990, 100).unwrap(),
+        vec![7u8; 10]
+    );
+}
+
+#[test]
 fn a_read_comes_from_every_member_that_has_the_chunks() {
     let s = setup();
     let alice = Member::new(&s.rt);
