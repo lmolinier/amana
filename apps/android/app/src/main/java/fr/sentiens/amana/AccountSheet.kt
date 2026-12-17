@@ -99,109 +99,79 @@ class AccountSheet(private val act: MainActivity) {
                     when (link.state) {
                         NodeLink.State.CHECKING -> act.s(R.string.backup_checking_connection)
                         NodeLink.State.DOWN -> link.detail.ifEmpty { act.s(R.string.link_cannot_reach) }
-                        else -> act.s(R.string.backup_connected)
+                        else -> act.s(R.string.backup_connected) + " · " + act.s(when (link.route) { NodeLink.RELAY -> R.string.link_relay; NodeLink.LOCAL -> R.string.link_local; else -> R.string.link_direct })
                     }, 13f, color))
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(12) })
         })
-        if (link.state == NodeLink.State.OK || link.state == NodeLink.State.SLOW) box.addView(nodeBlock(link, color))
-        // The backup and the configuration share a line.
+        // The node, the backup and the configuration: three tiles of one look, on one line.
         box.addView(LinearLayout(act).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = act.dp(8) }
-            addView(backupBlock(a).apply { layoutParams = LinearLayout.LayoutParams(0, -1, 1f) })
-            addView(configBlock().apply {
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = act.dp(8) }
-            })
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = act.dp(10) }
+            addView(nodeTile(link, color), tileParams(first = true))
+            addView(backupTile(a), tileParams())
+            addView(configTile(), tileParams())
         })
         box.contentDescription = act.s(R.string.account_chip_description, a.name) + ". " + link.detail
         return box
     }
 
-    /** A panel of the account's card, one under the other. */
-    private fun panel(vararg children: View) = LinearLayout(act).apply {
+    private fun tileParams(first: Boolean = false) = LinearLayout.LayoutParams(0, -1, 1f).apply { if (!first) leftMargin = act.dp(8) }
+
+    /**
+     * One tile: a round pictogram, a name and a line under it, and what goes below (a bar). All
+     * three tiles of the card are made by it, so they look alike; a tap goes where [onTap] says.
+     */
+    private fun tile(icon: Int, lit: Int?, name: String, line: String?, lineColor: Int, below: View?, onTap: (() -> Unit)?) = LinearLayout(act).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(act.dp(12), act.dp(10), act.dp(12), act.dp(10))
-        background = act.shape(act.col(R.color.panel), 12)
-        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = act.dp(8) }
-        children.forEach { addView(it) }
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(act.dp(8), act.dp(10), act.dp(8), act.dp(10))
+        background = if (onTap != null) act.pressable(act.col(R.color.panel), 12) else act.shape(act.col(R.color.panel), 12)
+        addView(FrameLayout(act).apply {
+            background = act.shape(if (lit != null) act.col(lit) else act.col(R.color.line), 34)
+            addView(act.icon(icon, if (lit != null) R.color.accent_on else R.color.muted, 18)
+                .apply { layoutParams = FrameLayout.LayoutParams(act.dp(18), act.dp(18), Gravity.CENTER) })
+        }, LinearLayout.LayoutParams(act.dp(34), act.dp(34)))
+        addView(act.text(name, 13f).apply { gravity = Gravity.CENTER; setPadding(0, act.dp(6), 0, 0) })
+        if (line != null) addView(act.text(line, 12f, lineColor).apply { gravity = Gravity.CENTER; maxLines = 2 })
+        if (below != null) addView(below)
+        if (onTap != null) { isClickable = true; setOnClickListener { onTap() } }
     }
 
-    /** The node: the way it is reached, and the latency as a bar that fills as it grows. */
-    private fun nodeBlock(link: NodeLink.Status, color: Int): View {
-        val way = when (link.route) { NodeLink.RELAY -> R.string.link_relay; NodeLink.LOCAL -> R.string.link_local; else -> R.string.link_direct }
-        val share = if (link.rttMs >= 0) (link.rttMs.coerceAtMost(LATENCY_FULL_MS)).toFloat() / LATENCY_FULL_MS else 0f
-        return panel(
-            act.muted(act.s(R.string.account_node), 11f),
-            LinearLayout(act).apply {
-                setPadding(0, act.dp(2), 0, act.dp(6))
-                addView(act.muted(act.s(R.string.link_route), 12f), LinearLayout.LayoutParams(0, -2, 1f))
-                addView(act.text(act.s(way), 15f))
-            },
-            LinearLayout(act).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(act.muted(act.s(R.string.link_latency), 12f), LinearLayout.LayoutParams(0, -2, 1f))
-                addView(act.text(if (link.rttMs >= 0) "${link.rttMs} ms" else "–", 15f, color))
-            },
-            LinearLayout(act).apply {
-                weightSum = 1f
-                background = act.shape(act.col(R.color.line), 4)
-                addView(View(act).apply { background = act.shape(act.col(color), 4) }, LinearLayout.LayoutParams(0, act.dp(6), share.coerceAtLeast(0.03f)))
-                addView(View(act), LinearLayout.LayoutParams(0, act.dp(6), 1f - share.coerceAtLeast(0.03f)))
-                layoutParams = LinearLayout.LayoutParams(-1, act.dp(6)).apply { topMargin = act.dp(6) }
-            },
-        )
+    /** The node: its latency as a number and as a bar that fills as it grows. */
+    private fun nodeTile(link: NodeLink.Status, color: Int): View {
+        val up = link.state == NodeLink.State.OK || link.state == NodeLink.State.SLOW
+        val share = if (up && link.rttMs >= 0) (link.rttMs.coerceAtMost(LATENCY_FULL_MS)).toFloat() / LATENCY_FULL_MS else 0f
+        val bar = LinearLayout(act).apply {
+            weightSum = 1f
+            background = act.shape(act.col(R.color.line), 4)
+            val fill = share.coerceAtLeast(0.04f)
+            addView(View(act).apply { background = act.shape(act.col(color), 4) }, LinearLayout.LayoutParams(0, act.dp(5), fill))
+            addView(View(act), LinearLayout.LayoutParams(0, act.dp(5), 1f - fill))
+            layoutParams = LinearLayout.LayoutParams(-1, act.dp(5)).apply { topMargin = act.dp(6) }
+        }
+        return tile(R.drawable.ic_signal, color, act.s(R.string.account_node), if (up && link.rttMs >= 0) "${link.rttMs} ms" else "–", color, if (up) bar else null, null)
     }
 
-    /** The last panel: the account's own settings, on their page. */
-    private fun configBlock(): LinearLayout = panel(
-        LinearLayout(act).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(act.text(act.s(R.string.account_config), 15f), LinearLayout.LayoutParams(0, -2, 1f))
-            addView(act.icon(R.drawable.ic_settings, R.color.muted, 20), LinearLayout.LayoutParams(act.dp(20), act.dp(20)))
-        },
-    ).apply {
-        background = act.pressable(act.col(R.color.panel), 12)
-        isClickable = true
-        setOnClickListener { dialog.dismiss(); AccountSettings(act).show() }
-    }
-
-    /** The photo backup: a pictogram, lit when it is on, and where it stands; a tap opens its tab. */
-    private fun backupBlock(a: Account): View {
+    /** The photo backup: lit when it is on, crossed out when it is off, and where it stands; a tap opens its tab. */
+    private fun backupTile(a: Account): View {
         val on = PhotoSettings(act, a.id).enabled
         val run = SyncProgress.of(a.id)
-        val head = LinearLayout(act).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(FrameLayout(act).apply {
-                background = act.shape(act.col(if (on) R.color.accent else R.color.line), 34)
-                addView(act.icon(if (on) R.drawable.ic_cloud else R.drawable.ic_cloud_off, if (on) R.color.accent_on else R.color.muted, 18)
-                    .apply { layoutParams = FrameLayout.LayoutParams(act.dp(18), act.dp(18), Gravity.CENTER) })
-            }, LinearLayout.LayoutParams(act.dp(34), act.dp(34)))
-            addView(LinearLayout(act).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(act.muted(act.s(R.string.sheet_backup_title), 11f))
-                if (run != null && run.stage == SyncProgress.State.UPLOADING && run.total > 0) addView(act.text(act.s(R.string.sheet_backup_running), 15f, R.color.accent))
-                else backupText(a).let { (text, tint) -> addView(act.text(text, 15f, tint)) }
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = act.dp(12) })
+        val running = run != null && run.stage == SyncProgress.State.UPLOADING && run.total > 0
+        val (text, tint) = if (running) act.s(R.string.sheet_backup_running) to R.color.accent else backupText(a)
+        val bar = if (!running) null else android.widget.ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progress = if (run!!.totalBytes > 0) (1000L * run.doneBytes / run.totalBytes).toInt() else (1000L * run.done / run.total).toInt()
+            progressTintList = android.content.res.ColorStateList.valueOf(act.col(R.color.accent))
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(act.col(R.color.line))
+            layoutParams = LinearLayout.LayoutParams(-1, act.dp(5)).apply { topMargin = act.dp(6) }
         }
-        val progress = mutableListOf<View>(head)
-        if (run != null && run.stage == SyncProgress.State.UPLOADING && run.total > 0) {
-            progress += android.widget.ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
-                max = 1000
-                this.progress = if (run.totalBytes > 0) (1000L * run.doneBytes / run.totalBytes).toInt() else (1000L * run.done / run.total).toInt()
-                progressTintList = android.content.res.ColorStateList.valueOf(act.col(R.color.accent))
-                progressBackgroundTintList = android.content.res.ColorStateList.valueOf(act.col(R.color.line))
-                layoutParams = LinearLayout.LayoutParams(-1, act.dp(8)).apply { topMargin = act.dp(8); bottomMargin = act.dp(6) }
-            }
-            progress += act.muted(
-                listOf(act.s(R.string.backup_st_done_of, run.done, run.total), if (run.speed > 0) BackupText.rate(run.speed) else "")
-                    .filter { it.isNotEmpty() }.joinToString(" · "), 12f)
-            run.active.firstOrNull()?.let { progress += act.muted(it, 11f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.MIDDLE } }
+        return tile(if (on) R.drawable.ic_cloud else R.drawable.ic_cloud_off, if (on) R.color.accent else null, act.s(R.string.sheet_backup_title), text, tint, bar) {
+            dialog.dismiss(); act.show(BACKUP_TAB)
         }
-        return panel(*progress.toTypedArray()).apply {
-            background = act.pressable(act.col(R.color.panel), 12)
-            isClickable = true
-            setOnClickListener { dialog.dismiss(); act.show(BACKUP_TAB) }
-        }
+    }
+
+    /** The account's own settings, on their page. */
+    private fun configTile(): View = tile(R.drawable.ic_settings, null, act.s(R.string.account_config), null, R.color.muted, null) {
+        dialog.dismiss(); AccountSettings(act).show()
     }
 
     /** One line about an account's backup, and its colour: from the settings and the last pass, no network. */
