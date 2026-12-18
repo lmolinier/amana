@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Amana: encrypted storage shared within a community</title>
+<meta name="description" content="Amana is encrypted, self-hosted file storage shared within a community. Each member hosts the others' encrypted backups, and nobody but you can read your files.">
+<meta name="theme-color" content="#A8492F">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="assets/favicon.ico" sizes="any">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="manifest" href="assets/site.webmanifest">
+<meta property="og:title" content="Amana">
+<meta property="og:description" content="Encrypted, self-hosted file storage shared within a community (family, friends).">
+<meta property="og:image" content="https://lmolinier.github.io/amana/assets/banner.png">
+<meta property="og:type" content="website">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#" aria-label="Amana">
+    <img class="logo-light" src="assets/logo-horizontal-light.svg" alt="Amana" height="36">
+    <img class="logo-dark" src="assets/logo-horizontal-dark.svg" alt="" height="36">
+  </a>
+  <nav>
+    <a href="#how">How it works</a>
+    <a href="#install">Install</a>
+    <a href="docs/getting-started.html">Guide</a>
+    <a href="https://github.com/lmolinier/amana">GitHub</a>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>Your files, kept by the people you trust.</h1>
+  <p class="lead">Amana is encrypted file storage shared within a community. Each member runs a node and hosts the others' encrypted backups, without being able to read them. No company in the middle.</p>
+  <p class="cta">
+    <a class="btn primary" href="#install">Install Amana</a>
+    <a class="btn" href="docs/getting-started.html">Getting started</a>
+  </p>
+  <p class="note"><strong>Not audited yet.</strong> Network sharing between nodes works, but do not put data in it that you cannot afford to lose or to see disclosed. See <a href="https://github.com/lmolinier/amana/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+</section>
+
+<section id="how">
+  <h2>How it works</h2>
+  <div class="cards">
+    <article>
+      <h3>Encrypted before it leaves</h3>
+      <p>Files are split into chunks and encrypted on your machine. Hosts only ever hold encrypted bytes, named by their hash.</p>
+    </article>
+    <article>
+      <h3>Hosted by your community</h3>
+      <p>Each space you own is replicated to members of your family or friends, within a quota they set. If you are offline, readers use your hosts' copy.</p>
+    </article>
+    <article>
+      <h3>Shared with specific people</h3>
+      <p>Give someone a key to a space, read-only. Revoke it later, and their open connections are cut. Admission checks a fingerprint, so a man in the middle cannot slip in.</p>
+    </article>
+    <article>
+      <h3>Behind any router</h3>
+      <p>Nodes find each other through a rendezvous directory and connect directly (NAT hole punching) or through an end-to-end encrypted relay that sees nothing readable.</p>
+    </article>
+    <article>
+      <h3>Checks that it is still there</h3>
+      <p>Hosts are audited with fresh cryptographic challenges, damaged chunks are repaired from other copies, and the disk is re-read regularly.</p>
+    </article>
+    <article>
+      <h3>Photos and files, everywhere</h3>
+      <p>A command line, a web interface, a macOS app, and an Android app with a gallery, a map, people, and automatic photo backup.</p>
+    </article>
+  </div>
+</section>
+
+<section id="install">
+  <h2>Install</h2>
+  <div class="cols">
+    <div>
+      <h3>macOS and Linux</h3>
+      <pre><code># Homebrew
+brew tap lmolinier/amana https://github.com/lmolinier/amana
+brew install amana
+
+# or the install script (run it again to update)
+curl -fsSL https://raw.githubusercontent.com/lmolinier/amana/main/install.sh | sh</code></pre>
+      <p>Then <code>amana init</code>, <code>amanad run</code>, and follow the <a href="docs/getting-started.html">getting started guide</a>. To keep the node running: <code>amana service install</code>.</p>
+    </div>
+    <div>
+      <h3>Apps</h3>
+      <p>The macOS app and the Android APK are attached to every release, with their SHA-256 checksums.</p>
+      <p><a class="btn" href="https://github.com/lmolinier/amana/releases/latest">Latest release</a></p>
+      <p class="muted">The macOS app is not signed. The Android APK is installed from outside the Play Store.</p>
+    </div>
+  </div>
+</section>
+
+<section id="open">
+  <h2>Open source</h2>
+  <p>Amana is written in Rust and released under the <a href="https://github.com/lmolinier/amana/blob/main/LICENSE">AGPL-3.0-or-later</a>. The rendezvous service and the relay are small containers you can host yourself; see <a href="https://github.com/lmolinier/amana/blob/main/deploy/README.md">deploy/</a>.</p>
+  <p>
+    <a href="https://github.com/lmolinier/amana">Source</a> ·
+    <a href="https://github.com/lmolinier/amana/blob/main/CHANGELOG.md">Changelog</a> ·
+    <a href="https://github.com/lmolinier/amana/issues">Issues</a> ·
+    <a href="https://github.com/lmolinier/amana/blob/main/SECURITY.md">Security</a>
+  </p>
+</section>
+</main>
+
+<footer>
+  <p><em>Amana</em> comes from the Arabic <em>amāna</em>: trust, and the deposit kept for someone and returned intact.</p>
+</footer>
+</body>
+</html>
