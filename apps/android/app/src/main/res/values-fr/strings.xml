@@ -127,4 +127,5 @@
     <string name="settings_account_section_note">Ce qui dépend du compte en cours : ses galeries, le travail du nœud et la clé de ce téléphone pour lui.</string>
     <string name="account_config">Configuration</string>
     <string name="account_app_settings">Réglages de l’application</string>
+    <string name="about_version">Version %1$s</string>
 </resources>

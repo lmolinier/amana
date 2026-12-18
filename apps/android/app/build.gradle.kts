@@ -10,9 +10,12 @@ android {
         applicationId = "fr.sentiens.amana"
         minSdk = 26
         targetSdk = 35
-        // CI passes the release version: -PversionName=0.5.2 -PversionCode=502.
+        // CI passes the release version: -PversionName=0.5.2 -PversionCode=502. Without it, a local build
+        // takes the version of the workspace, so that the "about" of the app is not a stale number.
+        val workspaceVersion = rootProject.file("../../apps/amana/Cargo.toml").readLines()
+            .firstNotNullOfOrNull { Regex("""^version\s*=\s*"([^"]+)"""").find(it)?.groupValues?.get(1) } ?: "0.0.0"
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
-        versionName = (project.findProperty("versionName") as String?) ?: "0.5.1"
+        versionName = (project.findProperty("versionName") as String?) ?: workspaceVersion
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
     // A release is signed with the keystore of ANDROID_KEYSTORE_FILE (and _PASSWORD, ANDROID_KEY_ALIAS,

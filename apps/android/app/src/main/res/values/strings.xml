@@ -138,4 +138,5 @@
     <string name="settings_account_section_note">What belongs to the account in use: its galleries, the node\u2019s work and this phone\u2019s key for it.</string>
     <string name="account_config">Settings</string>
     <string name="account_app_settings">App settings</string>
+    <string name="about_version">Version %1$s</string>
 </resources>

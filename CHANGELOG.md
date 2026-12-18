@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+#### Added
+
+- Android: **a tap on the logo shows the version of the app** (an "about" box). A build made without the release version takes the one of the workspace, no longer a fixed old number.
+
 ## 0.11.4 — 2026-12-18
 
 #### Fixed
