@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+#### Changed
+
+- Android: **a video from the network starts once about five seconds are held**, and the app keeps twenty seconds read ahead of the position, so that it plays without stopping at once. The part of the bar that is held is grey. The line "File on this phone, hardware decoding" under the bar is gone.
+
 #### Added
 
-- Android: **a tap on the logo opens an "about" window**: the logo, the version of the app, what Amana is, and links to the source on GitHub, to the notes of this version and to the licence. A build made without the release version takes the one of the workspace, no longer a fixed old number.
+- Android: **a tap on the logo opens an "about" window**: the logo, the version of the app, what Amana is, and links to the source on GitHub (with its logo), to the notes of this version and to the licence. A build made without the release version takes the one of the workspace, no longer a fixed old number.
 
 ## 0.11.4 — 2026-12-18
 

@@ -199,10 +199,7 @@
     <string name="account_space">Space</string>
     <string name="video_buffer">Buffered %1$d s</string>
     <string name="video_buffer_full">Buffered</string>
-    <string name="video_from_phone">File on this phone</string>
     <string name="video_speed">%1$s MB/s</string>
-    <string name="video_decoder_hardware">hardware decoding</string>
-    <string name="video_decoder_software">software decoding</string>
     <string name="video_dropped">%1$d frames dropped</string>
     <string name="video_wait_network">Waiting for the network</string>
     <string name="video_wait_decoder">The phone cannot decode fast enough</string>
