@@ -51,7 +51,7 @@ object NetworkWatch {
         val live = synchronized(clients) { clients.mapNotNull { it.get() } }
         worker.execute {
             live.forEach { runCatching { it.networkChanged() } }
-            android.os.Handler(android.os.Looper.getMainLooper()).post { NodeLink.check() }
+            Background.main.post { NodeLink.check() }
         }
     }
 }

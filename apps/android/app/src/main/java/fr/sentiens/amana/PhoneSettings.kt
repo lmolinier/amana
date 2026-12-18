@@ -6,7 +6,6 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import kotlin.concurrent.thread
 
 /**
  * What belongs to the app on this phone, the same for every account: local copies, caches, the
@@ -140,7 +139,7 @@ class PhoneSettings(private val ctx: MainActivity) {
     /** The size of each cache (walking the folders: off the screen's thread). */
     private fun drawCaches() {
         val account = Accounts.activeId(ctx)
-        thread {
+        Background.io.execute {
             val used = CacheSettings.Kind.values().associateWith { CacheSettings.used(ctx, it) }
             val matched = LocalCopies.count(ctx, account)
             ctx.runOnUiThread {

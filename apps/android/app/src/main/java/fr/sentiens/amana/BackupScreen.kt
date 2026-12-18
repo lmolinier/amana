@@ -14,7 +14,6 @@ import android.widget.TextView
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.concurrent.thread
 
 /**
  * The whole of the photo backup on one page, in the order people look for it: how it is doing
@@ -389,7 +388,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         }
         val wait = ctx.loadingView().apply { layoutParams = LinearLayout.LayoutParams(-1, ctx.dp(120)) }
         foldersBox.addView(wait)
-        thread {
+        Background.io.execute {
             val found = PhotoSync.folders(ctx)
             ctx.runOnUiThread {
                 if (mine != foldersGeneration) return@runOnUiThread
@@ -437,7 +436,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             foldersDirty = true
             draw()
         }
-        thread {
+        Background.io.execute {
             val samples = PhotoSync.samples(ctx, folder.id)
             for (sample in samples) {
                 val bitmap = PhotoSync.thumbnail(ctx, sample, 240)
@@ -471,11 +470,15 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         }
     }
 
+    /** Which reading of the counts is the latest: an older one that ends after a newer one is dropped. */
+    private var countGeneration = 0
+
     private fun count() {
-        thread {
+        val mine = ++countGeneration
+        Background.io.execute {
             val counts = runCatching { PhotoSync.counts(ctx) }.getOrNull()
             val snap = Snapshot(counts?.first ?: -1, counts?.second ?: -1, PhotoSync.blocker(ctx), PhotoSync.nextScheduled(ctx))
-            ctx.runOnUiThread { snapshot = snap; drawStatus() }
+            ctx.runOnUiThread { if (mine == countGeneration) { snapshot = snap; drawStatus() } }
         }
     }
 
@@ -642,10 +645,14 @@ class BackupScreen(act: MainActivity) : Screen(act) {
 
     // --- History ---
 
+    private var historyGeneration = 0
+
     private fun drawHistory() {
-        thread {
+        val mine = ++historyGeneration
+        Background.io.execute {
             val runs = SyncLog.runs(ctx)
             ctx.runOnUiThread {
+                if (mine != historyGeneration) return@runOnUiThread
                 lastUpload = runs.firstOrNull { it.uploaded > 0 }
                 history.removeAllViews()
                 historyCard.visibility = if (runs.isEmpty()) View.GONE else View.VISIBLE

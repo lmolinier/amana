@@ -170,7 +170,7 @@ class MainActivity : ComponentActivity() {
     fun logout(a: Account) {
         confirm(s(R.string.logout_title, a.name), s(R.string.logout_message), s(R.string.logout_action)) {
             toast(s(R.string.logout_busy))
-            kotlin.concurrent.thread {
+            Background.io.execute {
                 val r = runCatching { Config.logout(this, a, false) }
                 runOnUiThread {
                     if (r.isSuccess) loggedOut()
@@ -178,7 +178,7 @@ class MainActivity : ComponentActivity() {
                         s(R.string.logout_unanswered_title),
                         s(R.string.logout_unanswered_message, Node.message(r.exceptionOrNull()!!)),
                         s(R.string.logout_anyway),
-                    ) { kotlin.concurrent.thread { runCatching { Config.logout(this, a, true) }; runOnUiThread { loggedOut() } } }
+                    ) { Background.io.execute { runCatching { Config.logout(this, a, true) }; runOnUiThread { loggedOut() } } }
                 }
             }
         }

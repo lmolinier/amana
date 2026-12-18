@@ -132,13 +132,10 @@ object Library {
      * deleted does not stop the others: the first error is raised once all have been tried.
      */
     fun deleteAll(c: AmanaClient, space: String, paths: List<String>) {
-        val pool = Executors.newFixedThreadPool(4)
-        try {
-            val results = paths.map { p -> pool.submit { c.delete(space, p) } }
-            var first: Throwable? = null
-            for (r in results) try { r.get() } catch (e: java.util.concurrent.ExecutionException) { if (first == null) first = e.cause ?: e }
-            first?.let { throw it }
-        } finally { pool.shutdown() }
+        val results = paths.map { p -> Background.parallel.submit { c.delete(space, p) } }
+        var first: Throwable? = null
+        for (r in results) try { r.get() } catch (e: java.util.concurrent.ExecutionException) { if (first == null) first = e.cause ?: e }
+        first?.let { throw it }
     }
 
     /**
@@ -226,16 +223,13 @@ object Library {
     /** The albums: each is a small file of its own, read four at a time (a round trip each). */
     fun albums(ctx: Context, c: AmanaClient, space: String): List<Album> {
         val files = try { c.list(space, ALBUMS) } catch (e: AmanaException.NotFound) { return emptyList() }
-        val pool = Executors.newFixedThreadPool(4)
-        try {
-            return files.filter { !it.isDir && it.name.endsWith(".json") }
-                .map { f -> pool.submit<Album?> {
-                    runCatching { parse(ctx, f.name.removeSuffix(".json"), read(ctx, c, space, "$ALBUMS/${f.name}")) }
-                        .onFailure { android.util.Log.w("Library", "the album ${f.name} of $space could not be read", it) }.getOrNull()
-                } }
-                .mapNotNull { it.get() }
-                .sortedBy { it.name.lowercase() }
-        } finally { pool.shutdown() }
+        return files.filter { !it.isDir && it.name.endsWith(".json") }
+            .map { f -> Background.parallel.submit<Album?> {
+                runCatching { parse(ctx, f.name.removeSuffix(".json"), read(ctx, c, space, "$ALBUMS/${f.name}")) }
+                    .onFailure { android.util.Log.w("Library", "the album ${f.name} of $space could not be read", it) }.getOrNull()
+            } }
+            .mapNotNull { it.get() }
+            .sortedBy { it.name.lowercase() }
     }
 
     // What the last load found, kept on disk: the gallery opens on it at once, and the node is asked

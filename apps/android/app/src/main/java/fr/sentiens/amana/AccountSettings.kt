@@ -10,7 +10,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import kotlin.concurrent.thread
 
 /**
  * What belongs to the account in use, on a page opened by the settings button of its card in the
@@ -63,7 +62,7 @@ class AccountSettings(private val ctx: MainActivity) {
 
     private fun drawKey(account: Account) {
         key.text = ""
-        thread {
+        Background.io.execute {
             val k = runCatching { Config.deviceKey(ctx, account) }
             ctx.runOnUiThread {
                 key.text = k.getOrElse { it.message ?: "error" }
@@ -213,7 +212,7 @@ class AccountSettings(private val ctx: MainActivity) {
         val a = Accounts.active(ctx) ?: return
         ctx.askPassphrase(ctx.s(R.string.settings_unlock_title, a.name), ctx.s(R.string.settings_unlock_message), ctx.s(R.string.settings_unlock_action)) { pass ->
             ctx.toast(ctx.s(R.string.settings_unlocking))
-            thread {
+            Background.io.execute {
                 val r = runCatching { Config.unlock(ctx, a, pass) }
                 ctx.runOnUiThread { ctx.toast(r.fold({ ctx.s(R.string.settings_unlocked) }, { ctx.s(R.string.settings_unlock_failed, Node.message(it)) })) }
             }

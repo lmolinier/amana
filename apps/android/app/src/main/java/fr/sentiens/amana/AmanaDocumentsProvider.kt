@@ -229,7 +229,7 @@ class AmanaDocumentsProvider : DocumentsProvider() {
     }
 
     private fun tell(message: String) {
-        Handler(Looper.getMainLooper()).post { Toast.makeText(context!!, message, Toast.LENGTH_LONG).show() }
+        Background.main.post { Toast.makeText(context!!, message, Toast.LENGTH_LONG).show() }
     }
 
     override fun createDocument(parentDocumentId: String, mimeType: String, displayName: String): String {

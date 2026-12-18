@@ -1,8 +1,6 @@
 package fr.sentiens.amana
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
 import java.util.concurrent.Executors
 import uniffi.amana_ffi.AmanaClient
 import uniffi.amana_ffi.AmanaException
@@ -10,7 +8,6 @@ import uniffi.amana_ffi.AmanaException
 /** One connection to the node of the account in use, for the screens, and the way to use it off the main thread. */
 object Node {
     private val pool = Executors.newFixedThreadPool(4)
-    private val main = Handler(Looper.getMainLooper())
     private var client: AmanaClient? = null
     private var clientAccount = ""
     /** Raised by [reset]: a connection made before it (while it waited for the node) is not kept. */
@@ -63,7 +60,7 @@ object Node {
                 r = if (Accounts.activeId(app) != account) Result.failure(AccountChanged()) else runCatching { work(client(app)) }
             }
             if (r.exceptionOrNull() is AmanaException.Network) reset()
-            if (Accounts.activeId(app) == account) main.post { done(r) }
+            if (Accounts.activeId(app) == account) Background.main.post { done(r) }
         }
     }
 

@@ -17,7 +17,6 @@ import kotlin.math.PI
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.tan
-import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -44,9 +43,13 @@ object WorldMap {
         lines?.let { return it }
         val app = ctx.applicationContext
         synchronized(this) { if (loading) return null; loading = true }
-        thread {
-            lines = runCatching { read(app.resources.openRawResource(R.raw.land).use { it.readBytes() }) }.getOrDefault(emptyList())
-            android.os.Handler(android.os.Looper.getMainLooper()).post(ready)
+        Background.io.execute {
+            try {
+                lines = runCatching { read(app.resources.openRawResource(R.raw.land).use { it.readBytes() }) }.getOrDefault(emptyList())
+            } finally {
+                loading = false
+                Background.main.post(ready)
+            }
         }
         return null
     }

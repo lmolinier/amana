@@ -63,7 +63,7 @@ object Thumbs {
             scheduled = true
             RETRY_DELAYS[minOf(round, RETRY_DELAYS.size - 1)]
         }
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ retryRound() }, delay)
+        Background.main.postDelayed({ retryRound() }, delay)
     }
 
     /** On the main thread: the cells still showing a missing picture ask for it again. */

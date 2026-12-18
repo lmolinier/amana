@@ -19,7 +19,6 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import kotlin.concurrent.thread
 import uniffi.amana_ffi.AmanaClient
 
 /**
@@ -307,7 +306,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         val wantedOn = GallerySettings.isOn(ctx, account, wanted)
         val mine = ++generation
         if (force) Thumbs.forget(wanted)
-        if (!loaded && wantedOn) thread {
+        if (!loaded && wantedOn) Background.io.execute {
             val cached = Library.cachedPhotos(ctx, account, wanted)
             val cachedAlbums = Library.cachedAlbums(ctx, account, wanted)
             if (cached != null) ctx.runOnUiThread {
