@@ -3,6 +3,9 @@
     <!-- Brand kit (assets/brand/tokens/colors.css). -->
     <color name="amana_saffron">#F2C46B</color>
 
+    <!-- What is drawn over a picture or a video (always dark behind it), in both themes. -->
+    <color name="on_dark">#FFFFFF</color>
+
     <!-- Roles, as in the web interface (crates/web/ui/src/style.css). Dark variants in values-night. -->
     <color name="bg">#F6F1E7</color>
     <color name="panel">#FFFCF6</color>

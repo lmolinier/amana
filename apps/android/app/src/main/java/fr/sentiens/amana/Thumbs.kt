@@ -41,7 +41,10 @@ object Thumbs {
     }
 
     /** Thumbnails the node did not have, and when it was asked: it makes them later, so ask again after a while. */
-    private val missing: MutableMap<String, Long> = Collections.synchronizedMap(HashMap())
+    private val missing: MutableMap<String, Long> = Collections.synchronizedMap(object : LinkedHashMap<String, Long>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>) = size > MAX_MISSING
+    })
+    private const val MAX_MISSING = 20_000
     private const val RETRY_MISSING_MS = 5 * 60 * 1000L
 
     /**

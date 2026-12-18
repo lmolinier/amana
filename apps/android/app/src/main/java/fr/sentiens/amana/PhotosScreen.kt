@@ -202,7 +202,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         searchField.setOnEditorActionListener { v, action, _ ->
             if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
                 handler.removeCallbacks(runSearch); runSearch.run()
-                (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(v.windowToken, 0)
+                v.hideKeyboard()
                 true
             } else false
         }
@@ -250,7 +250,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         if (view != null && view != "search") view = null
         draw()
         searchField.requestFocus()
-        searchField.post { (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(searchField, 0) }
+        searchField.showKeyboard()
     }
 
     /** The field goes back into the banner, with what was typed and found. */
@@ -258,7 +258,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         clearSearch()
         searchOpen = false
         if (view == "search") view = null
-        (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(searchField.windowToken, 0)
+        searchField.hideKeyboard()
         draw()
     }
 

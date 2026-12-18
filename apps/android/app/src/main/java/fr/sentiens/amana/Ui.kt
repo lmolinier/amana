@@ -81,6 +81,16 @@ fun Context.iconButton(res: Int, tint: Int = R.color.muted, onClick: () -> Unit)
     setOnClickListener { onClick() }
 }
 
+/** A thin line across a column; `margin` dp above and below it. */
+fun Context.divider(margin: Int = 0) = View(this).apply {
+    setBackgroundColor(col(R.color.line))
+    layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(margin); bottomMargin = dp(margin) }
+}
+
+fun View.showKeyboard() = post { (context.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(this, 0) }
+
+fun View.hideKeyboard() { (context.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(windowToken, 0) }
+
 fun Context.pill(label: String, primary: Boolean = false, onClick: () -> Unit) = TextView(this).apply {
     text = label
     textSize = 14f

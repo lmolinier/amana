@@ -285,19 +285,16 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         root.addView(image, FrameLayout.LayoutParams(-1, -1))
         top.setPadding(ctx.dp(8), ctx.dp(32), ctx.dp(8), ctx.dp(16))
         top.setBackgroundColor(0x88000000.toInt())
-        top.addView(ctx.iconButton(R.drawable.ic_close, R.color.accent_on) { dialog.dismiss() }.apply { (getChildAt(0) as ImageView).setColorFilter(0xFFFFFFFF.toInt()) })
+        top.addView(ctx.iconButton(R.drawable.ic_close, R.color.on_dark) { dialog.dismiss() })
         top.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
         // The motion of a motion photo plays from this button, next to share; it is there for those photos only.
-        motionButton = ctx.iconButton(R.drawable.ic_play) { }.apply {
+        motionButton = ctx.iconButton(R.drawable.ic_play, R.color.on_dark) { }.apply {
             visibility = View.GONE
             contentDescription = ctx.s(R.string.preview_motion)
-            (getChildAt(0) as ImageView).setColorFilter(0xFFFFFFFF.toInt())
         }
         top.addView(motionButton)
-        top.addView(ctx.iconButton(R.drawable.ic_share) { shareWithSystem(ctx, space, list[index].path) }
-            .apply { (getChildAt(0) as ImageView).setColorFilter(0xFFFFFFFF.toInt()) })
-        top.addView(ctx.iconButton(R.drawable.ic_info) { facts.visibility = if (facts.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
-            .apply { (getChildAt(0) as ImageView).setColorFilter(0xFFFFFFFF.toInt()) })
+        top.addView(ctx.iconButton(R.drawable.ic_share, R.color.on_dark) { shareWithSystem(ctx, space, list[index].path) })
+        top.addView(ctx.iconButton(R.drawable.ic_info, R.color.on_dark) { facts.visibility = if (facts.visibility == View.VISIBLE) View.GONE else View.VISIBLE })
         root.addView(detail, FrameLayout.LayoutParams(-1, -1))
         root.addView(spinner, FrameLayout.LayoutParams(ctx.dp(40), ctx.dp(40), Gravity.CENTER))
         root.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
@@ -396,7 +393,8 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
     private fun showPlace(photo: Photo, meta: JSONObject?) {
         val gps = meta?.optJSONArray("gps")
         val spot = if (gps != null && gps.length() == 2) Spot(photo.stem, gps.optDouble(0), gps.optDouble(1)) else null
-        Node.async(ctx, { c -> Library.placeName(c, space, photo.stem) }) { r ->
+        val account = Accounts.activeId(ctx)
+        Node.async(ctx, { c -> Library.placeName(c, account, space, photo.stem) }) { r ->
             if (photo !== list.getOrNull(index)) return@async
             val label = r.getOrNull()
             if (label == null && spot == null) return@async

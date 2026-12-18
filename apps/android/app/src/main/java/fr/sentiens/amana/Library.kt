@@ -204,11 +204,18 @@ object Library {
             }.getOrNull()
         }
 
+    /** The place names of each space of each account, by "account/space". */
     private val placeNames = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+    /** When the `geo` index of a space could not be read: it is not asked again for a minute (a swipe through pictures asks for each). */
+    private val placesFailedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private const val PLACES_RETRY_MS = 60_000L
 
     /** The name of the place a picture was taken (the node's `geo` index, read once per space): "Montrouge, FR", or null. */
-    fun placeName(c: AmanaClient, space: String, stem: String): String? {
-        val names = placeNames[space] ?: runCatching {
+    fun placeName(c: AmanaClient, account: String, space: String, stem: String): String? {
+        val key = "$account/$space"
+        placeNames[key]?.let { return it[stem] }
+        if (System.currentTimeMillis() - (placesFailedAt[key] ?: 0L) < PLACES_RETRY_MS) return null
+        val names = runCatching {
             c.indexRecords(space, "geo").mapNotNull { r ->
                 runCatching {
                     val j = org.json.JSONObject(String(r.body, Charsets.UTF_8))
@@ -216,8 +223,10 @@ object Library {
                     r.hash.filter { it.isLetterOrDigit() } to listOf(city, j.optString("k")).filter { it.isNotEmpty() }.joinToString(", ")
                 }.getOrNull()
             }.toMap()
-        }.getOrNull()?.also { placeNames[space] = it }
-        return names?.get(stem)
+        }.onFailure { android.util.Log.w("Library", "the places of $space could not be read", it) }.getOrNull()
+        if (names == null) { placesFailedAt[key] = System.currentTimeMillis(); return null }
+        placeNames[key] = names
+        return names[stem]
     }
 
     /** The albums: each is a small file of its own, read four at a time (a round trip each). */
@@ -237,6 +246,10 @@ object Library {
 
     private fun cacheFile(ctx: Context, account: String, space: String, kind: String) =
         File(ctx.filesDir, "gallery/$account/${space.replace('/', '_')}.$kind.json")
+
+    /** The pictures of the space: the copy kept on the phone, else the node's list (which is then kept). */
+    fun photosCached(ctx: Context, c: AmanaClient, account: String, space: String): List<Photo> =
+        cachedPhotos(ctx, account, space) ?: photos(c, space).also { storePhotos(ctx, account, space, it) }
 
     fun cachedPhotos(ctx: Context, account: String, space: String): List<Photo>? = runCatching {
         val rows = JSONArray(cacheFile(ctx, account, space, "photos").readText())
@@ -266,6 +279,8 @@ object Library {
         Thumbs.forgetAccount(ctx, account)
         LocalCopies.forget(ctx, account)
         CurrentSpace.forget(ctx, account)
+        placeNames.keys.removeAll { it.startsWith("$account/") }
+        placesFailedAt.keys.removeAll { it.startsWith("$account/") }
     }
 
     private fun parse(ctx: Context, id: String, bytes: ByteArray): Album {

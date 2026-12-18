@@ -76,6 +76,7 @@ object LocalCopies {
         if (!CacheSettings.useLocal(ctx) || !PhotoSync.hasPermission(ctx)) return null
         val known = known(ctx, account, photo)
         if (known != null) return known
+        if (absent.size > MAX_ABSENT) absent.clear() // only a memory of misses: a miss is looked for again
         if (!absent.add("$account/${photo.hash}")) return null
         val found = search(ctx, account, photo) ?: return null
         absent.remove("$account/${photo.hash}")
@@ -132,4 +133,5 @@ object LocalCopies {
     }.getOrNull()
 
     private const val MAX_CANDIDATES = 8
+    private const val MAX_ABSENT = 5_000
 }

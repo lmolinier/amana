@@ -121,7 +121,7 @@ class AccountSettings(private val ctx: MainActivity) {
      * shown too.
      */
     private fun chooseFolders(account: String, space: String, done: () -> Unit) {
-        Node.async(ctx, { c -> GallerySettings.foldersOf(Library.cachedPhotos(ctx, account, space) ?: Library.photos(c, space).also { Library.storePhotos(ctx, account, space, it) }) }) { r ->
+        Node.async(ctx, { c -> GallerySettings.foldersOf(Library.photosCached(ctx, c, account, space)) }) { r ->
             r.onFailure { ctx.toast(Node.message(it)) }
             r.onSuccess { all ->
                 if (all.isEmpty()) { ctx.toast(ctx.s(R.string.settings_gallery_none)); return@onSuccess }

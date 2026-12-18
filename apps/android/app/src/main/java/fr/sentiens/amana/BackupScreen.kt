@@ -173,7 +173,6 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    private fun divider() = View(ctx).apply { setBackgroundColor(ctx.col(R.color.line)); layoutParams = LinearLayout.LayoutParams(-1, ctx.dp(1)) }
     private fun row(vararg views: View) = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; views.forEach { addView(it) } }
 
     init {

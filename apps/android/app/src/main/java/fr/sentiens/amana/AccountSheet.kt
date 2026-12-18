@@ -87,7 +87,7 @@ class AccountSheet(private val act: MainActivity) {
                 Accounts.setActive(act, a.id); act.accountChanged()
             })
         }
-        sheet.addView(divider())
+        sheet.addView(act.divider(8))
         sheet.addView(row(icon(R.drawable.ic_settings), act.s(R.string.account_app_settings), null, null) { dialog.dismiss(); PhoneSettings(act).show() })
         sheet.addView(row(icon(R.drawable.ic_plus), act.s(R.string.account_add), null, null) { dialog.dismiss(); act.showLogin(false) })
     }
@@ -223,11 +223,6 @@ class AccountSheet(private val act: MainActivity) {
         background = act.shape(act.col(R.color.bg), 34)
         addView(act.icon(res, R.color.muted, 18).apply { layoutParams = FrameLayout.LayoutParams(act.dp(18), act.dp(18), Gravity.CENTER) })
         layoutParams = LinearLayout.LayoutParams(act.dp(34), act.dp(34))
-    }
-
-    private fun divider() = View(act).apply {
-        setBackgroundColor(act.col(R.color.line))
-        layoutParams = LinearLayout.LayoutParams(-1, 1).apply { topMargin = act.dp(8); bottomMargin = act.dp(8) }
     }
 
     private fun row(lead: View, title: String, note: String?, trail: String?, onTap: () -> Unit) = LinearLayout(act).apply {
