@@ -192,11 +192,17 @@ object PhotoSync {
         SyncProgress.update(account, null)
     }
 
-    private fun constraints(s: PhotoSettings, anyNetwork: Boolean = false) = Constraints.Builder()
+    /** What a pass needs to run: the network the user chose, the battery not low, the charger if asked. */
+    private fun conditions(s: PhotoSettings, anyNetwork: Boolean = false) = Constraints.Builder()
         .setRequiredNetworkType(if (s.wifiOnly && !anyNetwork) NetworkType.UNMETERED else NetworkType.CONNECTED)
         .setRequiresBatteryNotLow(true)
         .setRequiresCharging(s.chargingOnly)
-        .build()
+
+    private fun constraints(s: PhotoSettings, anyNetwork: Boolean = false) = conditions(s, anyNetwork).build()
+
+    /** A pass of `account`, started by `trigger`: what every request of this object has in common. */
+    private fun pass(account: String, trigger: String) =
+        OneTimeWorkRequestBuilder<PhotoWorker>().addTag(tag(account)).setInputData(trigger(trigger, account))
 
     /** Applies the settings: a periodic pass, and a pass as soon as a new photo shows up. */
     fun apply(c: Context, account: String) {
@@ -216,21 +222,12 @@ object PhotoSync {
 
     internal fun watchForNewMedia(c: Context, account: String) {
         val s = PhotoSettings(c, account)
-        val builder = Constraints.Builder()
-            .setRequiredNetworkType(if (s.wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
-            .setRequiresBatteryNotLow(true)
-            .setRequiresCharging(s.chargingOnly)
+        val constraints = conditions(s)
             .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
+            .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
             .setTriggerContentMaxDelay(2, TimeUnit.MINUTES)
-        builder.addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
-        WorkManager.getInstance(c).enqueueUniqueWork(
-            onNew(account), ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<PhotoWorker>()
-                .addTag(tag(account))
-                .setConstraints(builder.build())
-                .setInputData(trigger(NEW_PHOTOS, account))
-                .build(),
-        )
+            .build()
+        WorkManager.getInstance(c).enqueueUniqueWork(onNew(account), ExistingWorkPolicy.REPLACE, pass(account, NEW_PHOTOS).setConstraints(constraints).build())
     }
 
     /**
@@ -238,11 +235,7 @@ object PhotoSync {
      * too, although the backup is set to Wi-Fi only.
      */
     fun runNow(c: Context, anyNetwork: Boolean = false, account: String) {
-        WorkManager.getInstance(c).enqueue(
-            OneTimeWorkRequestBuilder<PhotoWorker>()
-                .addTag(tag(account))
-                .setConstraints(constraints(PhotoSettings(c, account), anyNetwork)).setInputData(trigger(MANUAL, account)).build(),
-        )
+        WorkManager.getInstance(c).enqueue(pass(account, MANUAL).setConstraints(constraints(PhotoSettings(c, account), anyNetwork)).build())
     }
 
     /** Stops the backup for `millis` (null: until it is resumed); a pass under way ends after the files in flight. */
@@ -253,10 +246,7 @@ object PhotoSync {
         s.pausedUntil = System.currentTimeMillis() + millis
         wm.enqueueUniqueWork(
             resumeName(account), ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<PhotoWorker>()
-                .addTag(tag(account))
-                .setInitialDelay(millis + 1000, TimeUnit.MILLISECONDS)
-                .setConstraints(constraints(s)).setInputData(trigger(SCHEDULED, account)).build(),
+            pass(account, SCHEDULED).setInitialDelay(millis + 1000, TimeUnit.MILLISECONDS).setConstraints(constraints(s)).build(),
         )
     }
 
@@ -271,11 +261,10 @@ object PhotoSync {
         val s = PhotoSettings(c, account)
         WorkManager.getInstance(c).enqueueUniqueWork(
             carryOnName(account), ExistingWorkPolicy.REPLACE,
-            OneTimeWorkRequestBuilder<PhotoWorker>()
-                .addTag(tag(account))
+            pass(account, SCHEDULED)
                 .setInitialDelay(1, TimeUnit.MINUTES)
                 .setBackoffCriteria(androidx.work.BackoffPolicy.LINEAR, 1, TimeUnit.MINUTES)
-                .setConstraints(constraints(s)).setInputData(trigger(SCHEDULED, account)).build(),
+                .setConstraints(constraints(s)).build(),
         )
     }
 
