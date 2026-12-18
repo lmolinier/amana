@@ -97,7 +97,7 @@ object Thumbs {
         File(ctx.cacheDir, "thumbs/$account").deleteRecursively()
         File(ctx.cacheDir, "micro/$account").deleteRecursively()
         File(ctx.cacheDir, "orig/$account").deleteRecursively()
-        micros.keys.removeAll { it.startsWith("$account/") }
+        MicroPreviews.forgetAccount(account)
     }
 
     // ---- Showing ---------------------------------------------------------------------------
@@ -112,7 +112,7 @@ object Thumbs {
         val key = "$base@$tier"
         into.tag = key
         mem.get(key)?.let { into.setImageBitmap(it); return }
-        val preview = micro(ctx, account, space).preview(ctx, stem)
+        val preview = MicroPreviews.of(ctx, account, space).preview(ctx, stem)
         val isMissing = missing[base]?.let { System.currentTimeMillis() - it < RETRY_MISSING_MS } == true
         if (preview != null) into.setImageDrawable(preview)
         else into.setImageDrawable(if (isMissing && placeholder != null) withIcon(ctx, placeholder) else placeholder)
@@ -197,81 +197,6 @@ object Thumbs {
         return BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample })
     }
 
-    // ---- Micro previews --------------------------------------------------------------------
-
-    /** The micro previews of a space: all in one file (`stem`, size, JPEG, one after the other), all in memory. */
-    private class Micro(val file: File) {
-        private val bytes = ConcurrentHashMap<String, ByteArray>()
-        @Volatile private var loaded = false
-        private val decoded = LruCache<String, Drawable.ConstantState>(3000)
-
-        /** Counts what is read through it: where the last whole record ends. */
-        private class Counting(input: java.io.InputStream) : java.io.FilterInputStream(input) {
-            var count = 0L
-            override fun read(): Int = super.read().also { if (it >= 0) count++ }
-            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) count += it }
-        }
-
-        init {
-            val loader = Executors.newSingleThreadExecutor { r -> Thread(r, "micro-load").apply { isDaemon = true } }
-            loader.execute {
-                runCatching {
-                    if (file.exists()) {
-                        var whole = 0L
-                        Counting(file.inputStream().buffered()).use { counted ->
-                            val i = DataInputStream(counted)
-                            while (true) {
-                                val stem = runCatching { i.readUTF() }.getOrNull() ?: break
-                                val data = runCatching { ByteArray(i.readInt()).also { i.readFully(it) } }.getOrNull() ?: break
-                                bytes[stem] = data
-                                whole = counted.count
-                            }
-                        }
-                        // A record cut short (the app was killed while writing): what is appended
-                        // after it would be read as part of it, and nothing after it would come back.
-                        if (whole < file.length()) java.io.RandomAccessFile(file, "rw").use { it.setLength(whole) }
-                    }
-                }
-                loaded = true
-                loader.shutdown() // not a thread kept for the life of the process, for each space
-            }
-        }
-
-        fun has(stem: String) = bytes.containsKey(stem)
-
-        /** The preview as a drawable, smoothed when it is stretched; null if there is none (yet). */
-        fun preview(ctx: Context, stem: String): Drawable? {
-            decoded.get(stem)?.let { return it.newDrawable(ctx.resources) }
-            val data = bytes[stem] ?: return null
-            val bitmap = BitmapFactory.decodeByteArray(data, 0, data.size) ?: return null
-            val drawable = BitmapDrawable(ctx.resources, bitmap).apply { isFilterBitmap = true }
-            decoded.put(stem, drawable.constantState)
-            return drawable
-        }
-
-        @Synchronized
-        fun add(found: List<Pair<String, ByteArray>>) {
-            if (found.isEmpty()) return
-            file.parentFile?.mkdirs()
-            DataOutputStream(FileOutputStream(file, true).buffered()).use { o ->
-                found.forEach { (stem, data) ->
-                    if (bytes.putIfAbsent(stem, data) == null) { o.writeUTF(stem); o.writeInt(data.size); o.write(data) }
-                }
-            }
-        }
-    }
-
-    private val micros = ConcurrentHashMap<String, Micro>()
-
-    private fun micro(ctx: Context, account: String, space: String): Micro =
-        micros.getOrPut("$account/$space") { Micro(File(ctx.cacheDir, "micro/$account/${space.replace('/', '_')}.bin")) }
-
-    /** A 32 px JPEG made from a thumbnail. */
-    private fun previewOf(jpeg: ByteArray): ByteArray? {
-        val small = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = 8 }) ?: return null
-        return java.io.ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 45, it); small.recycle() }.toByteArray()
-    }
-
     // ---- Asking the node: what is on screen ------------------------------------------------
 
     private class Req(val ctx: Context, val account: String, val space: String, val stem: String, val tier: Int, val key: String, val base: String) {
@@ -339,8 +264,8 @@ object Thumbs {
         trimSometimes(ctx)
         val byStem = result.found.associateBy { it.hash }
         if (size == 256) {
-            val previews = micro(ctx, first.account, first.space)
-            previews.add(result.found.filter { !previews.has(it.hash) }.mapNotNull { d -> previewOf(d.jpeg)?.let { d.hash to it } })
+            val previews = MicroPreviews.of(ctx, first.account, first.space)
+            previews.add(result.found.filter { !previews.has(it.hash) }.mapNotNull { d -> MicroPreviews.from(d.jpeg)?.let { d.hash to it } })
         }
         val gone = result.missing.toSet()
         batch.forEach { r ->
@@ -455,7 +380,7 @@ object Thumbs {
         // No room left for the small thumbnails of the rest: their previews, which weigh nothing, so
         // that no cell of the grid is ever empty.
         if (all.budget <= 0) {
-            val previews = micro(ctx, all.account, all.space)
+            val previews = MicroPreviews.of(ctx, all.account, all.space)
             val start = all.cursorMicro
             val need = mutableListOf<String>()
             while (all.cursorMicro < all.stems.size && need.size < BATCH) {
@@ -497,48 +422,15 @@ object Thumbs {
         }
         val now = System.currentTimeMillis()
         result.missing.forEach { missing["$account/$space/$it"] = now }
-        if (size == 32) micro(ctx, account, space).add(result.found.map { it.hash to it.jpeg })
+        if (size == 32) MicroPreviews.of(ctx, account, space).add(result.found.map { it.hash to it.jpeg })
         else {
             result.found.forEach { d -> fileSmall(ctx, account, space, d.hash).let { if (!it.exists()) store(it, d.jpeg) } }
             // Their previews come with them, made here: the grid keeps its colours when the cache lets go of the thumbnails.
-            val previews = micro(ctx, account, space)
-            previews.add(result.found.filter { !previews.has(it.hash) }.mapNotNull { d -> previewOf(d.jpeg)?.let { d.hash to it } })
+            val previews = MicroPreviews.of(ctx, account, space)
+            previews.add(result.found.filter { !previews.has(it.hash) }.mapNotNull { d -> MicroPreviews.from(d.jpeg)?.let { d.hash to it } })
         }
         // What the reply left out (it was full) is asked for again by the next round.
         return true
-    }
-
-    // ---- Originals -------------------------------------------------------------------------
-
-    /**
-     * The original file of a picture: the copy on this phone when there is one (a backed-up
-     * picture is usually still there: nothing to download), else the one in the cache, downloaded
-     * if it is not there yet. The cache is kept within the size the user chose.
-     */
-    fun originalFile(ctx: Context, c: uniffi.amana_ffi.AmanaClient, space: String, photo: Photo): File {
-        val account = Accounts.activeId(ctx)
-        LocalCopies.find(ctx, account, photo)?.let { return it }
-        val file = File(ctx.cacheDir, "orig/$account/${photo.stem}")
-        if (file.exists()) { file.setLastModified(System.currentTimeMillis()); return file }
-        file.parentFile?.mkdirs()
-        val part = File.createTempFile(".${photo.stem}", ".part", file.parentFile)
-        try { c.download(space, photo.path, part.path); if (!part.renameTo(file)) part.delete() } finally { part.delete() }
-        CacheSettings.trim(ctx, CacheSettings.Kind.ORIGINALS)
-        return file
-    }
-
-    /** A picture at screen size, from the original, turned the way the camera meant. */
-    fun original(ctx: Context, c: uniffi.amana_ffi.AmanaClient, space: String, photo: Photo, max: Int = 2048): Bitmap? {
-        val file = originalFile(ctx, c, space, photo)
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.path, bounds)
-        var sample = 1
-        while (bounds.outWidth / sample > max * 2 || bounds.outHeight / sample > max * 2) sample *= 2
-        val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
-        val turn = when (runCatching { ExifInterface(file.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) }.getOrDefault(1)) {
-            3 -> 180f; 6 -> 90f; 8 -> 270f; else -> 0f
-        }
-        return if (turn == 0f) bitmap else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(turn) }, true)
     }
 
     @Volatile private var lastTrim = 0L
@@ -560,5 +452,5 @@ object Thumbs {
     }
 
     /** What is in memory about the thumbnails on the disk, after the disk was emptied. */
-    fun forgetCaches() { micros.clear(); mem.evictAll(); missing.clear() }
+    fun forgetCaches() { MicroPreviews.clear(); mem.evictAll(); missing.clear() }
 }

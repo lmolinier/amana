@@ -362,8 +362,8 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         waiting(true)
         Node.async(ctx, { c ->
             // A video is not downloaded nor decoded as a picture: the player reads it by chunks.
-            val file = if (photo.video) null else Thumbs.originalFile(ctx, c, space, photo)
-            val full = if (photo.video) null else Thumbs.original(ctx, c, space, photo)
+            val file = if (photo.video) null else Originals.file(ctx, c, space, photo)
+            val full = if (photo.video) null else Originals.bitmap(ctx, c, space, photo)
             Pair(Triple(full, Library.meta(ctx, c, space, photo.stem), file), file?.let { MotionPhoto.videoStart(it) } ?: -1L)
         }) { r ->
             if (mine != token) return@async
@@ -383,7 +383,7 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
                 showPlace(photo, meta)
                 // The neighbours' files, so that a swipe finds them there.
                 listOf(index + 1, index - 1).mapNotNull { list.getOrNull(it) }.filter { !it.video }.forEach { next ->
-                    Node.async(ctx, { c -> Thumbs.originalFile(ctx, c, space, next) }) { }
+                    Node.async(ctx, { c -> Originals.file(ctx, c, space, next) }) { }
                 }
             }.onFailure { describe(photo, null); ctx.toast(Node.message(it)) }
         }
