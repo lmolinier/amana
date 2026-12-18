@@ -55,6 +55,25 @@ backup on is scheduled, whichever one is in use.
 The app talks to the node through `crates/ffi` (UniFFI Kotlin bindings of `amana-client`), as an
 authorized remote device: with a local or a remote node, whichever the ticket points to.
 
+## The code
+
+`app/src/main/java/fr/sentiens/amana`, in packages that depend on each other in one direction
+(`ui` and the tabs on top, `core` at the bottom, which knows no screen):
+
+- **`core`**: what every part uses and that has no screen: the accounts and their sealed keys
+  (`Accounts`, `SecretBox`, `DeviceKeys`, `Config`), the connection to the node (`Node`,
+  `NodeLink`, `NetworkWatch`), where work runs (`Background`), files and preferences (`Storage`).
+- **`gallery`**: the pictures: the library (`Library`), the thumbnails and originals (`Thumbs`,
+  `MicroPreviews`, `Originals`), the copies already on the phone (`LocalCopies`), the maps, the
+  viewer and its video player, the gallery's settings and caches, and the Gallery tab.
+- **`backup`**: the photo backup: its settings, the scheduler (`PhotoSync`), the phone's media
+  (`PhotoMedia`), the history (`SyncLog`) and the Backup tab. Its worker, `PhotoWorker`, stays in
+  the root package: WorkManager keeps the name of the class with the work it has queued.
+- **`files`**: the Files tab, its previews and the listings kept for it.
+- **`ui`**: what draws (`Ui`'s helpers, pages, the login, the account menu, the settings pages).
+- The root holds `MainActivity`, the documents provider and `AccountData` (what the phone drops
+  when an account goes: it knows the backup and the gallery, so it is above them).
+
 ## Build
 
 ```sh

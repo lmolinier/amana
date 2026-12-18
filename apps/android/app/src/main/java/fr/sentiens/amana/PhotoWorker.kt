@@ -1,5 +1,9 @@
 package fr.sentiens.amana
 
+import fr.sentiens.amana.backup.*
+import fr.sentiens.amana.core.*
+import fr.sentiens.amana.gallery.*
+import fr.sentiens.amana.ui.*
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -36,6 +40,8 @@ private val RUNNING: MutableSet<String> = java.util.concurrent.ConcurrentHashMap
 private const val CHANNEL = "photo-backup"
 private const val NOTIFICATION = 7001
 
+// Stays in the app's root package: WorkManager keeps the name of this class with the work it has queued,
+// and a class that moved would leave the work of the phones that update without a worker.
 /**
  * Uploads the photos and videos that are new since the last pass into the chosen space, as
  * `<album>/<year>/<month>/<name>` (the album is the phone's folder: Camera, Screenshots…).

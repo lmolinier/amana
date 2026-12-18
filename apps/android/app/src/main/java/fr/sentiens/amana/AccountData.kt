@@ -1,5 +1,8 @@
 package fr.sentiens.amana
 
+import fr.sentiens.amana.backup.*
+import fr.sentiens.amana.core.*
+import fr.sentiens.amana.gallery.*
 import android.content.Context
 
 /**

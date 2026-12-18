@@ -1,0 +1,153 @@
+package fr.sentiens.amana.core
+
+import fr.sentiens.amana.*
+import fr.sentiens.amana.ui.*
+import android.content.Context
+import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * An account of a node, kept on the phone: where the node is, this phone's key for it, and the
+ * secret the node unlocks the account with after a restart (never the passphrase).
+ */
+data class Account(
+    val id: String,
+    /** The account's name on the node. */
+    val name: String,
+    /** The node's address (`amana-peer:…`): it carries the node's key, required on every connection. */
+    val ticket: String,
+    /** File names, in the app's private storage. */
+    val keyFile: String,
+    val relayFile: String,
+    /** The unlock secret, sealed by [SecretBox]; null when the node does not give that. */
+    val secret: String? = null,
+)
+
+/** The accounts of this phone, and the one in use. */
+object Accounts {
+    private const val FILE = "accounts.json"
+    private val lock = Any()
+
+    private fun file(c: Context) = File(c.filesDir, FILE)
+
+    /** What the file says, kept in memory: the file is read once, not at every tap. */
+    @Volatile private var cached: Pair<String?, List<Account>>? = null
+
+    private fun parse(text: String): Pair<String?, List<Account>> {
+        val json = JSONObject(text)
+        val list = json.getJSONArray("accounts")
+        return json.optString("active").ifEmpty { null } to (0 until list.length()).map {
+            val a = list.getJSONObject(it)
+            Account(
+                a.getString("id"), a.getString("name"), a.getString("ticket"),
+                a.getString("key"), a.getString("relay"), a.optString("secret").ifEmpty { null },
+            )
+        }
+    }
+
+    /**
+     * The accounts. A file that cannot be read is not taken for "no account": the last good copy
+     * (`.bak`, made at each write) is used, and the unreadable file is kept aside (`.corrupt`).
+     */
+    private fun read(c: Context): Pair<String?, List<Account>> = cached ?: load(c).also { cached = it }
+
+    private fun load(c: Context): Pair<String?, List<Account>> {
+        val f = file(c)
+        if (!f.exists()) return null to emptyList()
+        try {
+            return parse(f.readText())
+        } catch (_: Exception) {
+            val bak = File(c.filesDir, "$FILE.bak")
+            f.copyTo(File(c.filesDir, "$FILE.corrupt"), overwrite = true)
+            return try { parse(bak.readText()).also { bak.copyTo(f, overwrite = true) } } catch (_: Exception) { null to emptyList() }
+        }
+    }
+
+    private fun write(c: Context, active: String?, accounts: List<Account>) {
+        val json = JSONObject().apply {
+            put("active", active ?: "")
+            put("accounts", JSONArray().apply {
+                accounts.forEach {
+                    put(JSONObject().apply {
+                        put("id", it.id); put("name", it.name); put("ticket", it.ticket)
+                        put("key", it.keyFile); put("relay", it.relayFile); put("secret", it.secret ?: "")
+                    })
+                }
+            })
+        }
+        val f = file(c)
+        if (f.exists()) runCatching { f.copyTo(File(c.filesDir, "$FILE.bak"), overwrite = true) }
+        f.writeAtomic(json.toString())
+        cached = active to accounts
+    }
+
+    fun list(c: Context): List<Account> = synchronized(lock) { migrate(c); read(c).second }
+
+    /** Whether the phone has an account (the one in use is one of them). */
+    fun hasActive(c: Context): Boolean = list(c).isNotEmpty()
+
+    fun active(c: Context): Account? = synchronized(lock) {
+        migrate(c)
+        val (id, accounts) = read(c)
+        accounts.firstOrNull { it.id == id } ?: accounts.firstOrNull()
+    }
+
+    /** The id of the account in use; read at every thumbnail, so once the list is in memory it takes no lock. */
+    fun activeId(c: Context): String {
+        cached?.let { (id, accounts) -> return (accounts.firstOrNull { it.id == id } ?: accounts.firstOrNull())?.id ?: "" }
+        return active(c)?.id ?: ""
+    }
+
+    fun setActive(c: Context, id: String) = synchronized(lock) {
+        val (_, accounts) = read(c)
+        if (accounts.any { it.id == id }) write(c, id, accounts)
+    }
+
+    /**
+     * Adds an account and makes it the one in use. An account of the same node and name replaces
+     * the one already there (its key is dropped: the phone has a new one). Gives the accounts that
+     * were replaced: what the phone kept for them is the caller's to drop ([AccountData.forget]).
+     */
+    fun add(c: Context, account: Account): List<Account> = synchronized(lock) {
+        val (_, accounts) = read(c)
+        val (same, others) = accounts.partition { it.ticket == account.ticket && it.name == account.name }
+        same.forEach { dropKeys(c, it) }
+        write(c, account.id, others + account)
+        same
+    }
+
+    /** Replaces an account (its secret, its name) in place. */
+    fun update(c: Context, account: Account) = synchronized(lock) {
+        val (active, accounts) = read(c)
+        write(c, active, accounts.map { if (it.id == account.id) account else it })
+    }
+
+    /** Removes an account; gives it, so that the caller drops what the phone kept for it ([AccountData.forget]). */
+    fun remove(c: Context, id: String): Account? = synchronized(lock) {
+        val (active, accounts) = read(c)
+        val gone = accounts.firstOrNull { it.id == id }
+        gone?.let { dropKeys(c, it) }
+        val rest = accounts.filter { it.id != id }
+        write(c, if (active == id) rest.firstOrNull()?.id else active, rest)
+        gone
+    }
+
+    private fun dropKeys(c: Context, a: Account) {
+        File(c.filesDir, a.keyFile).delete()
+        File(c.filesDir, a.relayFile).delete()
+    }
+
+    fun newId(): String = java.util.UUID.randomUUID().toString().replace("-", "").take(8)
+
+    /**
+     * Before the accounts, the phone had one node: its ticket, its key and its relay in three
+     * files. They become the first account, as they are.
+     */
+    private fun migrate(c: Context) {
+        if (cached != null || file(c).exists()) return
+        val ticket = File(c.filesDir, "node.ticket").takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        val account = Account("first", c.s(R.string.backup_default_account_name), ticket, "client.key", "node.relay")
+        write(c, account.id, listOf(account))
+    }
+}

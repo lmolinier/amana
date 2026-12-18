@@ -1,5 +1,7 @@
 package fr.sentiens.amana
 
+import fr.sentiens.amana.core.*
+import fr.sentiens.amana.ui.*
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri

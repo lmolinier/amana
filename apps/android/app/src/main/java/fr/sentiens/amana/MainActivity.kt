@@ -1,5 +1,10 @@
 package fr.sentiens.amana
 
+import fr.sentiens.amana.backup.*
+import fr.sentiens.amana.core.*
+import fr.sentiens.amana.files.*
+import fr.sentiens.amana.gallery.*
+import fr.sentiens.amana.ui.*
 import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
