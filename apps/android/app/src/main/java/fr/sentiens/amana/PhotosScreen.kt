@@ -26,11 +26,6 @@ import uniffi.amana_ffi.AmanaClient
  * web gallery. It opens on what the last visit found (kept on disk) and asks the node for what changed.
  */
 class PhotosScreen(act: MainActivity) : Screen(act) {
-    private sealed interface Item {
-        data class Month(val label: String, val count: Int, val hashes: List<String>) : Item
-        data class Pic(val photo: Photo, val index: Int) : Item
-        data class Alb(val album: Album) : Item
-    }
 
     private val ctx = act
     private var space: String? = null
@@ -131,7 +126,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     // 840 is a multiple of every number of columns from 2 to 8: a picture takes 840 / columns.
     private val layout = GridLayoutManager(ctx, SPANS).apply {
         spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-            override fun getSpanSize(p: Int) = when (items.getOrNull(p)) { is Item.Month -> SPANS; is Item.Alb -> SPANS / 2; else -> SPANS / columns }
+            override fun getSpanSize(p: Int) = when (items.getOrNull(p)) { is GalleryItem.Month -> SPANS; is GalleryItem.Alb -> SPANS / 2; else -> SPANS / columns }
         }
     }
     private val cellPx get() = ((grid.width - grid.paddingLeft - grid.paddingRight) / columns).coerceAtLeast(ctx.dp(60))
@@ -142,10 +137,10 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         setItemViewCacheSize(24)
         setHasFixedSize(true)
     }
-    private val scrubber = Scrubber()
-    private var items: List<Item> = emptyList()
+    private val scrubber = Scrubber(ctx, grid, layout, { items }, { columns }, ::monthAt)
+    private var items: List<GalleryItem> = emptyList()
     private var scrollingDown = true
-    private val rows = Rows<Item>(::cell, ::bindCell, { if (it is Item.Month) 1 else if (it is Item.Alb) 2 else 0 })
+    private val rows = Rows<GalleryItem>(::cell, ::bindCell, { if (it is GalleryItem.Month) 1 else if (it is GalleryItem.Alb) 2 else 0 })
     override val root: View = column
 
     private val album get() = albums.find { it.id == view } ?: people?.find { it.id == view }
@@ -175,7 +170,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             if (first < 0) return@Runnable
             val span = (last - first + 1).coerceAtLeast(columns)
             val range = if (scrollingDown) (last + 1)..(last + span * 3) else (first - 1) downTo (first - span * 3)
-            Thumbs.prefetch(ctx, s, range.mapNotNull { (items.getOrNull(it) as? Item.Pic)?.photo?.stem })
+            Thumbs.prefetch(ctx, s, range.mapNotNull { (items.getOrNull(it) as? GalleryItem.Pic)?.photo?.stem })
         }
         grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) {
@@ -550,18 +545,18 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             }
 
     private fun buildItems() {
-        items = if (view == "albums") albums.map { Item.Alb(it) } else if (view == "people") people.orEmpty().map { Item.Alb(it) } else {
+        items = if (view == "albums") albums.map { GalleryItem.Alb(it) } else if (view == "people") people.orEmpty().map { GalleryItem.Alb(it) } else {
             val shown = list()
-            val out = mutableListOf<Item>()
-            if (album != null) shown.forEachIndexed { i, p -> out += Item.Pic(p, i) }
+            val out = mutableListOf<GalleryItem>()
+            if (album != null) shown.forEachIndexed { i, p -> out += GalleryItem.Pic(p, i) }
             else {
                 var i = 0
                 while (i < shown.size) {
                     val month = shown[i].month
                     var end = i
                     while (end < shown.size && shown[end].month == month) end++
-                    out += Item.Month(monthLabel(month), end - i, shown.subList(i, end).map { it.hash })
-                    for (j in i until end) out += Item.Pic(shown[j], j)
+                    out += GalleryItem.Month(monthLabel(month), end - i, shown.subList(i, end).map { it.hash })
+                    for (j in i until end) out += GalleryItem.Pic(shown[j], j)
                     i = end
                 }
             }
@@ -607,10 +602,10 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    private fun bindCell(v: View, item: Item) {
+    private fun bindCell(v: View, item: GalleryItem) {
         val s = space ?: return
         when (item) {
-            is Item.Month -> {
+            is GalleryItem.Month -> {
                 v.findViewById<TextView>(1).text = item.label
                 v.findViewById<TextView>(3).text = item.count.toString()
                 val all = item.hashes.all { it in selected }
@@ -624,7 +619,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 v.setOnLongClickListener { toggleMonth(); true }
                 v.setOnClickListener { if (inSelection) toggleMonth() }
             }
-            is Item.Alb -> {
+            is GalleryItem.Alb -> {
                 val a = item.album
                 val by = byHash
                 val cover = by[a.cover] ?: a.items.firstNotNullOfOrNull { by[it] }
@@ -638,7 +633,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                 v.findViewById<TextView>(3).text = ctx.resources.getQuantityString(R.plurals.photos_count, a.items.count { it in by }, a.items.count { it in by })
                 v.setOnClickListener { view = a.id; draw() }
             }
-            is Item.Pic -> {
+            is GalleryItem.Pic -> {
                 val p = item.photo
                 // In a person, the picture is centred on its face (and the face is marked, if wished).
                 v.findViewById<FaceImageView>(1).apply {
@@ -675,177 +670,8 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     /** The month under the first row on screen, for the scrubber's bubble. */
     private fun monthAt(position: Int): String? {
         var i = position.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-        while (i >= 0) { (items.getOrNull(i) as? Item.Month)?.let { return it.label }; i-- }
-        return (items.firstOrNull { it is Item.Month } as? Item.Month)?.label
-    }
-
-    /**
-     * A handle at the right edge that follows the scroll and can be dragged to jump through the
-     * years: a bubble tells the month it is at.
-     */
-    private inner class Scrubber : View(ctx) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = ctx.dp(14).toFloat(); color = ctx.col(R.color.accent_on); typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL) }
-        private val yearText = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = ctx.dp(12).toFloat(); typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL); textAlign = Paint.Align.RIGHT }
-        private var dragging = false
-        private var dragY = 0f
-        /** Scrolling just happened: the years and the month are shown for a moment. */
-        private var active = false
-        private val fade = Runnable { active = false; invalidate() }
-        private val strip = ctx.dp(44)
-        private val handleH = ctx.dp(56).toFloat()
-        private val pad = ctx.dp(6).toFloat()
-        /** Where each year starts, as a share of the scroll, worked out from the rows of each month. */
-        private var years: List<Pair<String, Float>> = emptyList()
-        private var yearsFor: List<Item>? = null
-
-        init {
-            grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-                override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) {
-                    if (dragging) return
-                    active = true; removeCallbacks(fade); postDelayed(fade, 1300); invalidate()
-                }
-            })
-        }
-
-        // The height of everything, worked out from the rows of each month: the grid's own estimate
-        // of it is rough, and the handle must stand where the month really is.
-        private var model: List<Item>? = null
-        private var monthPos = IntArray(0)
-        private var monthY = FloatArray(0)
-        private var total = 1f
-        private var cell = 1f
-        private val head get() = ctx.dp(52).toFloat()
-
-        private fun build() {
-            val cellNow = (grid.width - grid.paddingLeft - grid.paddingRight) / columns.toFloat()
-            if (model === items && cellNow == cell) return
-            model = items; cell = cellNow
-            val pos = mutableListOf<Int>(); val ys = mutableListOf<Float>()
-            var y = 0f
-            items.forEachIndexed { i, item ->
-                if (item is Item.Month) {
-                    pos += i; ys += y
-                    y += head + kotlin.math.ceil(item.count / columns.toDouble()).toFloat() * cell
-                }
-            }
-            monthPos = pos.toIntArray(); monthY = ys.toFloatArray(); total = y + grid.paddingBottom
-        }
-
-        private fun range() = (total - grid.height).coerceAtLeast(1f)
-
-        /** How far the first row on screen is from the top of everything. */
-        private fun offset(): Float {
-            build()
-            val p = layout.findFirstVisibleItemPosition().coerceAtLeast(0)
-            val m = monthPos.indexOfLast { it <= p }.coerceAtLeast(0)
-            if (monthPos.isEmpty()) return 0f
-            val inside = if (p == monthPos[m]) 0f else head + ((p - monthPos[m] - 1) / columns) * cell
-            val top = layout.findViewByPosition(p)?.top ?: 0
-            return monthY[m] + inside - top
-        }
-
-        private fun fraction() = (offset() / range()).coerceIn(0f, 1f)
-        private fun travel() = height - handleH - 2 * pad
-
-        private fun markYears() {
-            build()
-            if (yearsFor === items) return
-            yearsFor = items
-            var last = ""
-            val out = mutableListOf<Pair<String, Float>>()
-            monthPos.forEachIndexed { k, i ->
-                val year = (items[i] as Item.Month).label.takeLast(4)
-                if (year != last) { out += year to (monthY[k] / range()).coerceIn(0f, 1f); last = year }
-            }
-            years = out
-        }
-
-        override fun onTouchEvent(e: MotionEvent): Boolean {
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    if (e.x < width - strip) return false
-                    snapped = -1; dragging = true; parent.requestDisallowInterceptTouchEvent(true)
-                    jump(e.y)
-                }
-                MotionEvent.ACTION_MOVE -> if (dragging) jump(e.y)
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { dragging = false; active = true; removeCallbacks(fade); postDelayed(fade, 1300); invalidate() }
-            }
-            return dragging
-        }
-
-        /** The month the finger is on while dragging: the grid goes to its start, and the handle sits on it. */
-        private var snapped = -1
-
-        private fun jump(y: Float) {
-            dragY = y
-            build()
-            if (monthPos.isEmpty()) return
-            val f = ((y - pad - handleH / 2) / travel()).coerceIn(0f, 1f)
-            val at = f * range()
-            val m = monthY.indexOfLast { it <= at }.coerceAtLeast(0)
-            if (m != snapped) {
-                snapped = m
-                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                grid.stopScroll()
-                layout.scrollToPositionWithOffset(monthPos[m], 0)
-            }
-            invalidate()
-        }
-
-        private fun pill(c: Canvas, label: String, right: Float, mid: Float) {
-            val w = text.measureText(label) + ctx.dp(28)
-            val h = ctx.dp(40).toFloat()
-            paint.color = ctx.col(R.color.accent); paint.alpha = 255
-            c.drawRoundRect(RectF(right - w, mid - h / 2, right, mid + h / 2), h / 2, h / 2, paint)
-            c.drawText(label, right - w + ctx.dp(14), mid + text.textSize / 3, text)
-        }
-
-        override fun onDraw(c: Canvas) {
-            build()
-            if (range() < ctx.dp(200)) return
-            // Dragging: the handle sits on the month the grid went to; else it follows the scroll.
-            val f = if (dragging && snapped >= 0) (monthY[snapped] / range()).coerceIn(0f, 1f) else fraction()
-            val top = pad + f * travel()
-            val x = width - ctx.dp(12).toFloat()
-            val showing = dragging || active
-            if (dragging) {
-                // The rail: a month is a dot, a year a label; the finger picks among them.
-                paint.color = ctx.col(R.color.panel); paint.alpha = 215
-                c.drawRoundRect(RectF(width - strip.toFloat(), pad, width.toFloat() - ctx.dp(2), height - pad), ctx.dp(18).toFloat(), ctx.dp(18).toFloat(), paint)
-                paint.color = ctx.col(R.color.muted); paint.alpha = 150
-                var lastDot = -1000f
-                monthY.forEach { my ->
-                    val y = pad + (my / range()).coerceIn(0f, 1f) * travel() + handleH / 2
-                    if (y - lastDot >= ctx.dp(7)) { c.drawCircle(x, y, ctx.dp(1.5f).toFloat(), paint); lastDot = y }
-                }
-            }
-            if (showing) {
-                markYears()
-                yearText.color = ctx.col(if (dragging) R.color.text else R.color.muted)
-                var lastY = -1000f
-                years.forEach { (year, share) ->
-                    val y = pad + share * travel() + handleH / 2
-                    if (y - lastY < ctx.dp(26)) return@forEach
-                    lastY = y
-                    if (!dragging) {
-                        val w = yearText.measureText(year)
-                        paint.color = ctx.col(R.color.panel); paint.alpha = 225
-                        c.drawRoundRect(RectF(x - ctx.dp(16) - w - ctx.dp(6), y - ctx.dp(11), x - ctx.dp(4), y + ctx.dp(11)), ctx.dp(11).toFloat(), ctx.dp(11).toFloat(), paint)
-                    }
-                    c.drawText(year, x - ctx.dp(10), y + yearText.textSize / 3, yearText)
-                }
-            }
-            paint.color = ctx.col(if (dragging) R.color.accent else R.color.muted)
-            paint.alpha = if (dragging) 255 else 140
-            c.drawRoundRect(RectF(x - ctx.dp(3), top, x + ctx.dp(3), top + handleH), ctx.dp(3).toFloat(), ctx.dp(3).toFloat(), paint)
-            if (showing) {
-                val label = if (dragging && snapped >= 0) (items[monthPos[snapped]] as Item.Month).label
-                    else monthAt(layout.findFirstVisibleItemPosition()) ?: return
-                if (dragging) pill(c, label, width - strip.toFloat() - ctx.dp(8), top + handleH / 2)
-                else pill(c, label, width - ctx.dp(16).toFloat(), ctx.dp(34).toFloat())
-            }
-        }
+        while (i >= 0) { (items.getOrNull(i) as? GalleryItem.Month)?.let { return it.label }; i-- }
+        return (items.firstOrNull { it is GalleryItem.Month } as? GalleryItem.Month)?.label
     }
 
     // ---- Albums ---------------------------------------------------------------------------
