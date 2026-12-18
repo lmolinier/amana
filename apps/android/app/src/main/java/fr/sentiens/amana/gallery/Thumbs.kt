@@ -7,19 +7,11 @@ import fr.sentiens.amana.ui.*
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import android.media.ExifInterface
-import android.net.ConnectivityManager
 import android.util.LruCache
 import android.widget.ImageView
-import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.io.File
-import java.io.FileOutputStream
 import java.util.Collections
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import uniffi.amana_ffi.AmanaException
 
@@ -45,7 +37,7 @@ object Thumbs {
     }
 
     /** Thumbnails the node did not have, and when it was asked: it makes them later, so ask again after a while. */
-    private val missing: MutableMap<String, Long> = Collections.synchronizedMap(object : LinkedHashMap<String, Long>() {
+    internal val missing: MutableMap<String, Long> = Collections.synchronizedMap(object : LinkedHashMap<String, Long>() {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>) = size > MAX_MISSING
     })
     private const val MAX_MISSING = 20_000
@@ -86,7 +78,7 @@ object Thumbs {
             load(r.ctx, r.space, r.stem, view, r.placeholder, r.px)
         }
     }
-    private const val BATCH = 96
+    internal const val BATCH = 96
 
     /** The views waiting for a thumbnail, by key: one download serves all of them. */
     private val waiting = HashMap<String, MutableList<ImageView>>()
@@ -173,11 +165,11 @@ object Thumbs {
     private fun fileFull(ctx: Context, account: String, space: String, stem: String) =
         File(ctx.cacheDir, "thumbs/$account/${space.replace('/', '_')}/$stem.jpg")
 
-    private fun fileSmall(ctx: Context, account: String, space: String, stem: String) =
+    internal fun fileSmall(ctx: Context, account: String, space: String, stem: String) =
         File(ctx.cacheDir, "thumbs/$account/${space.replace('/', '_')}/s256/$stem.jpg")
 
     /** What a cell of this tier can be drawn from: the small one is enough up to 256, the full one always. */
-    private fun fileFor(ctx: Context, account: String, space: String, stem: String, tier: Int) =
+    internal fun fileFor(ctx: Context, account: String, space: String, stem: String, tier: Int) =
         listOfNotNull(
             if (tier <= 256) fileSmall(ctx, account, space, stem) else null,
             fileFull(ctx, account, space, stem),
@@ -224,7 +216,7 @@ object Thumbs {
 
     private fun urgent(r: Req) = synchronized(urgentLock) { urgentQueue.addFirst(r); urgentLock.notifyAll() }
 
-    private fun busy() = synchronized(urgentLock) { urgentQueue.isNotEmpty() } || inFlight.get() > 0
+    internal fun busy() = synchronized(urgentLock) { urgentQueue.isNotEmpty() } || inFlight.get() > 0
 
     private fun serve() {
         val batch = synchronized(urgentLock) {
@@ -288,133 +280,14 @@ object Thumbs {
         }
     }
 
-    // ---- Asking the node: ahead of the screen, and the whole library -----------------------
-
-    private val aheadLock = Object()
-    private val near = ArrayDeque<Triple<Context, String, String>>() // context, space, stem: the newest first
-    private var everything: Everything? = null
-
-    /** The whole library, to bring over little by little: first the previews, then the small thumbnails. */
-    private class Everything(val ctx: Context, val account: String, val space: String, val stems: List<String>) {
-        var cursorMicro = 0
-        var cursorSmall = 0
-        var passes = 0
-        /** A full look found every small thumbnail on the disk: no other is needed until the library changes. */
-        var settled = false
-        /** What may still be written to the cache before it reaches its limit. */
-        var budget = -1L
-    }
-
-    /** The pictures near the scroll, to have ready before the screen gets to them. */
-    fun prefetch(ctx: Context, space: String, stems: List<String>) {
-        val app = ctx.applicationContext
-        synchronized(aheadLock) {
-            // The nearest to the screen come out first: they are put at the front last.
-            stems.asReversed().forEach { near.addFirst(Triple(app, space, it)) }
-            while (near.size > 600) near.removeLast()
-            aheadLock.notifyAll()
-        }
-    }
-
-    /** All the pictures of the space, quietly in the background: the whole library is on the phone before it is scrolled to. */
-    fun preloadAll(ctx: Context, space: String, stems: List<String>) {
-        val app = ctx.applicationContext
-        synchronized(aheadLock) {
-            val now = everything
-            if (now != null && now.space == space && now.account == Accounts.activeId(app) && now.stems.size == stems.size) return
-            everything = Everything(app, Accounts.activeId(app), space, stems)
-            aheadLock.notifyAll()
-        }
-    }
-
-    private fun unmetered(ctx: Context) =
-        (ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)?.isActiveNetworkMetered != true
-
-    init {
-        Thread({
-            while (true) {
-                val worked = runCatching { background() }.getOrElse { Thread.sleep(10_000); false }
-                if (!worked) synchronized(aheadLock) { aheadLock.wait(5_000) }
-                else Thread.sleep(40) // not to keep the node, or the link, busy
-            }
-        }, "thumbs-background").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }.start()
-    }
-
-    /** One batch for the background: true if there was something to do. */
-    private fun background(): Boolean {
-        val all = synchronized(aheadLock) { everything }
-        // The background waits for the screen: what is shown comes first.
-        if (busy()) { Thread.sleep(200); return true }
-        // The pictures near the scroll.
-        val ahead = synchronized(aheadLock) {
-            val list = mutableListOf<Triple<Context, String, String>>()
-            while (near.isNotEmpty() && list.size < BATCH) list += near.removeFirst()
-            list
-        }
-        if (ahead.isNotEmpty()) {
-            val (ctx, space) = ahead.first().let { it.first to it.second }
-            val account = Accounts.activeId(ctx)
-            val stems = ahead.filter { it.second == space }.map { it.third }.distinct()
-                .filter { fileFor(ctx, account, space, it, 256) == null && missing["$account/$space/$it"] == null }
-            if (stems.isNotEmpty()) fetchSmall(ctx, account, space, stems)
-            return true
-        }
-        if (all == null || Accounts.activeId(all.ctx) != all.account) return false
-        val ctx = all.ctx
-        fun skip(stem: String) = missing["${all.account}/${all.space}/$stem"] != null
-        // Then the small thumbnails, newest first, while there is room for them: not on mobile data.
-        if (!unmetered(ctx)) return false
-        if (all.budget < 0) all.budget = (CacheSettings.limit(ctx, CacheSettings.Kind.THUMBNAILS) * 9 / 10 - Disk.size(File(ctx.cacheDir, "thumbs"))).coerceAtLeast(0)
-        while (all.cursorSmall < all.stems.size && all.budget > 0) {
-            val start = all.cursorSmall
-            val need = mutableListOf<String>()
-            while (all.cursorSmall < all.stems.size && need.size < BATCH) {
-                val stem = all.stems[all.cursorSmall++]
-                if (fileFor(ctx, all.account, all.space, stem, 256) == null && !skip(stem)) need += stem
-            }
-            if (need.isEmpty()) continue
-            val written = fetchSmall(ctx, all.account, all.space, need)
-            if (written == 0L && need.any { !skip(it) && !fileSmall(ctx, all.account, all.space, it).exists() }) {
-                // The node did not answer: the same batch again, after a pause.
-                all.cursorSmall = start; Thread.sleep(5_000)
-            }
-            all.budget -= written
-            return true
-        }
-        // No room left for the small thumbnails of the rest: their previews, which weigh nothing, so
-        // that no cell of the grid is ever empty.
-        if (all.budget <= 0) {
-            val previews = MicroPreviews.of(ctx, all.account, all.space)
-            val start = all.cursorMicro
-            val need = mutableListOf<String>()
-            while (all.cursorMicro < all.stems.size && need.size < BATCH) {
-                val stem = all.stems[all.cursorMicro++]
-                if (!previews.has(stem) && !skip(stem)) need += stem
-            }
-            if (need.isNotEmpty()) {
-                if (!fetch(ctx, all.account, all.space, need, 32)) { all.cursorMicro = start; Thread.sleep(5_000) }
-                return true
-            }
-        }
-        // What a full reply left out: another pass over the library, a few times at most.
-        if (all.budget > 0 && all.passes < 3 && !all.settled) {
-            if (all.stems.any { fileFor(ctx, all.account, all.space, it, 256) == null && !skip(it) }) {
-                all.passes++; all.cursorSmall = 0; return true
-            }
-            // Nothing is missing: not looked for again (that is a file lookup per picture, every few seconds).
-            all.settled = true
-        }
-        return false
-    }
-
     /** Brings small thumbnails to the disk; the bytes that were written. */
-    private fun fetchSmall(ctx: Context, account: String, space: String, stems: List<String>): Long {
+    internal fun fetchSmall(ctx: Context, account: String, space: String, stems: List<String>): Long {
         if (!fetch(ctx, account, space, stems, 256)) return 0L
         return stems.sumOf { fileSmall(ctx, account, space, it).takeIf { f -> f.exists() }?.length() ?: 0L }
     }
 
     /** One grouped request for the background: whether the node answered. */
-    private fun fetch(ctx: Context, account: String, space: String, stems: List<String>, size: Int): Boolean {
+    internal fun fetch(ctx: Context, account: String, space: String, stems: List<String>, size: Int): Boolean {
         if (Accounts.activeId(ctx) != account || System.currentTimeMillis() < batchesDownUntil) return false
         val result = try {
             Node.client(ctx).thumbnails(space, stems, size.toUShort())

@@ -15,6 +15,16 @@ object BackupText {
      * A reason a pass failed, in a sentence that says what is wrong and what to do. The raw text
      * stays in the details of the pass, for whoever has to dig.
      */
+    /**
+     * The same for an error in hand: the words of the node are read as for a saved one, and an error
+     * that says nothing but its kind (the network, as opposed to a refusal) is put by that kind.
+     */
+    fun explain(c: Context, e: Throwable, space: String): String {
+        val raw = Node.message(e)
+        val said = explain(c, raw, space)
+        return if (said == raw && e is uniffi.amana_ffi.AmanaException.Network) c.s(R.string.backup_err_unreachable) else said
+    }
+
     fun explain(c: Context, raw: String, space: String): String {
         val t = raw.lowercase()
         return when {

@@ -174,7 +174,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             if (first < 0) return@Runnable
             val span = (last - first + 1).coerceAtLeast(columns)
             val range = if (scrollingDown) (last + 1)..(last + span * 3) else (first - 1) downTo (first - span * 3)
-            Thumbs.prefetch(ctx, s, range.mapNotNull { (items.getOrNull(it) as? GalleryItem.Pic)?.photo?.stem })
+            ThumbPreloader.prefetch(ctx, s, range.mapNotNull { (items.getOrNull(it) as? GalleryItem.Pic)?.photo?.stem })
         }
         grid.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) {
@@ -311,7 +311,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
             if (cached != null) ctx.runOnUiThread {
                 if (mine == generation && !loaded) {
                     space = wanted; photos = GallerySettings.shown(ctx, account, wanted, cached); albums = cachedAlbums ?: emptyList(); loaded = true
-                    Thumbs.preloadAll(ctx, wanted, cached.map { it.stem })
+                    ThumbPreloader.preloadAll(ctx, wanted, cached.map { it.stem })
                     draw()
                 }
             }
@@ -340,7 +340,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
                     val shown = if (use != null) GallerySettings.shown(ctx, account, use, fetched) else fetched
                     photos = shown; knownSeq = seq
                     selected.retainAll(shown.map { it.hash }.toSet())
-                    if (use != null) { Thumbs.prefetch(ctx, use, shown.take(96).map { it.stem }); Thumbs.preloadAll(ctx, use, shown.map { it.stem }) }
+                    if (use != null) { ThumbPreloader.prefetch(ctx, use, shown.take(96).map { it.stem }); ThumbPreloader.preloadAll(ctx, use, shown.map { it.stem }) }
                 }
                 if (off) albums = emptyList() else loadAlbums(mine, account, use)
             }.onFailure { if (!loaded) error = Node.message(it) else ctx.toast(Node.message(it)) }

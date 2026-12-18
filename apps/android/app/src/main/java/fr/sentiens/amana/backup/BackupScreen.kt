@@ -472,7 +472,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
                         drawStatus()
                     }
                 })
-            }.onFailure { ctx.toast(BackupText.explain(ctx, Node.message(it), settings.space)) }
+            }.onFailure { ctx.toast(BackupText.explain(ctx, it, settings.space)) }
         }
     }
 

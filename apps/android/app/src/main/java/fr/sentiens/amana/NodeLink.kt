@@ -139,7 +139,7 @@ object NodeLink {
                 val detail = c.s(R.string.backup_connected) + listOf(way, "$rtt ms").filter { it.isNotEmpty() }.joinToString(" · ", " · ")
                 set(Status(if (ms > SLOW_MS) State.SLOW else State.OK, detail, used?.kind.orEmpty(), rtt, route))
             }.onFailure {
-                set(Status(State.DOWN, c.s(R.string.backup_cannot_reach, BackupText.explain(c, Node.message(it), PhotoSettings(c, account).space))))
+                set(Status(State.DOWN, c.s(R.string.backup_cannot_reach, BackupText.explain(c, it, PhotoSettings(c, account).space))))
             }
             if (running) handler.postDelayed(again, 20_000)
         }
