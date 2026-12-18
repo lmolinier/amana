@@ -55,7 +55,7 @@ object SyncLog {
 
     /** Newest first. */
     @Synchronized
-    fun runs(c: Context, account: String = Accounts.activeId(c)): List<SyncRun> = try {
+    fun runs(c: Context, account: String): List<SyncRun> = try {
         val array = JSONArray(File(c.filesDir, fileName(account)).takeIf { it.exists() }?.readText() ?: "[]")
         (0 until array.length()).map { read(array.getJSONObject(it)) }
     } catch (e: Exception) {
@@ -80,7 +80,7 @@ object SyncLog {
     }
 
     @Synchronized
-    fun clear(c: Context, account: String = Accounts.activeId(c)) { File(c.filesDir, fileName(account)).delete() }
+    fun clear(c: Context, account: String) { File(c.filesDir, fileName(account)).delete() }
 
     private fun save(c: Context, account: String, runs: List<SyncRun>) {
         val FILE = fileName(account)

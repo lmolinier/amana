@@ -61,28 +61,28 @@ class AmanaDocumentsProvider : DocumentsProvider() {
         }
     }
 
-    private var client: AmanaClient? = null
-    private var clientAccount = ""
     private val writers by lazy { HandlerThread("amana-writers").apply { start() } }
 
-    @Synchronized
-    private fun node(): AmanaClient {
-        // The account in use may have changed since the connection was made.
-        val account = Accounts.activeId(context!!)
-        if (account != clientAccount) { client = null; clientAccount = account }
-        client?.let { return it }
-        return Config.connect(context!!).also { client = it }
+    /**
+     * One call on the connection the app shares ([Node]). A node that restarted and locked the
+     * account again is unlocked by a new connection, and the call made once more.
+     */
+    private fun <T> attempt(work: (AmanaClient) -> T): T = try {
+        work(Node.client(context!!))
+    } catch (e: AmanaException.NotAuthorized) {
+        Node.reset()
+        work(Node.client(context!!))
     }
 
     /** Runs a call, turning the library's errors into what the system expects. */
     private fun <T> call(work: (AmanaClient) -> T): T = try {
-        work(node())
+        attempt(work)
     } catch (e: AmanaException.NotFound) {
         throw FileNotFoundException(e.message)
     } catch (e: AmanaException.AlreadyExists) {
         throw IOException(e.message)
     } catch (e: AmanaException.Network) {
-        synchronized(this) { client = null }
+        Node.reset()
         throw IOException(e.message)
     } catch (e: AmanaException) {
         throw IOException(e.message)

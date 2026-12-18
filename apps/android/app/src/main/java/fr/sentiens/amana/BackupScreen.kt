@@ -23,8 +23,11 @@ import java.util.Locale
 class BackupScreen(act: MainActivity) : Screen(act) {
     private val ctx = act
     /** The backup of the account in use: each account has its own. */
-    private val settings: PhotoSettings get() = PhotoSettings(ctx)
-    private fun progress() = SyncProgress.of(Accounts.activeId(ctx))
+    private val settings: PhotoSettings get() = PhotoSettings(ctx, account)
+    /** The account in use, which this tab is about. */
+    private val account: String get() = Accounts.activeId(ctx)
+
+    private fun progress() = SyncProgress.of(account)
 
     private val column = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(16), ctx.dp(18), ctx.dp(16), ctx.dp(32)) }
     private val main = ScrollView(ctx).apply { addView(column) }
@@ -40,7 +43,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         else if (foldersDirty) { // what was ticked takes effect now
             foldersDirty = false
             count()
-            if (settings.enabled && PhotoSync.hasPermission(ctx)) PhotoSync.runNow(ctx)
+            if (settings.enabled && PhotoSync.hasPermission(ctx)) PhotoSync.runNow(ctx, account = account)
         }
         drawStatus()
     }
@@ -115,13 +118,13 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         t.box.background = ctx.shape(ctx.col(if (on) R.color.accent_soft else R.color.panel), 16, ctx.col(if (on) R.color.accent else R.color.line))
     }
     private val mobileTile = tile {
-        settings.wifiOnly = !settings.wifiOnly; PhotoSync.apply(ctx); count(); drawTiles()
+        settings.wifiOnly = !settings.wifiOnly; PhotoSync.apply(ctx, account); count(); drawTiles()
     }
     private val chargingTile = tile {
-        settings.chargingOnly = !settings.chargingOnly; PhotoSync.apply(ctx); count(); drawTiles()
+        settings.chargingOnly = !settings.chargingOnly; PhotoSync.apply(ctx, account); count(); drawTiles()
     }
     private val homeTile = tile {
-        settings.homeOnly = !settings.homeOnly; PhotoSync.apply(ctx); count(); drawTiles()
+        settings.homeOnly = !settings.homeOnly; PhotoSync.apply(ctx, account); count(); drawTiles()
     }
     /**
      * Battery saving puts an app to sleep when the screen is off: a backup of many files stops.
@@ -198,8 +201,8 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             if (loading) return@setOnCheckedChangeListener
             if (on && !PhotoSync.hasPermission(ctx)) ctx.requestPhotoAccess()
             settings.enabled = on
-            PhotoSync.apply(ctx)
-            if (on && PhotoSync.hasPermission(ctx)) PhotoSync.runNow(ctx)
+            PhotoSync.apply(ctx, account)
+            if (on && PhotoSync.hasPermission(ctx)) PhotoSync.runNow(ctx, account = account)
             drawStatus()
         }
         configColumn.addView(
@@ -236,7 +239,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         // The recent passes.
         val clear = ctx.pill(ctx.s(R.string.backup_clear)) {
             ctx.confirm(ctx.s(R.string.backup_clear_title), ctx.s(R.string.backup_clear_message), ctx.s(R.string.backup_clear)) {
-                SyncLog.clear(ctx); drawHistory()
+                SyncLog.clear(ctx, account); drawHistory()
             }
         }
         historyCard.addView(
@@ -319,7 +322,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
 
     /** After the permission dialog. */
     fun permissionAnswered() {
-        if (PhotoSync.hasPermission(ctx)) { PhotoSync.apply(ctx); if (settings.enabled) PhotoSync.runNow(ctx) }
+        if (PhotoSync.hasPermission(ctx)) { PhotoSync.apply(ctx, account); if (settings.enabled) PhotoSync.runNow(ctx, account = account) }
         drawStatus(); count()
         if (configPage.visibility == View.VISIBLE) drawFolders()
     }
@@ -432,7 +435,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             // Every folder ticked is the same as no choice: folders that appear later are taken too.
             settings.folders = if (on.size == all.size) null else all.filter { it.id in on }.map { it.id to it.name }
             settings.resetProgress() // the mark is past what a newly ticked folder holds
-            PhotoSync.apply(ctx)
+            PhotoSync.apply(ctx, account)
             foldersDirty = true
             draw()
         }
@@ -476,8 +479,8 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private fun count() {
         val mine = ++countGeneration
         Background.io.execute {
-            val counts = runCatching { PhotoSync.counts(ctx) }.getOrNull()
-            val snap = Snapshot(counts?.first ?: -1, counts?.second ?: -1, PhotoSync.blocker(ctx), PhotoSync.nextScheduled(ctx))
+            val counts = runCatching { PhotoSync.counts(ctx, account) }.getOrNull()
+            val snap = Snapshot(counts?.first ?: -1, counts?.second ?: -1, PhotoSync.blocker(ctx, account), PhotoSync.nextScheduled(ctx, account))
             ctx.runOnUiThread { if (mine == countGeneration) { snapshot = snap; drawStatus() } }
         }
     }
@@ -503,8 +506,8 @@ class BackupScreen(act: MainActivity) : Screen(act) {
 
     private fun startNow(anyNetwork: Boolean = false) {
         if (!PhotoSync.hasPermission(ctx)) { ctx.requestPhotoAccess(); return }
-        PhotoSync.apply(ctx)
-        PhotoSync.runNow(ctx, anyNetwork)
+        PhotoSync.apply(ctx, account)
+        PhotoSync.runNow(ctx, anyNetwork, account)
         ctx.toast(ctx.s(R.string.backup_started))
     }
 
@@ -571,7 +574,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
                 show(R.drawable.ic_close, R.color.bad, R.color.accent_soft,
                     if (last.outcome == SyncRun.WAITING) ctx.s(R.string.backup_st_unreachable) else ctx.s(R.string.backup_st_problem),
                     "$why\n${leftText}" + ctx.s(R.string.backup_tried, BackupText.when_(ctx, last.at)))
-                buttons(ctx.s(R.string.backup_try_again) to { startNow() }, ctx.s(R.string.backup_details) to { SyncLog.runs(ctx).firstOrNull()?.let { details(it) } ?: ctx.toast(ctx.s(R.string.backup_nothing_to_show)) })
+                buttons(ctx.s(R.string.backup_try_again) to { startNow() }, ctx.s(R.string.backup_details) to { SyncLog.runs(ctx, account).firstOrNull()?.let { details(it) } ?: ctx.toast(ctx.s(R.string.backup_nothing_to_show)) })
             }
             pending > 0 && snap?.blocker != null -> {
                 show(R.drawable.ic_info, R.color.accent, R.color.saffron_soft, ctx.s(when (snap.blocker) { PhotoSync.BLOCK_WIFI -> R.string.backup_wait_wifi; PhotoSync.BLOCK_BATTERY -> R.string.backup_wait_battery; PhotoSync.BLOCK_CHARGING -> R.string.backup_wait_charging; PhotoSync.BLOCK_HOME -> R.string.backup_wait_home; else -> R.string.backup_wait_network }),
@@ -615,13 +618,13 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         pauseButton.setImageResource(if (paused) R.drawable.ic_play else R.drawable.ic_pause)
         pauseButton.contentDescription = if (paused) ctx.s(R.string.backup_resume_description) else ctx.s(R.string.backup_pause_description)
         pauseButton.setOnClickListener {
-            if (paused) { PhotoSync.resume(ctx); ctx.toast(ctx.s(R.string.backup_resumed)); drawStatus() } else choosePause()
+            if (paused) { PhotoSync.resume(ctx, account); ctx.toast(ctx.s(R.string.backup_resumed)); drawStatus() } else choosePause()
         }
     }
 
     private fun choosePause() {
         fun start(millis: Long?) {
-            PhotoSync.pause(ctx, millis)
+            PhotoSync.pause(ctx, millis, account)
             ctx.toast(if (millis == null) ctx.s(R.string.backup_paused_toast) else ctx.s(R.string.backup_paused_until_toast, untilText(System.currentTimeMillis() + millis)))
             drawStatus()
         }
@@ -650,7 +653,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private fun drawHistory() {
         val mine = ++historyGeneration
         Background.io.execute {
-            val runs = SyncLog.runs(ctx)
+            val runs = SyncLog.runs(ctx, account)
             ctx.runOnUiThread {
                 if (mine != historyGeneration) return@runOnUiThread
                 lastUpload = runs.firstOrNull { it.uploaded > 0 }

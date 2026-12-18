@@ -29,7 +29,7 @@ import uniffi.amana_ffi.UploadItem
  * What the user chose for one account, and what was done: kept in the app's private preferences.
  * Each account has its own backup: its space, its rules, its progress.
  */
-class PhotoSettings(private val context: Context, val account: String = Accounts.activeId(context)) {
+class PhotoSettings(private val context: Context, val account: String) {
     private val prefs = Prefs.of(context, "photosync-$account")
 
     var enabled: Boolean
@@ -199,7 +199,7 @@ object PhotoSync {
         .build()
 
     /** Applies the settings: a periodic pass, and a pass as soon as a new photo shows up. */
-    fun apply(c: Context, account: String = Accounts.activeId(c)) {
+    fun apply(c: Context, account: String) {
         val wm = WorkManager.getInstance(c)
         val s = PhotoSettings(c, account)
         if (!s.enabled) {
@@ -237,7 +237,7 @@ object PhotoSync {
      * One pass now (the button), on top of the scheduled ones. `anyNetwork`: once, over mobile data
      * too, although the backup is set to Wi-Fi only.
      */
-    fun runNow(c: Context, anyNetwork: Boolean = false, account: String = Accounts.activeId(c)) {
+    fun runNow(c: Context, anyNetwork: Boolean = false, account: String) {
         WorkManager.getInstance(c).enqueue(
             OneTimeWorkRequestBuilder<PhotoWorker>()
                 .addTag(tag(account))
@@ -246,7 +246,7 @@ object PhotoSync {
     }
 
     /** Stops the backup for `millis` (null: until it is resumed); a pass under way ends after the files in flight. */
-    fun pause(c: Context, millis: Long?, account: String = Accounts.activeId(c)) {
+    fun pause(c: Context, millis: Long?, account: String) {
         val s = PhotoSettings(c, account)
         val wm = WorkManager.getInstance(c)
         if (millis == null) { s.pausedUntil = Long.MAX_VALUE; wm.cancelUniqueWork(resumeName(account)); return }
@@ -280,7 +280,7 @@ object PhotoSync {
     }
 
     /** Ends the pause and starts a pass now. */
-    fun resume(c: Context, account: String = Accounts.activeId(c)) {
+    fun resume(c: Context, account: String) {
         PhotoSettings(c, account).pausedUntil = 0
         WorkManager.getInstance(c).cancelUniqueWork(resumeName(account))
         runNow(c, false, account)
@@ -397,12 +397,12 @@ object PhotoSync {
     }
 
     /** How many files wait for the next pass; -1 when the phone's photos cannot be read (no permission). */
-    fun pending(c: Context): Int = counts(c)?.second ?: -1
+    fun pending(c: Context, account: String): Int = counts(c, account)?.second ?: -1
 
     /** (photos and videos on the phone, those that wait for the next pass); null without permission. */
-    fun counts(c: Context): Pair<Int, Int>? {
+    fun counts(c: Context, account: String): Pair<Int, Int>? {
         if (!hasPermission(c)) return null
-        val s = PhotoSettings(c)
+        val s = PhotoSettings(c, account)
         return try {
             val collections = listOf("images" to MediaStore.Images.Media.EXTERNAL_CONTENT_URI, "video" to MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
             var total = 0
@@ -423,15 +423,15 @@ object PhotoSync {
      * What keeps the system from starting a pass right now, if anything: the network (Wi-Fi when
      * the backup is set to Wi-Fi only) or a low battery. These are the constraints of the work.
      */
-    fun blocker(c: Context): String? { // BLOCK_NETWORK, BLOCK_WIFI, BLOCK_BATTERY: the screen words them
+    fun blocker(c: Context, account: String): String? { // BLOCK_NETWORK, BLOCK_WIFI, BLOCK_BATTERY: the screen words them
         val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
         val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
         if (caps == null || !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)) return BLOCK_NETWORK
-        if (PhotoSettings(c).wifiOnly && !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return BLOCK_WIFI
+        if (PhotoSettings(c, account).wifiOnly && !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) return BLOCK_WIFI
         val link = NodeLink.status
-        if (PhotoSettings(c).homeOnly && (link.state == NodeLink.State.OK || link.state == NodeLink.State.SLOW) && link.route != NodeLink.LOCAL) return BLOCK_HOME
+        if (PhotoSettings(c, account).homeOnly && (link.state == NodeLink.State.OK || link.state == NodeLink.State.SLOW) && link.route != NodeLink.LOCAL) return BLOCK_HOME
         val battery = c.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
-        if (PhotoSettings(c).chargingOnly && battery != null) {
+        if (PhotoSettings(c, account).chargingOnly && battery != null) {
             val status = battery.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
             if (status != android.os.BatteryManager.BATTERY_STATUS_CHARGING && status != android.os.BatteryManager.BATTERY_STATUS_FULL) return BLOCK_CHARGING
         }
@@ -446,7 +446,7 @@ object PhotoSync {
     }
 
     /** When the scheduled pass is next due (epoch ms), or 0 if the system has not said. Blocks: not on the main thread. */
-    fun nextScheduled(c: Context, account: String = Accounts.activeId(c)): Long = try {
+    fun nextScheduled(c: Context, account: String): Long = try {
         WorkManager.getInstance(c).getWorkInfosForUniqueWork(periodic(account)).get()
             .firstOrNull { it.state == androidx.work.WorkInfo.State.ENQUEUED }?.nextScheduleTimeMillis ?: 0L
     } catch (_: Exception) { 0L }

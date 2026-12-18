@@ -513,8 +513,9 @@ object Thumbs {
      * if it is not there yet. The cache is kept within the size the user chose.
      */
     fun originalFile(ctx: Context, c: uniffi.amana_ffi.AmanaClient, space: String, photo: Photo): File {
-        LocalCopies.find(ctx, Accounts.activeId(ctx), photo)?.let { return it }
-        val file = File(ctx.cacheDir, "orig/${Accounts.activeId(ctx)}/${photo.stem}")
+        val account = Accounts.activeId(ctx)
+        LocalCopies.find(ctx, account, photo)?.let { return it }
+        val file = File(ctx.cacheDir, "orig/$account/${photo.stem}")
         if (file.exists()) { file.setLastModified(System.currentTimeMillis()); return file }
         file.parentFile?.mkdirs()
         val part = File.createTempFile(".${photo.stem}", ".part", file.parentFile)

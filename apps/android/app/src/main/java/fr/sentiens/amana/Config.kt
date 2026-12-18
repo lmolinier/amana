@@ -153,8 +153,7 @@ object Config {
             // An older node does not take it: the account is kept without, and the passphrase is asked after a restart of the node.
             android.util.Log.w("Config", "the node did not take the phone's unlock secret", e)
         }
-        Accounts.add(c, done)
-        Node.reset()
+        Accounts.add(c, done).forEach { AccountData.forget(c, it) }
         return Added(done, recovery)
     }
 
@@ -187,8 +186,7 @@ object Config {
         } catch (e: Exception) {
             if (!force) throw e
         }
-        Accounts.remove(c, a.id)
-        Node.reset()
+        Accounts.remove(c, a.id)?.let { AccountData.forget(c, it) }
     }
 
     /** Unlocks an account with its passphrase (the node restarted and the phone has no unlock secret). */

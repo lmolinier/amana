@@ -87,7 +87,7 @@ object Accounts {
     private fun file(c: Context) = File(c.filesDir, FILE)
 
     /** What the file says, kept in memory: the file is read once, not at every tap. */
-    private var cached: Pair<String?, List<Account>>? = null
+    @Volatile private var cached: Pair<String?, List<Account>>? = null
 
     private fun parse(text: String): Pair<String?, List<Account>> {
         val json = JSONObject(text)
@@ -145,7 +145,11 @@ object Accounts {
         accounts.firstOrNull { it.id == id } ?: accounts.firstOrNull()
     }
 
-    fun activeId(c: Context): String = active(c)?.id ?: ""
+    /** The id of the account in use; read at every thumbnail, so once the list is in memory it takes no lock. */
+    fun activeId(c: Context): String {
+        cached?.let { (id, accounts) -> return (accounts.firstOrNull { it.id == id } ?: accounts.firstOrNull())?.id ?: "" }
+        return active(c)?.id ?: ""
+    }
 
     fun setActive(c: Context, id: String) = synchronized(lock) {
         val (_, accounts) = read(c)
@@ -154,13 +158,15 @@ object Accounts {
 
     /**
      * Adds an account and makes it the one in use. An account of the same node and name replaces
-     * the one already there (its key is dropped: the phone has a new one).
+     * the one already there (its key is dropped: the phone has a new one). Gives the accounts that
+     * were replaced: what the phone kept for them is the caller's to drop ([AccountData.forget]).
      */
-    fun add(c: Context, account: Account) = synchronized(lock) {
+    fun add(c: Context, account: Account): List<Account> = synchronized(lock) {
         val (_, accounts) = read(c)
         val (same, others) = accounts.partition { it.ticket == account.ticket && it.name == account.name }
-        same.forEach { forget(c, it) }
+        same.forEach { dropKeys(c, it) }
         write(c, account.id, others + account)
+        same
     }
 
     /** Replaces an account (its secret, its name) in place. */
@@ -169,18 +175,19 @@ object Accounts {
         write(c, active, accounts.map { if (it.id == account.id) account else it })
     }
 
-    fun remove(c: Context, id: String) = synchronized(lock) {
+    /** Removes an account; gives it, so that the caller drops what the phone kept for it ([AccountData.forget]). */
+    fun remove(c: Context, id: String): Account? = synchronized(lock) {
         val (active, accounts) = read(c)
-        accounts.firstOrNull { it.id == id }?.let { forget(c, it) }
+        val gone = accounts.firstOrNull { it.id == id }
+        gone?.let { dropKeys(c, it) }
         val rest = accounts.filter { it.id != id }
         write(c, if (active == id) rest.firstOrNull()?.id else active, rest)
+        gone
     }
 
-    private fun forget(c: Context, a: Account) {
+    private fun dropKeys(c: Context, a: Account) {
         File(c.filesDir, a.keyFile).delete()
         File(c.filesDir, a.relayFile).delete()
-        PhotoSync.forget(c, a.id) // its backup goes with it
-        Library.forget(c, a.id) // and what its gallery kept
     }
 
     fun newId(): String = (1..8).joinToString("") { "0123456789abcdef"[kotlin.random.Random.nextInt(16)].toString() }

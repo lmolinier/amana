@@ -302,7 +302,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         if (Config.loadTicket(ctx) == null) { draw(); return }
         if (!force && loaded && System.currentTimeMillis() - lastRefresh < 30_000) { draw(); return }
         val account = Accounts.activeId(ctx)
-        val wanted = space ?: CurrentSpace.get(ctx, account) ?: PhotoSettings(ctx).space
+        val wanted = space ?: CurrentSpace.get(ctx, account) ?: PhotoSettings(ctx, account).space
         val wantedOn = GallerySettings.isOn(ctx, account, wanted)
         val mine = ++generation
         if (force) Thumbs.forget(wanted)
