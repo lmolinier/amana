@@ -73,7 +73,6 @@
     <string name="backup_clear_message">Only the list is forgotten: the photos stay on the node, and nothing is uploaded twice.</string>
     <string name="backup_started">Backup started</string>
     <string name="backup_nothing_to_show">Nothing to show</string>
-    <string name="backup_default_account_name">My account</string>
     <string name="backup_album_untitled">Untitled</string>
 
     <!-- Backup status -->

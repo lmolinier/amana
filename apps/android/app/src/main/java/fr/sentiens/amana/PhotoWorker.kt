@@ -190,8 +190,8 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
     }
 
     override fun doWork(): Result {
-        // Work scheduled before the accounts has none: it is moved to the first account, and ends.
-        if (account.isEmpty()) { PhotoSync.migrate(context); return Result.success() }
+        // Work of an old version names no account: there is nothing to back up for it.
+        if (account.isEmpty()) return Result.success()
         // The account left the phone: nothing to back up for it.
         val acct = Accounts.list(context).firstOrNull { it.id == account } ?: return Result.success()
         val settings = PhotoSettings(context, account)

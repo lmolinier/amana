@@ -81,13 +81,12 @@ object Accounts {
         cached = active to accounts
     }
 
-    fun list(c: Context): List<Account> = synchronized(lock) { migrate(c); read(c).second }
+    fun list(c: Context): List<Account> = synchronized(lock) { read(c).second }
 
     /** Whether the phone has an account (the one in use is one of them). */
     fun hasActive(c: Context): Boolean = list(c).isNotEmpty()
 
     fun active(c: Context): Account? = synchronized(lock) {
-        migrate(c)
         val (id, accounts) = read(c)
         accounts.firstOrNull { it.id == id } ?: accounts.firstOrNull()
     }
@@ -138,15 +137,4 @@ object Accounts {
     }
 
     fun newId(): String = java.util.UUID.randomUUID().toString().replace("-", "").take(8)
-
-    /**
-     * Before the accounts, the phone had one node: its ticket, its key and its relay in three
-     * files. They become the first account, as they are.
-     */
-    private fun migrate(c: Context) {
-        if (cached != null || file(c).exists()) return
-        val ticket = File(c.filesDir, "node.ticket").takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotEmpty() } ?: return
-        val account = Account("first", c.s(R.string.backup_default_account_name), ticket, "client.key", "node.relay")
-        write(c, account.id, listOf(account))
-    }
 }

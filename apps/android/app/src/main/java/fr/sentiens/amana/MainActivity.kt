@@ -61,8 +61,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Accounts.list(this) // the phone's single node of before becomes its first account
-        PhotoSync.applyAll(this) // and so does its backup; every account's backup is scheduled
+        PhotoSync.applyAll(this) // every account's backup is scheduled again
         screens = buildScreens()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {

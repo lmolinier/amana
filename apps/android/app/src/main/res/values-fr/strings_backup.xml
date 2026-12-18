@@ -74,7 +74,6 @@
     <string name="backup_clear_message">Seule la liste est oubliée : les photos restent sur le nœud, et rien n’est envoyé deux fois.</string>
     <string name="backup_started">Sauvegarde lancée</string>
     <string name="backup_nothing_to_show">Rien à afficher</string>
-    <string name="backup_default_account_name">Mon compte</string>
     <string name="backup_album_untitled">Sans titre</string>
 
     <!-- État de la sauvegarde -->

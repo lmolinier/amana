@@ -29,9 +29,6 @@ import uniffi.amana_ffi.AmanaException
 import uniffi.amana_ffi.UploadItem
 
 object PhotoSync {
-    private const val LEGACY_PERIODIC = "amana-photos-periodic"
-    private const val LEGACY_ON_NEW = "amana-photos-on-new"
-    private const val LEGACY_RESUME = "amana-photos-resume"
     private fun periodic(a: String) = "amana-photos-periodic-$a"
     private fun onNew(a: String) = "amana-photos-on-new-$a"
     private fun resumeName(a: String) = "amana-photos-resume-$a"
@@ -55,34 +52,8 @@ object PhotoSync {
             try { android.provider.MediaStore.setRequireOriginal(uri) } catch (_: Exception) { uri }
         else uri
 
-    /**
-     * Before the accounts, the phone had one backup, in one set of preferences and one history:
-     * it becomes the backup of the first account, and its work is scheduled again under that account.
-     */
-    fun migrate(c: Context) {
-        val legacy = Prefs.of(c, "photosync")
-        val owner = Accounts.list(c).let { l -> l.firstOrNull { it.id == "first" } ?: l.firstOrNull() } ?: return
-        val wm = WorkManager.getInstance(c)
-        wm.cancelUniqueWork(LEGACY_PERIODIC); wm.cancelUniqueWork(LEGACY_ON_NEW); wm.cancelUniqueWork(LEGACY_RESUME)
-        if (legacy.all.isEmpty()) return
-        val target = Prefs.of(c, "photosync-${owner.id}")
-        if (target.all.isEmpty()) {
-            val e = target.edit()
-            for ((k, v) in legacy.all) when (v) {
-                is Boolean -> e.putBoolean(k, v); is Long -> e.putLong(k, v); is Int -> e.putInt(k, v)
-                is String -> e.putString(k, v); is Float -> e.putFloat(k, v)
-            }
-            e.apply()
-            File(c.filesDir, "photosync-history.json").takeIf { it.exists() }
-                ?.renameTo(File(c.filesDir, SyncLog.fileName(owner.id)))
-        }
-        legacy.edit().clear().apply()
-        apply(c, owner.id)
-    }
-
     /** Schedules the backup of every account that has it on: at the start of the app, and after an update. */
     fun applyAll(c: Context) {
-        migrate(c)
         Accounts.list(c).forEach { if (PhotoSettings(c, it.id).enabled) apply(c, it.id) }
     }
 
