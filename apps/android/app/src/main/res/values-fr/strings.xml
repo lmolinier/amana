@@ -128,4 +128,10 @@
     <string name="account_config">Configuration</string>
     <string name="account_app_settings">Réglages de l’application</string>
     <string name="about_version">Version %1$s</string>
+    <string name="about_summary">Stockage de fichiers chiffré et auto-hébergé, partagé au sein d’une communauté (famille, amis).</string>
+    <string name="about_source">Code source sur GitHub</string>
+    <string name="about_release_notes">Nouveautés de cette version</string>
+    <string name="about_license">Licence</string>
+    <string name="about_license_note">Logiciel libre, AGPL-3.0-or-later</string>
+    <string name="dialog_close">Fermer</string>
 </resources>

@@ -4,7 +4,7 @@
 
 #### Added
 
-- Android: **a tap on the logo shows the version of the app** (an "about" box). A build made without the release version takes the one of the workspace, no longer a fixed old number.
+- Android: **a tap on the logo opens an "about" window**: the logo, the version of the app, what Amana is, and links to the source on GitHub, to the notes of this version and to the licence. A build made without the release version takes the one of the workspace, no longer a fixed old number.
 
 ## 0.11.4 — 2026-12-18
 

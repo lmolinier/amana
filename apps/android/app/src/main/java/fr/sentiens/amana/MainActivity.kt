@@ -99,7 +99,7 @@ class MainActivity : ComponentActivity() {
             setPadding(dp(16), dp(8), dp(12), dp(0))
             addView(android.widget.ImageView(context).apply {
                 setImageResource(R.drawable.logo_horizontal); adjustViewBounds = true; contentDescription = s(R.string.app_name)
-                setOnClickListener { about() }
+                setOnClickListener { AboutDialog.show(this@MainActivity) }
             }, LinearLayout.LayoutParams(dp(84), -2))
             addView(View(context), LinearLayout.LayoutParams(0, 0, 1f))
             chip = LinearLayout(context)
@@ -172,15 +172,6 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Logs out of an account: the node is told, then the phone forgets it. Its backup stops with it. */
-    /** The version of the app, shown when the logo is tapped. */
-    private fun about() {
-        val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
-        android.app.AlertDialog.Builder(this, R.style.Theme_Amana_Dialog)
-            .setTitle(R.string.app_name)
-            .setMessage(s(R.string.about_version, version))
-            .setPositiveButton(R.string.dialog_ok, null).show()
-    }
-
     fun logout(a: Account) {
         confirm(s(R.string.logout_title, a.name), s(R.string.logout_message), s(R.string.logout_action)) {
             toast(s(R.string.logout_busy))
