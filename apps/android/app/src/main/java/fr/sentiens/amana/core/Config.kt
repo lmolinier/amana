@@ -1,7 +1,6 @@
 package fr.sentiens.amana.core
 
 import fr.sentiens.amana.*
-import fr.sentiens.amana.ui.*
 import android.content.Context
 import android.os.Build
 import android.util.Base64

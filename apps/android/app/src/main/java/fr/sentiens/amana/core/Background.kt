@@ -1,6 +1,5 @@
 package fr.sentiens.amana.core
 
-import fr.sentiens.amana.ui.*
 import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.ExecutorService
