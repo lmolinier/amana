@@ -19,8 +19,6 @@
 
     <!-- Comptes : la feuille, la déconnexion -->
     <string name="account_sheet_title">Comptes</string>
-    <string name="account_backup_on">Sauvegarde des photos activée</string>
-    <string name="account_backup_off">Sauvegarde des photos désactivée</string>
     <string name="account_add">Ajouter un compte</string>
     <string name="logout_title">Se déconnecter de « %1$s » ?</string>
     <string name="logout_message">Le nœud oublie ce téléphone et sa clé de déverrouillage, et la sauvegarde des photos de ce compte s’arrête. Pour réutiliser le compte ici, reconnectez-vous avec sa phrase secrète.</string>

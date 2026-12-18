@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+#### Fixed
+
+- Android: the green "ok" chips of the Backup tab have a dark variant (they were light on the dark theme). The full-screen viewer lets go of its worker thread and its picture decoder when it closes, and the gallery drops a typed search when its tab is left. Two connections made at once no longer bring back, after the ticket changed, the one made with the old ticket.
+
+#### Changed
+
+- Android: **a clean-up**. Dead code is gone (an unused helper, a field, 20 strings, 6 colours, an icon, a setting nothing could switch on), the cards of the Backup tab and of the node's work use the shared card helpers, the grid's columns are kept by `GallerySettings`, the backup's notification opens the app by its launch intent (it no longer knows the activity), and the build uses the current Kotlin option for the JVM target. The README describes the three tabs and the account menu.
+
 ## 0.11.3 — 2026-12-17
 
 #### Changed

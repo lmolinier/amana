@@ -1,14 +1,18 @@
 # Amana for Android: your files and photos, the node in the Files app, and photo backup
 
 - **The app** has the look of the web interface (warm ivory and terracotta, light and dark) and
-  four tabs:
-  - **Files**: browse the spaces and folders, open a file in the app of your choice, upload,
-    rename, delete, make folders and spaces.
-  - **Gallery**: the pictures of a space by month, shown with the thumbnails the node keeps in
-    `.sheets/` (so nothing is decoded on the phone), a full-screen viewer (swipe, details:
-    date taken, camera, exposure), and **albums**, kept in the same files as the web interface
-    (`.albums/`): create, add and remove pictures, rename, delete. Pictures backed up from the
-    phone appear there.
+  three tabs, **Files**, **Gallery** and **Backup**; the **account menu** (top right) holds the rest.
+  - **Files**: browse the folders of the space in use, open a file in the app of your choice,
+    upload, rename, delete, make folders. A video plays in the app from its copy on the phone when
+    there is one, else as it arrives.
+  - **Gallery**: the pictures of the space by month, shown with the thumbnails the node keeps in
+    `.sheets/` (so nothing is decoded on the phone), with four views (**Library**, **Albums**,
+    **Places** on a map, **People**) and a search that opens from the magnifying glass. The viewer
+    swipes, zooms, shows the details (date taken, camera, exposure, place), and plays videos with
+    their own controls: the buffer, the network's speed and the decoder (hardware or software) are
+    shown, and when the picture is stuck, whether it waits for the network or for the phone.
+    **Albums** are kept in the same files as the web interface (`.albums/`). Pictures backed up
+    from the phone appear there, and are read from the phone's own copy when it is still there.
   - **Backup**: the photo backup at a glance. While a pass runs: the file it is on, how many of
     how many, what has been uploaded and how much. Otherwise: what waits for the next pass, and
     when the last one ran (or why it failed: the node cannot be reached, a file cannot be read).
@@ -21,12 +25,14 @@
     The top of the tab is the one-look summary: a colour and one sentence (up to date, backing
     up, waiting for Wi-Fi or the battery, cannot reach the node, off), and a bar: the share of the
     phone's photos that is on the node.
-  - **Settings**: the accounts of this phone (switch, add, log out), the Files app shortcut, and
-    under "Advanced" this phone's key and the passphrase unlock.
-- **Accounts**: the phone keeps several accounts (of one node or of several), each with a key of its
-  own and its own photo backup. The one in use is in the top bar (its initial and name): a tap opens
-  a sheet to switch, add an account or log out. Logging out tells the node to forget the phone and
-  stops that account's backup; the other accounts' backups go on.
+- **The account menu** (the account's initial and name, top right): the account's card (log out;
+  the node and its latency; the backup, lit or crossed out, which opens the Backup tab; its
+  **settings** page: the gallery's folders, the node's indexing work, this phone's key for it), the
+  **space** shown by Files and the Gallery (one at a time for the whole app, kept for each
+  account), the other accounts to switch to, the **App settings** page (this phone's caches, the
+  local copies, the Files app shortcut) and "Add an account". The phone keeps several accounts (of
+  one node or of several), each with a key of its own and its own photo backup. Logging out tells
+  the node to forget the phone and stops that account's backup; the other accounts' backups go on.
 - **A documents provider**: each Amana space is a folder in the system file picker and the Files
   app (like OneDrive or Nextcloud there). Files are downloaded from the swarm when opened, and
   uploaded when a writer closes them. Creating, renaming, moving (inside a space) and deleting
@@ -74,7 +80,7 @@ It needs the Android SDK and NDK (Android Studio installs both); `local.properti
    - "Advanced" (top right of the box): the node's own `amana-peer:` address, for a node without a
      web address, and a pairing code or an invitation to paste.
    - http is accepted only for a node of your own network; for any other host, https.
-2. Add another account from the account sheet (top right) or from Settings.
+2. Add another account from the account menu (top right).
 3. In the Backup tab, switch on "Back up photos automatically" and allow access to photos. Choose
    the space first. The backup belongs to the account in use when you set it up, and goes on in the
    background for every account that has it on.
@@ -93,7 +99,7 @@ calls), large videos (a pass stopped by the system resumes where it left off), A
 ## Not yet
 
 Renaming, moving or deleting a **space**; moving a file to another space; notifications for
-changes made elsewhere (the Files app shows them when a folder is opened again); zooming in the
-photo viewer; thumbnails of pictures in spaces that other nodes own (the node of this phone's
+changes made elsewhere (the Files app shows them when a folder is opened again);
+thumbnails of pictures in spaces that other nodes own (the node of this phone's
 account makes them only for its own spaces: the others show a placeholder, and the viewer opens the
 original); the Outfit font of the web interface (the app uses the system's medium weight).

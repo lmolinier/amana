@@ -128,7 +128,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         background = ctx.shape(ctx.col(R.color.panel), 0, ctx.col(R.color.line))
     }
     /** Pictures per row: pinch to change it, from 2 to 8; kept for next time. */
-    private var columns = ctx.getSharedPreferences("gallery-ui", Context.MODE_PRIVATE).getInt("columns", 4).coerceIn(MIN_COLUMNS, MAX_COLUMNS)
+    private var columns = GallerySettings.columns(ctx).coerceIn(MIN_COLUMNS, MAX_COLUMNS)
     // 840 is a multiple of every number of columns from 2 to 8: a picture takes 840 / columns.
     private val layout = GridLayoutManager(ctx, SPANS).apply {
         spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
@@ -216,6 +216,9 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
     /** The version of the gallery settings the pictures on screen were chosen with. */
     private var seenSettings = GallerySettings.version
 
+    /** What is still to run when the tab is left or rebuilt (the typed search) is not run for a screen nobody sees. */
+    override fun onHide() { handler.removeCallbacks(runSearch) }
+
     override fun onShow() {
         if (seenSettings != GallerySettings.version) {
             seenSettings = GallerySettings.version
@@ -280,7 +283,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
         val to = n.coerceIn(MIN_COLUMNS, MAX_COLUMNS)
         if (to == columns) return
         columns = to
-        ctx.getSharedPreferences("gallery-ui", Context.MODE_PRIVATE).edit().putInt("columns", to).apply()
+        GallerySettings.setColumns(ctx, to)
         val first = layout.findFirstVisibleItemPosition().coerceAtLeast(0)
         rows.notifyDataSetChanged()
         layout.scrollToPositionWithOffset(first, 0)

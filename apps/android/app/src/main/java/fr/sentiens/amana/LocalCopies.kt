@@ -40,7 +40,7 @@ object LocalCopies {
     fun record(ctx: Context, account: String, hash: String, uri: Uri, size: Long) {
         if (account.isEmpty() || hash.isEmpty()) return
         runCatching {
-            db(ctx, account).writableDatabase.execSQL("INSERT OR REPLACE INTO copies(hash, uri, size) VALUES (?, ?, ?)", arrayOf(hash, uri.toString(), size))
+            db(ctx, account).writableDatabase.execSQL("INSERT OR REPLACE INTO copies(hash, uri, size) VALUES (?, ?, ?)", arrayOf<Any>(hash, uri.toString(), size))
             absent.remove("$account/$hash")
         }
     }
@@ -52,7 +52,7 @@ object LocalCopies {
             val d = db(ctx, account).writableDatabase
             d.beginTransaction()
             try {
-                copies.forEach { (hash, uri, size) -> d.execSQL("INSERT OR REPLACE INTO copies(hash, uri, size) VALUES (?, ?, ?)", arrayOf(hash, uri.toString(), size)) }
+                copies.forEach { (hash, uri, size) -> d.execSQL("INSERT OR REPLACE INTO copies(hash, uri, size) VALUES (?, ?, ?)", arrayOf<Any>(hash, uri.toString(), size)) }
                 d.setTransactionSuccessful()
             } finally { d.endTransaction() }
             copies.forEach { absent.remove("$account/${it.first}") }

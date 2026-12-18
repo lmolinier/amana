@@ -34,7 +34,6 @@
     <string name="backup_cannot_reach">Impossible de joindre votre nœud : %1$s</string>
     <string name="backup_switch_enabled">Sauvegarder les photos et les vidéos</string>
     <string name="backup_to">Sauvegarder dans</string>
-    <string name="backup_folders">Dossiers à sauvegarder</string>
     <string name="backup_folders_empty">Aucun dossier de photos trouvé sur le téléphone</string>
     <string name="backup_subfolder">Sous-dossier</string>
     <string name="backup_subfolder_hint">Par exemple Téléphone ou Famille/Lionel</string>
@@ -67,8 +66,6 @@
     <string name="backup_via_local">réseau local</string>
     <string name="backup_wait_home">En attente d’être à la maison</string>
     <string name="backup_wait_home_detail">Elles seront sauvegardées dès que le téléphone sera sur le même réseau que le nœud.</string>
-    <string name="backup_change">Changer</string>
-    <string name="backup_space_label">Espace « %1$s »</string>
     <string name="backup_no_space_yours">Aucun espace à vous sur le nœud pour l’instant.</string>
     <string name="backup_recent_title">Sauvegardé récemment</string>
     <string name="backup_activity_title">Activité récente</string>

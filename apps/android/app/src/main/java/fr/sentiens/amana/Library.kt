@@ -364,7 +364,7 @@ object LocalThumbs {
 }
 
 /** Shares a file of a space with the app the person picks (messages, mail…), through the documents provider. */
-fun shareWithSystem(ctx: MainActivity, space: String, path: String) {
+fun shareWithSystem(ctx: android.app.Activity, space: String, path: String) {
     val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(path.substringAfterLast('.', "").lowercase()) ?: "*/*"
     val uri = android.provider.DocumentsContract.buildDocumentUri(AmanaDocumentsProvider.AUTHORITY, "$space/$path")
     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType(mime)
@@ -376,7 +376,7 @@ fun shareWithSystem(ctx: MainActivity, space: String, path: String) {
 }
 
 /** Opens a file of a space in the app the system picks for it (a video player…), through the documents provider. */
-fun openWithSystem(ctx: MainActivity, space: String, path: String) {
+fun openWithSystem(ctx: android.app.Activity, space: String, path: String) {
     val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(path.substringAfterLast('.', "").lowercase()) ?: "*/*"
     val uri = android.provider.DocumentsContract.buildDocumentUri(AmanaDocumentsProvider.AUTHORITY, "$space/$path")
     ctx.toast(ctx.s(R.string.files_opening, path.substringAfterLast('/')))

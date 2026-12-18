@@ -545,7 +545,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         val now = System.currentTimeMillis()
         if (!force && now - lastPublished < 250) return
         lastPublished = now
-        SyncProgress.update(account, SyncProgress.State(trigger, started, total, done, uploaded, sent(), current, stage, speed(), active.values.toList(), lately.toList(), totalBytes, (settledBytes + (sent() - bytes).coerceAtLeast(0)).coerceAtMost(totalBytes)))
+        SyncProgress.update(account, SyncProgress.State(trigger, total, done, uploaded, sent(), current, stage, speed(), active.values.toList(), lately.toList(), totalBytes, (settledBytes + (sent() - bytes).coerceAtLeast(0)).coerceAtMost(totalBytes)))
         if (stage == SyncProgress.State.UPLOADING) notifyProgress(now)
     }
 
@@ -555,7 +555,7 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
         val nm = context.getSystemService(android.app.NotificationManager::class.java)
         nm.createNotificationChannel(android.app.NotificationChannel(CHANNEL, context.s(R.string.notif_channel), android.app.NotificationManager.IMPORTANCE_LOW))
         val open = android.app.PendingIntent.getActivity(
-            context, 0, android.content.Intent(context, MainActivity::class.java),
+            context, 0, context.packageManager.getLaunchIntentForPackage(context.packageName) ?: android.content.Intent(),
             android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
         )
         return android.app.Notification.Builder(context, CHANNEL)

@@ -27,10 +27,16 @@ fun MainActivity.openPage(header: View, body: View, onClose: () -> Unit = {}): D
     dialog.setContentView(page, ViewGroup.LayoutParams(-1, -1))
     dialog.window?.apply {
         setBackgroundDrawable(android.graphics.drawable.ColorDrawable(col(R.color.bg)))
-        @Suppress("DEPRECATION") statusBarColor = col(R.color.bg)
-        @Suppress("DEPRECATION") navigationBarColor = col(R.color.bg)
+        colorSystemBars(col(R.color.bg))
     }
     dialog.setOnDismissListener { onClose() }
     dialog.show()
     return dialog
+}
+
+/** The status and navigation bars take the page's colour (the window APIs for it are deprecated, with no replacement before Android 15). */
+@Suppress("DEPRECATION")
+private fun android.view.Window.colorSystemBars(color: Int) {
+    statusBarColor = color
+    navigationBarColor = color
 }

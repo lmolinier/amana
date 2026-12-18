@@ -29,8 +29,8 @@ class JobsCard(private val ctx: MainActivity) {
     private var indexes: List<IndexDto> = emptyList()
 
     val root: View = ctx.card(
-        ctx.text(ctx.s(R.string.jobs_title), 17f, display = true).apply { setPadding(0, 0, 0, ctx.dp(6)) },
-        ctx.muted(ctx.s(R.string.jobs_note), 13f).apply { setPadding(0, 0, 0, ctx.dp(8)) },
+        ctx.cardTitle(ctx.s(R.string.jobs_title)),
+        ctx.cardNote(ctx.s(R.string.jobs_note)),
         status,
         list,
         buttons.apply { setPadding(0, ctx.dp(10), 0, 0) },
@@ -39,7 +39,7 @@ class JobsCard(private val ctx: MainActivity) {
     /** Which showing of the card a call belongs to: the answer of an earlier one starts nothing. */
     private var generation = 0
 
-    fun start() { shown = true; generation++; poll() }
+    fun start() { shown = true; generation++; handler.removeCallbacksAndMessages(null); poll() }
     fun stop() { shown = false; generation++; handler.removeCallbacksAndMessages(null) }
 
     private fun poll() {

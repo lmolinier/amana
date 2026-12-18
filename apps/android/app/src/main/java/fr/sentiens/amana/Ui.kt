@@ -261,9 +261,6 @@ fun size(bytes: Long): String = when {
 fun day(secs: Long): String =
     if (secs <= 0) "" else DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(secs * 1000))
 
-fun View.lp(w: Int = ViewGroup.LayoutParams.MATCH_PARENT, h: Int = ViewGroup.LayoutParams.WRAP_CONTENT) =
-    apply { layoutParams = ViewGroup.MarginLayoutParams(w, h) }
-
 /**
  * Pulled down from the top of the list (one finger, past 96 dp): [action] runs once for the
  * gesture, with a tick under the finger. The touch is left to the list, which still scrolls.

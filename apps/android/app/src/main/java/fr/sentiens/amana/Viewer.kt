@@ -215,6 +215,14 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
         settle()
     }
 
+    /** The viewer is closed: its worker ends (after it has let go of the decoder it holds) and what it had posted is dropped. */
+    private fun release() {
+        handler.removeCallbacksAndMessages(null)
+        detailToken++
+        worker.execute { decoder?.recycle(); decoder = null }
+        worker.shutdown()
+    }
+
     /** Stops the video of a motion photo and shows the picture again. */
     private fun stopMotion() {
         motionVideo?.let { v -> runCatching { v.stopPlayback() }; root?.removeView(v) }
@@ -329,7 +337,7 @@ class Viewer(private val ctx: MainActivity, private val space: String, private v
             // Back leaves the full screen first.
             if (key == android.view.KeyEvent.KEYCODE_BACK && e.action == android.view.KeyEvent.ACTION_UP && fullscreen) { toggleFullscreen(); true } else false
         }
-        dialog.setOnDismissListener { stopMotion(); if (ctx.viewer === dialog) ctx.viewer = null }
+        dialog.setOnDismissListener { stopMotion(); release(); if (ctx.viewer === dialog) ctx.viewer = null }
         dialog.show()
         open()
     }

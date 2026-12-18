@@ -435,9 +435,8 @@ object Thumbs {
         if (all == null || Accounts.activeId(all.ctx) != all.account) return false
         val ctx = all.ctx
         fun skip(stem: String) = missing["${all.account}/${all.space}/$stem"] != null
-        // Then the small thumbnails, newest first, while there is room for them: not on mobile data,
-        // unless that is what the user chose.
-        if (!unmetered(ctx) && !ctx.getSharedPreferences("gallery-ui", Context.MODE_PRIVATE).getBoolean("preload_mobile", false)) return false
+        // Then the small thumbnails, newest first, while there is room for them: not on mobile data.
+        if (!unmetered(ctx)) return false
         if (all.budget < 0) all.budget = (CacheSettings.limit(ctx, CacheSettings.Kind.THUMBNAILS) * 9 / 10 - dirSize(File(ctx.cacheDir, "thumbs"))).coerceAtLeast(0)
         while (all.cursorSmall < all.stems.size && all.budget > 0) {
             val start = all.cursorSmall

@@ -13,6 +13,8 @@ object Node {
     private val main = Handler(Looper.getMainLooper())
     private var client: AmanaClient? = null
     private var clientAccount = ""
+    /** Raised by [reset]: a connection made before it (while it waited for the node) is not kept. */
+    private var epoch = 0
     /** Guards the two fields above, for an instant: never held while connecting. */
     private val state = Any()
     /** One connection is made at a time; the others wait for it rather than make their own. */
@@ -30,13 +32,14 @@ object Node {
         }?.let { return it }
         // Outside `state`: connecting to a node that does not answer takes seconds, and `reset`
         // (an account switch, a logout) is called from the main thread.
+        val made = synchronized(state) { epoch }
         val fresh = Config.connect(c)
-        synchronized(state) { if (account == clientAccount) client = fresh }
+        synchronized(state) { if (account == clientAccount && made == epoch) client = fresh }
         fresh
     }
 
     /** Forgets the connection (the ticket changed, or the link broke): the next call reconnects. */
-    fun reset() = synchronized(state) { client = null }
+    fun reset() = synchronized(state) { client = null; epoch++ }
 
     /** Thrown when the account in use changed while a call waited: it is not made on the other account. */
     class AccountChanged : Exception("The account in use changed")

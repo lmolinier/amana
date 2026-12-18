@@ -9,8 +9,8 @@ import org.json.JSONObject
  */
 object GallerySettings {
     /** Raised at each change: the gallery on screen reads its pictures again when it is not the one it showed. */
-    @Volatile var version = 0
-        private set
+    val version: Int get() = changes.get()
+    private val changes = java.util.concurrent.atomic.AtomicInteger()
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("gallery", Context.MODE_PRIVATE)
 
@@ -22,7 +22,7 @@ object GallerySettings {
         edit(one)
         if (one.length() == 0) all.remove(space) else all.put(space, one)
         prefs(ctx).edit().putString(account, all.toString()).apply()
-        version++
+        changes.incrementAndGet()
     }
 
     /** Does the space have a gallery? */
@@ -55,4 +55,11 @@ object GallerySettings {
     /** The folders that hold a picture or a video, with what they hold: what can be picked. */
     fun foldersOf(photos: List<Photo>): List<Pair<String, List<Photo>>> =
         photos.groupBy { dirOf(it) }.toSortedMap().map { (dir, list) -> dir to list }
+
+    /** How many pictures a row of the grid holds (pinch to change): the same for every account, as it is about the phone's screen. */
+    fun columns(ctx: Context): Int = ctx.applicationContext.getSharedPreferences("gallery-ui", Context.MODE_PRIVATE).getInt("columns", DEFAULT_COLUMNS)
+
+    fun setColumns(ctx: Context, n: Int) = ctx.applicationContext.getSharedPreferences("gallery-ui", Context.MODE_PRIVATE).edit().putInt("columns", n).apply()
+
+    private const val DEFAULT_COLUMNS = 4
 }

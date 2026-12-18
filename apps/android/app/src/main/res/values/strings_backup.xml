@@ -33,7 +33,6 @@
     <string name="backup_cannot_reach">Cannot reach your node: %1$s</string>
     <string name="backup_switch_enabled">Back up photos and videos</string>
     <string name="backup_to">Back up to</string>
-    <string name="backup_folders">Folders to back up</string>
     <string name="backup_folders_empty">No picture folder found on the phone</string>
     <string name="backup_subfolder">Subfolder</string>
     <string name="backup_subfolder_hint">For example Phone or Family/Lionel</string>
@@ -66,8 +65,6 @@
     <string name="backup_via_local">home network</string>
     <string name="backup_wait_home">Waiting to be at home</string>
     <string name="backup_wait_home_detail">They will be backed up as soon as the phone is on the same network as the node.</string>
-    <string name="backup_change">Change</string>
-    <string name="backup_space_label">Space “%1$s”</string>
     <string name="backup_no_space_yours">No space of yours on the node yet.</string>
     <string name="backup_recent_title">Recently backed up</string>
     <string name="backup_activity_title">Recent activity</string>

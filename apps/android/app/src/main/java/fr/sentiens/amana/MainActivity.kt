@@ -14,7 +14,7 @@ import androidx.core.view.ViewCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.core.view.WindowInsetsCompat
 
-/** Files, Gallery, Backup and Settings, in the look of the web interface. */
+/** Files, Gallery and Backup, in the look of the web interface; the account menu (top right) holds the rest. */
 class MainActivity : ComponentActivity() {
     private lateinit var screens: List<Screen>
     private lateinit var tabs: List<LinearLayout>
@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
         when {
             Accounts.list(this).isEmpty() -> showLogin(true)
             loggingIn -> showLogin(vm.loginRequired)
-            else -> show(vm.tab)
+            else -> show(vm.tab.coerceIn(screens.indices))
         }
     }
 
@@ -187,7 +187,7 @@ class MainActivity : ComponentActivity() {
     private fun loggedOut() { toast(s(R.string.logout_done)); accountChanged() }
 
     /** The tab on screen reads again what it shows (after a setting it depends on was changed). */
-    fun refresh() = show(vm.tab)
+    fun refresh() = show(vm.tab.coerceIn(screens.indices))
 
     fun show(i: Int) {
         // Nothing to show without an account: the phone has to log in first.

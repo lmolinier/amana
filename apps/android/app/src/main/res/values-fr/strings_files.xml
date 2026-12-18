@@ -12,7 +12,6 @@
     <string name="files_empty_hint">Ajoutez un fichier ou créez un dossier avec le bouton +.</string>
     <string name="files_opening">Ouverture de %1$s…</string>
     <string name="files_no_app">Aucune application ne peut ouvrir ce fichier.</string>
-    <string name="files_menu_open">Ouvrir</string>
     <string name="files_menu_rename">Renommer</string>
     <string name="files_menu_delete">Supprimer</string>
     <string name="files_delete_title">Supprimer %1$s ?</string>
@@ -55,7 +54,6 @@
     <string name="settings_gallery_off">Désactivée</string>
     <string name="settings_gallery_all">Tous les dossiers</string>
     <plurals name="settings_gallery_folders"><item quantity="one">%1$d dossier</item><item quantity="other">%1$d dossiers</item></plurals>
-    <string name="settings_gallery_choose">Choisir les dossiers</string>
     <string name="settings_gallery_root">Racine de l\'espace</string>
     <string name="settings_gallery_partial">Partiellement affiché</string>
     <string name="settings_gallery_none_left">Gardez au moins un dossier, ou désactivez la galerie.</string>
@@ -80,7 +78,6 @@
     <string name="person_remove">Pas un visage</string>
     <string name="person_remove_title">Retirer ces visages ?</string>
     <string name="person_remove_message">Les photos restent ; leur visage n\'est plus rangé dans une personne.</string>
-    <string name="person_done">Fait</string>
     <string name="photos_tab_places">Lieux</string>
     <string name="photos_place">Lieu</string>
     <string name="photos_no_places_title">Aucun lieu pour le moment</string>
@@ -110,7 +107,6 @@
         <item quantity="other">%d albums</item>
     </plurals>
     <string name="photos_create">Créer</string>
-    <string name="photos_add_to_album">Ajouter à un album</string>
     <string name="photos_new_album_menu">Nouvel album…</string>
     <string name="photos_menu_rename">Renommer</string>
     <string name="photos_rename_album">Renommer l’album</string>
@@ -126,12 +122,6 @@
     <string name="photos_delete_message">Les fichiers seront supprimés de l’espace.</string>
 
     <!-- Visionneuse -->
-    <string name="viewer_taken">Prise le</string>
-    <string name="viewer_size">Taille</string>
-    <string name="viewer_camera">Appareil</string>
-    <string name="viewer_lens">Objectif</string>
-    <string name="viewer_exposure">Exposition</string>
-    <string name="viewer_file">Fichier</string>
 
     <!-- Fournisseur de documents -->
     <string name="docs_root_summary">Stockage communautaire chiffré</string>
@@ -142,7 +132,6 @@
     <string name="docs_space_no_delete">Un espace ne peut pas encore être supprimé</string>
     <string name="docs_space_no_move">Les espaces ne peuvent pas être déplacés</string>
     <string name="docs_no_move_across">Un fichier ne peut pas être déplacé vers un autre espace</string>
-    <string name="photos_select">Sélectionner</string>
     <string name="photos_select_all">Tout</string>
     <string name="photos_select_none">Aucune</string>
     <string name="photos_select_hint">Choisissez des photos</string>
@@ -189,10 +178,6 @@
     <string name="jobs_note">Vignettes et index (lieux, dates, noms de lieux). Seul l’administrateur peut les mettre en pause.</string>
     <string name="jobs_none">Rien n’a tourné depuis le démarrage du nœud.</string>
     <string name="jobs_all_paused">Tous les traitements sont en pause.</string>
-    <string name="jobs_paused">En pause : %1$s</string>
-    <string name="jobs_running">En cours : %1$d / %2$d</string>
-    <string name="jobs_paused_at">En pause à %1$d / %2$d</string>
-    <string name="jobs_failed">Échec : %1$s</string>
     <string name="jobs_idle">À jour</string>
     <string name="jobs_left">%1$d remis à plus tard</string>
     <string name="jobs_pause">Suspendre %1$s</string>

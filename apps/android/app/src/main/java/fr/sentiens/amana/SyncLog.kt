@@ -124,7 +124,6 @@ object SyncProgress {
 
     class State(
         val trigger: String,
-        val startedAt: Long,
         /** Files to look at in this pass (photos and videos). */
         val total: Int,
         val done: Int,

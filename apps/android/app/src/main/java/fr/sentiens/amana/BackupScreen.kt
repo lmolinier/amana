@@ -171,9 +171,6 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    private fun gap() = LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(12) }
-    private fun title(s: String) = ctx.text(s, 17f, display = true).apply { setPadding(0, 0, 0, ctx.dp(6)) }
-    private fun note(s: String) = ctx.muted(s, 13f).apply { setPadding(0, 0, 0, ctx.dp(8)) }
     private fun divider() = View(ctx).apply { setBackgroundColor(ctx.col(R.color.line)); layoutParams = LinearLayout.LayoutParams(-1, ctx.dp(1)) }
     private fun row(vararg views: View) = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; views.forEach { addView(it) } }
 
@@ -194,7 +191,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         )
         configButton.background = ctx.shape(ctx.col(R.color.panel2), 20)
         configButton.setOnClickListener { showConfig(true) }
-        column.addView(ctx.card(head, bar.apply { setPadding(0, ctx.dp(14), 0, 0) }, barText, statusCurrent, actions), gap())
+        column.addView(ctx.card(head, bar.apply { setPadding(0, ctx.dp(14), 0, 0) }, barText, statusCurrent, actions), ctx.cardGap())
 
 
         // The settings page: how it travels, where it goes, then what it takes.
@@ -226,16 +223,16 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             ctx.text(ctx.s(R.string.backup_to), 15f).apply { setPadding(0, 0, 0, ctx.dp(8)) },
             pathBox,
             exampleText,
-        ), gap())
+        ), ctx.cardGap())
         configColumn.addView(ctx.heading(ctx.s(R.string.backup_folders_title)).apply { textSize = 20f; setPadding(ctx.dp(4), ctx.dp(22), 0, ctx.dp(2)) })
-        configColumn.addView(note(ctx.s(R.string.backup_folders_hint)).apply { setPadding(ctx.dp(4), 0, ctx.dp(4), ctx.dp(4)) })
+        configColumn.addView(ctx.cardNote(ctx.s(R.string.backup_folders_hint)).apply { setPadding(ctx.dp(4), 0, ctx.dp(4), ctx.dp(4)) })
         configColumn.addView(foldersBox)
 
         // The files that are on the node.
-        recentCard.addView(title(ctx.s(R.string.backup_recent_title)))
+        recentCard.addView(ctx.cardTitle(ctx.s(R.string.backup_recent_title)))
         recentCard.addView(recent)
         recentCard.visibility = View.GONE
-        column.addView(recentCard, gap())
+        column.addView(recentCard, ctx.cardGap())
 
         // The recent passes.
         val clear = ctx.pill(ctx.s(R.string.backup_clear)) {
@@ -248,7 +245,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
                 .apply { setPadding(0, 0, 0, ctx.dp(6)) },
         )
         historyCard.addView(history)
-        column.addView(ctx.card(historyCard), gap())
+        column.addView(ctx.card(historyCard), ctx.cardGap())
     }
 
     override fun onShow() {
@@ -400,7 +397,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
                 if (found.isEmpty()) { foldersBox.addView(ctx.muted(ctx.s(R.string.backup_folders_empty), 14f).apply { setPadding(ctx.dp(4), ctx.dp(8), 0, 0) }); return@runOnUiThread }
                 val chosen = settings.folders
                 val on = found.filter { f -> chosen == null || chosen.any { it.first == f.id } }.map { it.id }.toMutableSet()
-                for (folder in found) foldersBox.addView(folderCard(folder, on, found, mine), gap())
+                for (folder in found) foldersBox.addView(folderCard(folder, on, found, mine), ctx.cardGap())
             }
         }
     }
