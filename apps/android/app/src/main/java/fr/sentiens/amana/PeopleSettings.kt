@@ -8,7 +8,7 @@ object PeopleSettings {
     val choices = listOf(20, 50, 100, 200, 500)
     const val DEFAULT = 50
 
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("people", Context.MODE_PRIVATE)
+    private fun prefs(ctx: Context) = Prefs.of(ctx, "people")
 
     fun limit(ctx: Context): Int = prefs(ctx).getInt("limit", DEFAULT)
 

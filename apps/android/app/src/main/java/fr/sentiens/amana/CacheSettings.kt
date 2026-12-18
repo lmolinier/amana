@@ -23,7 +23,7 @@ object CacheSettings {
         MAPS("maps", listOf("osm"), listOf(50, 120, 500), 120),
     }
 
-    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("cache", Context.MODE_PRIVATE)
+    private fun prefs(ctx: Context) = Prefs.of(ctx, "cache")
 
     /** Whether a picture that is on this phone is shown from there rather than downloaded. */
     fun useLocal(ctx: Context): Boolean = prefs(ctx).getBoolean("useLocal", true)
@@ -38,14 +38,15 @@ object CacheSettings {
     }
 
     /** What `kind` takes now, in bytes. */
-    fun used(ctx: Context, kind: Kind): Long = kind.dirs.sumOf { dirSize(File(ctx.cacheDir, it)) }
+    fun used(ctx: Context, kind: Kind): Long = kind.dirs.sumOf { Disk.size(File(ctx.cacheDir, it)) }
+
+    /** Keeps `kind` within its limit: the least recently used files go first, across all its folders. */
+    fun trim(ctx: Context, kind: Kind) = Disk.trim(kind.dirs.map { File(ctx.cacheDir, it) }, limit(ctx, kind))
 
     fun clear(ctx: Context, kind: Kind) {
         kind.dirs.forEach { File(ctx.cacheDir, it).deleteRecursively() }
         if (kind == Kind.THUMBNAILS) Thumbs.forgetCaches()
     }
-
-    fun dirSize(dir: File): Long = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
     fun label(megabytes: Long): String = if (megabytes >= 1000) "${megabytes / 1000} GB" else "$megabytes MB"
 }

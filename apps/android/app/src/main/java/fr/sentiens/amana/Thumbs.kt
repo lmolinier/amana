@@ -182,12 +182,7 @@ object Thumbs {
     }
 
     private fun store(file: File, bytes: ByteArray) {
-        file.parentFile?.mkdirs()
-        val part = File(file.parentFile, ".${file.name}.${Thread.currentThread().id}.part")
-        try {
-            part.writeBytes(bytes)
-            if (!part.renameTo(file)) part.delete()
-        } finally { part.delete() }
+        file.writeAtomic(bytes)
     }
 
     /** The picture at about `px` pixels: no more than the cell needs is kept in memory. */
@@ -437,7 +432,7 @@ object Thumbs {
         fun skip(stem: String) = missing["${all.account}/${all.space}/$stem"] != null
         // Then the small thumbnails, newest first, while there is room for them: not on mobile data.
         if (!unmetered(ctx)) return false
-        if (all.budget < 0) all.budget = (CacheSettings.limit(ctx, CacheSettings.Kind.THUMBNAILS) * 9 / 10 - dirSize(File(ctx.cacheDir, "thumbs"))).coerceAtLeast(0)
+        if (all.budget < 0) all.budget = (CacheSettings.limit(ctx, CacheSettings.Kind.THUMBNAILS) * 9 / 10 - Disk.size(File(ctx.cacheDir, "thumbs"))).coerceAtLeast(0)
         while (all.cursorSmall < all.stems.size && all.budget > 0) {
             val start = all.cursorSmall
             val need = mutableListOf<String>()
@@ -479,8 +474,6 @@ object Thumbs {
         }
         return false
     }
-
-    private fun dirSize(dir: File) = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
     /** Brings small thumbnails to the disk; the bytes that were written. */
     private fun fetchSmall(ctx: Context, account: String, space: String, stems: List<String>): Long {
@@ -526,7 +519,7 @@ object Thumbs {
         file.parentFile?.mkdirs()
         val part = File.createTempFile(".${photo.stem}", ".part", file.parentFile)
         try { c.download(space, photo.path, part.path); if (!part.renameTo(file)) part.delete() } finally { part.delete() }
-        trim(File(ctx.cacheDir, "orig"), CacheSettings.limit(ctx, CacheSettings.Kind.ORIGINALS))
+        CacheSettings.trim(ctx, CacheSettings.Kind.ORIGINALS)
         return file
     }
 
@@ -551,34 +544,17 @@ object Thumbs {
         val now = System.currentTimeMillis()
         if (now - lastTrim < 60_000) return
         lastTrim = now
-        trim(File(ctx.cacheDir, "thumbs"), CacheSettings.limit(ctx, CacheSettings.Kind.THUMBNAILS))
+        CacheSettings.trim(ctx, CacheSettings.Kind.THUMBNAILS)
     }
 
     /** Applies a limit that has just been lowered, for the caches this object keeps. */
     fun trimNow(ctx: Context, kind: CacheSettings.Kind) {
         disk.execute {
-            val max = CacheSettings.limit(ctx, kind)
-            when (kind) {
-                CacheSettings.Kind.ORIGINALS -> trim(File(ctx.cacheDir, "orig"), max)
-                CacheSettings.Kind.THUMBNAILS -> { trim(File(ctx.cacheDir, "thumbs"), max); lastTrim = 0 }
-                CacheSettings.Kind.PREVIEWS -> trim(File(ctx.cacheDir, "preview"), max)
-                CacheSettings.Kind.MAPS -> trim(File(ctx.cacheDir, "osm"), max)
-            }
+            CacheSettings.trim(ctx, kind)
+            if (kind == CacheSettings.Kind.THUMBNAILS) lastTrim = 0
         }
     }
 
     /** What is in memory about the thumbnails on the disk, after the disk was emptied. */
     fun forgetCaches() { micros.clear(); mem.evictAll(); missing.clear() }
-
-    /** Keeps what is under `dir` (a cache) within `max` bytes: the least recently used go first. */
-    private fun trim(dir: File, max: Long) = synchronized(trimLock) {
-        // Each file's date is read once: files used meanwhile change theirs, and a sort whose keys
-        // move under it fails.
-        val files = dir.walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.map { it to it.lastModified() }.toList()
-            .sortedByDescending { it.second }
-        var total = 0L
-        files.forEach { (f, _) -> total += f.length(); if (total > max) f.delete() }
-    }
-
-    private val trimLock = Any()
 }

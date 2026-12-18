@@ -63,9 +63,7 @@ object DeviceKeys {
     private fun write(c: Context, name: String, key: ByteArray) {
         val sealed = SEALED + SecretBox.seal(key.joinToString("") { "%02x".format(it) })
         val target = file(c, name)
-        val tmp = File(c.filesDir, "$name.tmp")
-        tmp.writeText(sealed)
-        if (!tmp.renameTo(target)) { target.writeText(sealed); tmp.delete() }
+        target.writeAtomic(sealed)
     }
 
     private fun hex(s: String) = ByteArray(32) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }

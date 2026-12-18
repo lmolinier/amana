@@ -80,9 +80,7 @@ object OsmTiles {
             val bytes = c.inputStream.use { it.readBytes() }
             c.disconnect()
             decode(bytes)?.also {
-                val f = file(ctx, k)
-                f.parentFile?.mkdirs()
-                File(f.path + ".part").apply { writeBytes(bytes); renameTo(f) }
+                file(ctx, k).writeAtomic(bytes)
                 trimSometimes(ctx)
             }
         }
@@ -93,10 +91,6 @@ object OsmTiles {
         val now = System.currentTimeMillis()
         if (now - lastTrim < 120_000) return
         lastTrim = now
-        val files = File(ctx.cacheDir, "osm").walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.map { it to it.lastModified() }.toList()
-            .sortedByDescending { it.second }
-        val limit = CacheSettings.limit(ctx, CacheSettings.Kind.MAPS)
-        var total = 0L
-        files.forEach { (f, _) -> total += f.length(); if (total > limit) f.delete() }
+        CacheSettings.trim(ctx, CacheSettings.Kind.MAPS)
     }
 }

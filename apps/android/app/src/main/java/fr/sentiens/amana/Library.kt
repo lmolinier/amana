@@ -117,7 +117,7 @@ object Library {
             val digits = t.filter { it.isDigit() }.take(14).padEnd(14, '0')
             if (t.length < 10 || digits.length != 14) null else r.hash.filter { it.isLetterOrDigit() } to digits.toLong()
         }.toMap()
-    }.getOrDefault(emptyMap())
+    }.onFailure { android.util.Log.w("Library", "the taken dates of $space could not be read", it) }.getOrDefault(emptyMap())
 
     fun photos(c: AmanaClient, space: String): List<Photo> {
         val taken = takenDates(c, space)
@@ -229,7 +229,10 @@ object Library {
         val pool = Executors.newFixedThreadPool(4)
         try {
             return files.filter { !it.isDir && it.name.endsWith(".json") }
-                .map { f -> pool.submit<Album?> { runCatching { parse(ctx, f.name.removeSuffix(".json"), read(ctx, c, space, "$ALBUMS/${f.name}")) }.getOrNull() } }
+                .map { f -> pool.submit<Album?> {
+                    runCatching { parse(ctx, f.name.removeSuffix(".json"), read(ctx, c, space, "$ALBUMS/${f.name}")) }
+                        .onFailure { android.util.Log.w("Library", "the album ${f.name} of $space could not be read", it) }.getOrNull()
+                } }
                 .mapNotNull { it.get() }
                 .sortedBy { it.name.lowercase() }
         } finally { pool.shutdown() }
@@ -247,10 +250,9 @@ object Library {
     }.getOrNull()
 
     fun storePhotos(ctx: Context, account: String, space: String, photos: List<Photo>) = runCatching {
-        val f = cacheFile(ctx, account, space, "photos").also { it.parentFile?.mkdirs() }
         val rows = JSONArray()
         photos.forEach { rows.put(JSONArray().put(it.path).put(it.size).put(it.modified).put(it.hash).put(it.exif)) }
-        val tmp = File(f.path + ".tmp"); tmp.writeText(rows.toString()); tmp.renameTo(f)
+        cacheFile(ctx, account, space, "photos").writeAtomic(rows.toString())
     }
 
     fun cachedAlbums(ctx: Context, account: String, space: String): List<Album>? = runCatching {
@@ -259,10 +261,9 @@ object Library {
     }.getOrNull()
 
     fun storeAlbums(ctx: Context, account: String, space: String, albums: List<Album>) = runCatching {
-        val f = cacheFile(ctx, account, space, "albums").also { it.parentFile?.mkdirs() }
         val rows = JSONArray()
         albums.forEach { rows.put(JSONObject().put("id", it.id).put("body", it.json())) }
-        val tmp = File(f.path + ".tmp"); tmp.writeText(rows.toString()); tmp.renameTo(f)
+        cacheFile(ctx, account, space, "albums").writeAtomic(rows.toString())
     }
 
     /** The account left the phone: what its gallery kept goes too. */

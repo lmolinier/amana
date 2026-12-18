@@ -58,8 +58,11 @@ object SyncLog {
     fun runs(c: Context, account: String = Accounts.activeId(c)): List<SyncRun> = try {
         val array = JSONArray(File(c.filesDir, fileName(account)).takeIf { it.exists() }?.readText() ?: "[]")
         (0 until array.length()).map { read(array.getJSONObject(it)) }
-    } catch (_: Exception) {
-        emptyList() // unreadable: start again rather than fail
+    } catch (e: Exception) {
+        // Unreadable: start again rather than fail, but keep the file, which the next write would replace.
+        android.util.Log.w("SyncLog", "the history of $account is unreadable", e)
+        File(c.filesDir, fileName(account)).renameTo(File(c.filesDir, fileName(account) + ".corrupt"))
+        emptyList()
     }
 
     @Synchronized
@@ -84,9 +87,7 @@ object SyncLog {
         val array = JSONArray()
         runs.forEach { array.put(write(it)) }
         val file = File(c.filesDir, FILE)
-        val temp = File(c.filesDir, "$FILE.tmp")
-        temp.writeText(array.toString())
-        if (!temp.renameTo(file)) { file.delete(); temp.renameTo(file) }
+        file.writeAtomic(array.toString())
     }
 
     private fun write(r: SyncRun) = JSONObject()

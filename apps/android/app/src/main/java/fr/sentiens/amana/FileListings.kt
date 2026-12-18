@@ -16,7 +16,10 @@ import uniffi.amana_ffi.EntryInfo
 object FileListings {
     private fun dir(ctx: Context, account: String) = File(ctx.filesDir, "gallery/$account/files")
     private fun file(ctx: Context, account: String, space: String, path: String) =
-        File(dir(ctx, account), "%08x.json".format("$space/$path".hashCode()))
+        File(dir(ctx, account), digest("$space/$path") + ".json")
+
+    /** A file name for a folder: the start of the SHA-1 of its address (two folders do not share one). */
+    private fun digest(key: String) = java.security.MessageDigest.getInstance("SHA-1").digest(key.toByteArray()).take(8).joinToString("") { "%02x".format(it) }
 
     fun read(ctx: Context, account: String, space: String, path: String): List<EntryInfo>? = runCatching {
         val o = JSONObject(file(ctx, account, space, path).readText())
@@ -43,7 +46,6 @@ object FileListings {
     }
 
     private fun put(f: File, o: JSONObject) {
-        f.parentFile?.mkdirs()
-        val tmp = File(f.path + ".tmp"); tmp.writeText(o.toString()); tmp.renameTo(f)
+        f.writeAtomic(o.toString())
     }
 }

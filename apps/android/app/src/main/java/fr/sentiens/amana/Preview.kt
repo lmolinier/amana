@@ -285,14 +285,8 @@ class Preview(
                 c.download(space, path, part.path)
                 if (!part.renameTo(file)) throw java.io.IOException("cache")
             } finally { part.delete() }
-            trim(dir, CacheSettings.limit(ctx, CacheSettings.Kind.PREVIEWS))
+            CacheSettings.trim(ctx, CacheSettings.Kind.PREVIEWS)
             return file
-        }
-
-        private fun trim(dir: File, limit: Long) {
-            val all = dir.listFiles()?.filter { it.isFile && !it.name.startsWith(".") }?.map { it to it.lastModified() }?.sortedBy { it.second } ?: return
-            var total = all.sumOf { it.first.length() }
-            for ((f, _) in all) { if (total <= limit) break; total -= f.length(); f.delete() }
         }
 
         /** A picture at screen size, turned the way the camera meant. */

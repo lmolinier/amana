@@ -133,9 +133,7 @@ object Accounts {
         }
         val f = file(c)
         if (f.exists()) runCatching { f.copyTo(File(c.filesDir, "$FILE.bak"), overwrite = true) }
-        val tmp = File(c.filesDir, "$FILE.tmp")
-        tmp.writeText(json.toString())
-        if (!tmp.renameTo(f)) { f.writeText(json.toString()); tmp.delete() }
+        f.writeAtomic(json.toString())
         cached = active to accounts
     }
 

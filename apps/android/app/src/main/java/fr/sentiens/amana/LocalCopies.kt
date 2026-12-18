@@ -42,7 +42,7 @@ object LocalCopies {
         runCatching {
             db(ctx, account).writableDatabase.execSQL("INSERT OR REPLACE INTO copies(hash, uri, size) VALUES (?, ?, ?)", arrayOf<Any>(hash, uri.toString(), size))
             absent.remove("$account/$hash")
-        }
+        }.onFailure { android.util.Log.w("LocalCopies", "a local copy could not be recorded", it) }
     }
 
     /** Several at once, in one transaction (a batch of the backup). */

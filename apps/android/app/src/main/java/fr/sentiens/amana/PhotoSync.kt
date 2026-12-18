@@ -30,7 +30,7 @@ import uniffi.amana_ffi.UploadItem
  * Each account has its own backup: its space, its rules, its progress.
  */
 class PhotoSettings(private val context: Context, val account: String = Accounts.activeId(context)) {
-    private val prefs = context.getSharedPreferences("photosync-$account", Context.MODE_PRIVATE)
+    private val prefs = Prefs.of(context, "photosync-$account")
 
     var enabled: Boolean
         get() = prefs.getBoolean("enabled", false)
@@ -158,12 +158,12 @@ object PhotoSync {
      * it becomes the backup of the first account, and its work is scheduled again under that account.
      */
     fun migrate(c: Context) {
-        val legacy = c.getSharedPreferences("photosync", Context.MODE_PRIVATE)
+        val legacy = Prefs.of(c, "photosync")
         val owner = Accounts.list(c).let { l -> l.firstOrNull { it.id == "first" } ?: l.firstOrNull() } ?: return
         val wm = WorkManager.getInstance(c)
         wm.cancelUniqueWork(LEGACY_PERIODIC); wm.cancelUniqueWork(LEGACY_ON_NEW); wm.cancelUniqueWork(LEGACY_RESUME)
         if (legacy.all.isEmpty()) return
-        val target = c.getSharedPreferences("photosync-${owner.id}", Context.MODE_PRIVATE)
+        val target = Prefs.of(c, "photosync-${owner.id}")
         if (target.all.isEmpty()) {
             val e = target.edit()
             for ((k, v) in legacy.all) when (v) {
@@ -187,7 +187,7 @@ object PhotoSync {
     /** An account leaves the phone: its work stops, its settings and history go. */
     fun forget(c: Context, account: String) {
         WorkManager.getInstance(c).cancelAllWorkByTag(tag(account))
-        c.getSharedPreferences("photosync-$account", Context.MODE_PRIVATE).edit().clear().apply()
+        Prefs.of(c, "photosync-$account").edit().clear().apply()
         SyncLog.clear(c, account)
         SyncProgress.update(account, null)
     }

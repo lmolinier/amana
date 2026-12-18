@@ -149,7 +149,9 @@ object Config {
             val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
             DeviceKeys.use(c, account) { AmanaClient.connect(account.ticket, it, null) }.setDeviceSecret(secret)
             done = account.copy(secret = SecretBox.seal(secret))
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            // An older node does not take it: the account is kept without, and the passphrase is asked after a restart of the node.
+            android.util.Log.w("Config", "the node did not take the phone's unlock secret", e)
         }
         Accounts.add(c, done)
         Node.reset()

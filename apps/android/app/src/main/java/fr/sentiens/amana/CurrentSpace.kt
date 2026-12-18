@@ -7,7 +7,7 @@ import android.content.Context
  * in the account menu, kept on the phone for each account, and null until one is chosen.
  */
 object CurrentSpace {
-    private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("current-space", Context.MODE_PRIVATE)
+    private fun prefs(ctx: Context) = Prefs.of(ctx, "current-space")
 
     fun get(ctx: Context, account: String): String? = prefs(ctx).getString(account, null)
 

@@ -12,7 +12,7 @@ object GallerySettings {
     val version: Int get() = changes.get()
     private val changes = java.util.concurrent.atomic.AtomicInteger()
 
-    private fun prefs(ctx: Context) = ctx.getSharedPreferences("gallery", Context.MODE_PRIVATE)
+    private fun prefs(ctx: Context) = Prefs.of(ctx, "gallery")
 
     private fun read(ctx: Context, account: String) = runCatching { JSONObject(prefs(ctx).getString(account, null) ?: "{}") }.getOrDefault(JSONObject())
 
@@ -57,9 +57,9 @@ object GallerySettings {
         photos.groupBy { dirOf(it) }.toSortedMap().map { (dir, list) -> dir to list }
 
     /** How many pictures a row of the grid holds (pinch to change): the same for every account, as it is about the phone's screen. */
-    fun columns(ctx: Context): Int = ctx.applicationContext.getSharedPreferences("gallery-ui", Context.MODE_PRIVATE).getInt("columns", DEFAULT_COLUMNS)
+    fun columns(ctx: Context): Int = Prefs.of(ctx, "gallery-ui").getInt("columns", DEFAULT_COLUMNS)
 
-    fun setColumns(ctx: Context, n: Int) = ctx.applicationContext.getSharedPreferences("gallery-ui", Context.MODE_PRIVATE).edit().putInt("columns", n).apply()
+    fun setColumns(ctx: Context, n: Int) = Prefs.of(ctx, "gallery-ui").edit().putInt("columns", n).apply()
 
     private const val DEFAULT_COLUMNS = 4
 }
