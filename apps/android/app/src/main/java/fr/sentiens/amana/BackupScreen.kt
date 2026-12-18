@@ -277,7 +277,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
 
     private fun drawRecent() {
         latelyShown = 0
-        if (Config.loadTicket(ctx) == null) return
+        if (!Accounts.hasActive(ctx)) return
         val space = settings.space
         val mine = ++recentGeneration
         Node.async(ctx, { c -> Library.recent(c, space, 6) }) { r ->
@@ -548,7 +548,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         val last = settings.last
         val leftText = if (pending > 0) ctx.s(R.string.backup_left, BackupText.files(ctx, pending)) + " " else ""
         when {
-            Config.loadTicket(ctx) == null -> {
+            !Accounts.hasActive(ctx) -> {
                 show(R.drawable.ic_info, R.color.accent, R.color.saffron_soft, ctx.s(R.string.backup_st_no_account), ctx.s(R.string.backup_st_no_account_detail))
                 buttons(ctx.s(R.string.login_button) to { act.showLogin(false) })
             }
@@ -611,7 +611,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
 
     /** The pause button: a pause sign, or a play sign while paused; only when there is a backup to pause. */
     private fun updatePause() {
-        val on = Config.loadTicket(ctx) != null && settings.enabled && PhotoSync.hasPermission(ctx)
+        val on = Accounts.hasActive(ctx) && settings.enabled && PhotoSync.hasPermission(ctx)
         pauseButton.visibility = if (on) View.VISIBLE else View.GONE
         val paused = settings.paused
         pauseButton.setImageResource(if (paused) R.drawable.ic_play else R.drawable.ic_pause)

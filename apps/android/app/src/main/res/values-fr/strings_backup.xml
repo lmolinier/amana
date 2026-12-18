@@ -168,4 +168,16 @@
     <string name="backup_tile_background">Arrière-plan</string>
     <string name="backup_tile_background_on">Non limitée par l’économie de batterie</string>
     <string name="backup_tile_background_off">Touchez pour autoriser : elle peut s’arrêter quand le téléphone s’endort</string>
+    <string name="stop_timeout">limite de durée d\'une tâche de fond</string>
+    <string name="stop_network">réseau perdu</string>
+    <string name="stop_battery">batterie faible</string>
+    <string name="stop_charger">chargeur débranché</string>
+    <string name="stop_sleep">le téléphone s\'est mis en veille (économie de batterie)</string>
+    <string name="stop_restricted">usage en arrière-plan restreint pour l\'application</string>
+    <string name="stop_quota">temps d\'arrière-plan épuisé</string>
+    <string name="stop_service_timeout">limite de durée d\'un service au premier plan</string>
+    <string name="stop_cancelled">annulé</string>
+    <string name="stop_other">arrêté par le système (%1$d)</string>
+    <string name="stop_system">arrêté par le système</string>
+    <string name="stop_no_foreground">\u00a0; il n\'a pas pu s\'exécuter au premier plan</string>
 </resources>

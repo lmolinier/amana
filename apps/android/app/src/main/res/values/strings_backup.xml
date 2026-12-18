@@ -167,4 +167,16 @@
     <string name="backup_tile_background">Background</string>
     <string name="backup_tile_background_on">Not limited by battery saving</string>
     <string name="backup_tile_background_off">Tap to allow: it may stop when the phone sleeps</string>
+    <string name="stop_timeout">time limit of a background job</string>
+    <string name="stop_network">network lost</string>
+    <string name="stop_battery">battery low</string>
+    <string name="stop_charger">charger unplugged</string>
+    <string name="stop_sleep">the phone went to sleep (battery saving)</string>
+    <string name="stop_restricted">background use restricted for the app</string>
+    <string name="stop_quota">background time used up</string>
+    <string name="stop_service_timeout">time limit of a service in the foreground</string>
+    <string name="stop_cancelled">cancelled</string>
+    <string name="stop_other">stopped by the system (%1$d)</string>
+    <string name="stop_system">stopped by the system</string>
+    <string name="stop_no_foreground">; it could not run in the foreground</string>
 </resources>

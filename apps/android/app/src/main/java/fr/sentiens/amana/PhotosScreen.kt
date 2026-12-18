@@ -299,7 +299,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
      * nothing is asked again.
      */
     private fun load(force: Boolean = false) {
-        if (Config.loadTicket(ctx) == null) { draw(); return }
+        if (!Accounts.hasActive(ctx)) { draw(); return }
         if (!force && loaded && System.currentTimeMillis() - lastRefresh < 30_000) { draw(); return }
         val account = Accounts.activeId(ctx)
         val wanted = space ?: CurrentSpace.get(ctx, account) ?: PhotoSettings(ctx, account).space
@@ -430,7 +430,7 @@ class PhotosScreen(act: MainActivity) : Screen(act) {
 
     private fun drawBody() {
         when {
-            Config.loadTicket(ctx) == null -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_account_title), ctx.s(R.string.photos_no_account_hint),
+            !Accounts.hasActive(ctx) -> message(ctx.empty(R.drawable.ic_image, ctx.s(R.string.photos_no_account_title), ctx.s(R.string.photos_no_account_hint),
                 ctx.pill(ctx.s(R.string.login_button), true) { act.showLogin(false) }))
             error != null -> message(ctx.empty(R.drawable.ic_info, ctx.s(R.string.photos_unreachable_title), error!!, ctx.pill(ctx.s(R.string.photos_try_again), true) { error = null; load(true) }))
             !loaded -> { body.removeAllViews(); body.addView(ctx.loadingView(), FrameLayout.LayoutParams(-1, -1)) }

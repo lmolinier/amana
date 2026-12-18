@@ -28,12 +28,6 @@ class Added(val account: Account, val recoveryPhrase: String? = null)
 object Config {
     private fun label() = Build.MODEL.filter { !it.isISOControl() }.trim().take(40).ifEmpty { "phone" }
 
-    /** The node's address of the account in use, if there is one. */
-    fun loadTicket(c: Context): String? = Accounts.active(c)?.ticket
-
-    /** The invitation behind a scanned or pasted text (the token itself, or the web page's link). */
-    fun invitation(text: String): String? = invitationToken(text)
-
     /**
      * The node's address (`amana-peer:…`) for what the user typed: the address itself, or the web
      * address of the node (a domain name, `host:port`, or a URL), which tells it at
@@ -90,52 +84,42 @@ object Config {
 
     // ----- Adding an account -------------------------------------------------------------------
 
-    /** Connects this phone with the pairing code of an account (web page: Devices, Connect a phone). */
-    fun addWithCode(c: Context, token: String): Added {
+    /**
+     * Adds an account from a new key of this phone: `connect` pairs, logs in or enrolls with the
+     * key's seed and gives the account, and the recovery phrase if the node made one. The key is
+     * dropped again if anything fails, and the seed never stays in memory.
+     */
+    private fun addWithNewKey(c: Context, connect: (seed: ByteArray) -> Triple<String, String, String?>): Added {
         val id = Accounts.newId()
         val key = "client-$id.key"
         val seed = DeviceKeys.create(c, key)
         try {
-            val paired = pair(token.trim(), seed, label())
-            return finish(c, Account(id, paired.account, paired.ticket, key, "node-$id.relay"), null)
+            val (name, ticket, recovery) = connect(seed)
+            return finish(c, Account(id, name, ticket, key, "node-$id.relay"), recovery)
         } catch (e: Exception) {
             DeviceKeys.delete(c, key)
             throw e
         } finally {
             seed.fill(0)
         }
+    }
+
+    /** Connects this phone with the pairing code of an account (web page: Devices, Connect a phone). */
+    fun addWithCode(c: Context, token: String): Added = addWithNewKey(c) { seed ->
+        val paired = pair(token.trim(), seed, label())
+        Triple(paired.account, paired.ticket, null)
     }
 
     /** Connects this phone to an account with its name and passphrase, on the node at `ticket`. */
-    fun addWithLogin(c: Context, ticket: String, name: String, passphrase: String): Added {
-        val id = Accounts.newId()
-        val key = "client-$id.key"
-        val seed = DeviceKeys.create(c, key)
-        try {
-            val paired = login(ticket.trim(), seed, name.trim(), passphrase, label())
-            return finish(c, Account(id, paired.account, paired.ticket, key, "node-$id.relay"), null)
-        } catch (e: Exception) {
-            DeviceKeys.delete(c, key)
-            throw e
-        } finally {
-            seed.fill(0)
-        }
+    fun addWithLogin(c: Context, ticket: String, name: String, passphrase: String): Added = addWithNewKey(c) { seed ->
+        val paired = login(ticket.trim(), seed, name.trim(), passphrase, label())
+        Triple(paired.account, paired.ticket, null)
     }
 
     /** Creates the account the invitation was issued for; the node's address is kept. */
-    fun addWithInvitation(c: Context, invitation: String, passphrase: String): Added {
-        val id = Accounts.newId()
-        val key = "client-$id.key"
-        val seed = DeviceKeys.create(c, key)
-        try {
-            val e = enroll(invitation, seed, passphrase)
-            return finish(c, Account(id, e.account, e.ticket, key, "node-$id.relay"), e.recoveryPhrase)
-        } catch (e: Exception) {
-            DeviceKeys.delete(c, key)
-            throw e
-        } finally {
-            seed.fill(0)
-        }
+    fun addWithInvitation(c: Context, invitation: String, passphrase: String): Added = addWithNewKey(c) { seed ->
+        val e = enroll(invitation, seed, passphrase)
+        Triple(e.account, e.ticket, e.recoveryPhrase)
     }
 
     /**

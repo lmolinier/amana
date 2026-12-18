@@ -73,7 +73,7 @@ class AccountSettings(private val ctx: MainActivity) {
 
     private fun drawGallery() {
         val account = Accounts.activeId(ctx)
-        if (Config.loadTicket(ctx) == null) { galleryBox.removeAllViews(); return }
+        if (!Accounts.hasActive(ctx)) { galleryBox.removeAllViews(); return }
         Node.async(ctx, { c -> c.spaces().map { it.name } }) { r ->
             galleryBox.removeAllViews()
             r.onFailure { galleryBox.addView(ctx.muted(ctx.s(R.string.settings_gallery_unreachable), 13f)) }

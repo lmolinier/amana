@@ -51,7 +51,7 @@ class FilesScreen(act: MainActivity) : Screen(act) {
     private var spacesFromPhone = false
 
     private fun load(refreshSpaces: Boolean = false) {
-        if (Config.loadTicket(ctx) == null) { draw(); return }
+        if (!Accounts.hasActive(ctx)) { draw(); return }
         loading = true
         val account = Accounts.activeId(ctx)
         // The last listing is shown at once; the node's answer replaces it when it comes.
@@ -106,7 +106,7 @@ class FilesScreen(act: MainActivity) : Screen(act) {
         column.addView(head)
 
         when {
-            Config.loadTicket(ctx) == null -> column.addView(ctx.empty(R.drawable.ic_folder, ctx.s(R.string.files_no_account_title), ctx.s(R.string.files_no_account_hint),
+            !Accounts.hasActive(ctx) -> column.addView(ctx.empty(R.drawable.ic_folder, ctx.s(R.string.files_no_account_title), ctx.s(R.string.files_no_account_hint),
                 ctx.pill(ctx.s(R.string.login_button), true) { act.showLogin(false) }))
             error != null -> column.addView(ctx.empty(R.drawable.ic_info, ctx.s(R.string.files_unreachable_title), error!!,
                 ctx.pill(ctx.s(R.string.files_try_again), true) { load(true) }))

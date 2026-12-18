@@ -122,7 +122,7 @@ object NodeLink {
         val c = app ?: return
         handler.removeCallbacks(again)
         if (probing) return
-        if (Config.loadTicket(c) == null) return
+        if (!Accounts.hasActive(c)) return
         probing = true
         val account = Accounts.activeId(c)
         Node.async(c, { client -> val t = System.nanoTime(); client.spaces(); (System.nanoTime() - t) / 1_000_000 to client.paths() }) { r ->
@@ -130,7 +130,7 @@ object NodeLink {
             if (account != Accounts.activeId(c)) { check(); return@async }
             r.onSuccess { (ms, paths) ->
                 val used = paths.firstOrNull { it.selected } ?: paths.firstOrNull()
-                val route = routeOf(c, Config.loadTicket(c), used?.kind, used?.addr)
+                val route = routeOf(c, Accounts.active(c)?.ticket, used?.kind, used?.addr)
                 val way = when (route) { RELAY -> c.s(R.string.backup_via_relay); LOCAL -> c.s(R.string.backup_via_local); INTERNET -> c.s(R.string.backup_via_direct); else -> "" }
                 val rtt = used?.rttMs?.takeIf { it > 0uL }?.toLong() ?: ms
                 val detail = c.s(R.string.backup_connected) + listOf(way, "$rtt ms").filter { it.isNotEmpty() }.joinToString(" · ", " · ")

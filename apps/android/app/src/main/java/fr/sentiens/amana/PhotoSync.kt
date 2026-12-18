@@ -689,18 +689,18 @@ class PhotoWorker(private val context: Context, params: WorkerParameters) : Work
     /** What the system said when it stopped the pass, to read in the history. */
     private fun whyStopped(): String {
         val reason = if (Build.VERSION.SDK_INT >= 31) when (stopReason) {
-            WorkInfo.STOP_REASON_TIMEOUT -> "time limit of a background job"
-            WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> "network lost"
-            WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> "battery low"
-            WorkInfo.STOP_REASON_CONSTRAINT_CHARGING -> "charger unplugged"
-            WorkInfo.STOP_REASON_DEVICE_STATE -> "the phone went to sleep (battery saving)"
-            WorkInfo.STOP_REASON_BACKGROUND_RESTRICTION -> "background use restricted for the app"
-            WorkInfo.STOP_REASON_QUOTA -> "background time used up"
-            WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT -> "time limit of a service in the foreground"
-            WorkInfo.STOP_REASON_CANCELLED_BY_APP -> "cancelled"
-            else -> "stopped by the system ($stopReason)"
-        } else "stopped by the system"
-        return reason + if (noForeground) "; it could not run in the foreground" else ""
+            WorkInfo.STOP_REASON_TIMEOUT -> context.s(R.string.stop_timeout)
+            WorkInfo.STOP_REASON_CONSTRAINT_CONNECTIVITY -> context.s(R.string.stop_network)
+            WorkInfo.STOP_REASON_CONSTRAINT_BATTERY_NOT_LOW -> context.s(R.string.stop_battery)
+            WorkInfo.STOP_REASON_CONSTRAINT_CHARGING -> context.s(R.string.stop_charger)
+            WorkInfo.STOP_REASON_DEVICE_STATE -> context.s(R.string.stop_sleep)
+            WorkInfo.STOP_REASON_BACKGROUND_RESTRICTION -> context.s(R.string.stop_restricted)
+            WorkInfo.STOP_REASON_QUOTA -> context.s(R.string.stop_quota)
+            WorkInfo.STOP_REASON_FOREGROUND_SERVICE_TIMEOUT -> context.s(R.string.stop_service_timeout)
+            WorkInfo.STOP_REASON_CANCELLED_BY_APP -> context.s(R.string.stop_cancelled)
+            else -> context.s(R.string.stop_other, stopReason)
+        } else context.s(R.string.stop_system)
+        return reason + if (noForeground) context.s(R.string.stop_no_foreground) else ""
     }
 
     /** The file the pass stopped on, if it stopped on one. */

@@ -1,5 +1,6 @@
 package fr.sentiens.amana
 
+import uniffi.amana_ffi.invitationToken
 import android.content.Intent
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
@@ -200,13 +201,13 @@ class LoginScreen(a: MainActivity) : Screen(a) {
     }
 
     /** A pairing code or an invitation (its token, or the link of the web page). */
-    private fun isCode(t: String) = t.startsWith("amana-pair:") || Config.invitation(t) != null
+    private fun isCode(t: String) = t.startsWith("amana-pair:") || invitationToken(t) != null
 
     /** A pairing code, or an invitation to create the account. */
     private fun submitCode() {
         if (vm.busy.value == true) return
         val t = code.text.toString().trim()
-        val invitation = Config.invitation(t)
+        val invitation = invitationToken(t)
         when {
             invitation != null -> act.askNewPassphrase(act.s(R.string.login_create_title), act.s(R.string.login_create_action)) { p -> vm.enroll(invitation, p) }
             t.startsWith("amana-pair:") -> vm.pair(t)
