@@ -35,8 +35,9 @@ object AboutDialog {
         sheet.addView(ctx.muted(ctx.getString(R.string.about_summary), 14f).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(10); bottomMargin = ctx.dp(18) })
 
-        fun link(label: String, url: String) {
-            sheet.addView(ctx.text(label, 15f, R.color.accent, 600).apply {
+        fun link(label: String, url: String, icon: Int? = null) {
+            sheet.addView(LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
                 setPadding(ctx.dp(16), ctx.dp(12), ctx.dp(16), ctx.dp(12))
                 background = ctx.pressable(ctx.col(R.color.panel2), 14)
@@ -45,9 +46,11 @@ object AboutDialog {
                     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                         .onFailure { ctx.toast(url) }
                 }
+                if (icon != null) addView(ctx.icon(icon, R.color.accent, 20).apply { (layoutParams as LinearLayout.LayoutParams).marginEnd = ctx.dp(10) })
+                addView(ctx.text(label, 15f, R.color.accent, 600))
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ctx.dp(8) })
         }
-        link(ctx.getString(R.string.about_source), REPOSITORY)
+        link(ctx.getString(R.string.about_source), REPOSITORY, R.drawable.ic_github)
         link(ctx.getString(R.string.about_release_notes), "$REPOSITORY/releases/tag/v$version")
         link(ctx.getString(R.string.about_license), "$REPOSITORY/blob/main/LICENSE")
 
