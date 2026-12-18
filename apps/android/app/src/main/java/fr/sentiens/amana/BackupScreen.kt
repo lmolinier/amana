@@ -391,7 +391,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         val wait = ctx.loadingView().apply { layoutParams = LinearLayout.LayoutParams(-1, ctx.dp(120)) }
         foldersBox.addView(wait)
         Background.io.execute {
-            val found = PhotoSync.folders(ctx)
+            val found = PhotoMedia.folders(ctx)
             ctx.runOnUiThread {
                 if (mine != foldersGeneration) return@runOnUiThread
                 foldersBox.removeView(wait)
@@ -403,7 +403,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
         }
     }
 
-    private fun folderCard(folder: PhotoSync.Folder, on: MutableSet<String>, all: List<PhotoSync.Folder>, generation: Int): View {
+    private fun folderCard(folder: PhotoMedia.Folder, on: MutableSet<String>, all: List<PhotoMedia.Folder>, generation: Int): View {
         val cloud = ImageView(ctx).apply { scaleType = ImageView.ScaleType.CENTER_INSIDE; setPadding(ctx.dp(8), ctx.dp(8), ctx.dp(8), ctx.dp(8)) }
         val state = ctx.muted("", 13f)
         val strip = LinearLayout(ctx).apply { setPadding(0, ctx.dp(10), 0, 0) }
@@ -439,9 +439,9 @@ class BackupScreen(act: MainActivity) : Screen(act) {
             draw()
         }
         Background.io.execute {
-            val samples = PhotoSync.samples(ctx, folder.id)
+            val samples = PhotoMedia.samples(ctx, folder.id)
             for (sample in samples) {
-                val bitmap = PhotoSync.thumbnail(ctx, sample, 240)
+                val bitmap = PhotoMedia.thumbnail(ctx, sample, 240)
                 ctx.runOnUiThread {
                     if (generation != foldersGeneration) return@runOnUiThread
                     strip.addView(FrameLayout(ctx).apply {
@@ -478,7 +478,7 @@ class BackupScreen(act: MainActivity) : Screen(act) {
     private fun count() {
         val mine = ++countGeneration
         Background.io.execute {
-            val counts = runCatching { PhotoSync.counts(ctx, account) }.getOrNull()
+            val counts = runCatching { PhotoMedia.counts(ctx, account) }.getOrNull()
             val snap = Snapshot(counts?.first ?: -1, counts?.second ?: -1, PhotoSync.blocker(ctx, account), PhotoSync.nextScheduled(ctx, account))
             ctx.runOnUiThread { if (mine == countGeneration) { snapshot = snap; drawStatus() } }
         }
