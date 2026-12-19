@@ -7,7 +7,7 @@
 
 # Amana
 
-[![CI](https://github.com/lmolinier/amana/actions/workflows/ci.yml/badge.svg)](https://github.com/lmolinier/amana/actions/workflows/ci.yml) | license [AGPL-3.0-or-later](LICENSE) | [changelog](CHANGELOG.md) | [security](SECURITY.md) | **[getting started](docs/getting-started.md)**
+[![CI](https://github.com/lmolinier/amana/actions/workflows/ci.yml/badge.svg)](https://github.com/lmolinier/amana/actions/workflows/ci.yml) | license [AGPL-3.0-or-later](LICENSE) | [changelog](CHANGELOG.md) | [security](SECURITY.md) | **[getting started](docs/getting-started.md)** | [website](https://lmolinier.github.io/amana/)
 
 Encrypted, self-hosted file storage shared within a community (family, friends). Each member
 hosts the others' encrypted backups.
