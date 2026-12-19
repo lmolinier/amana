@@ -14,6 +14,6 @@ cp $b/social/banner-1500x500.png "$out/assets/banner.png"
 # The manifest refers to icons by absolute path; on a project page they live under assets/.
 sed 's#"/icon-#"icon-#' $b/web/site.webmanifest > "$out/assets/site.webmanifest"
 cp $b/web/icon-192.png $b/web/icon-512.png $b/web/icon-maskable-512.png "$out/assets/"
-"${PYTHON:-python3}" -I site/render_doc.py docs/getting-started.md "$out/docs/getting-started.html"
+"${PYTHON:-python3}" site/render_doc.py docs/getting-started.md "$out/docs/getting-started.html"
 touch "$out/.nojekyll"
 echo "site built in $out"
