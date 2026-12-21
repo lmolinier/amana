@@ -148,11 +148,11 @@ jobs:
           cd apps/android
           # A signed build also makes the bundle (.aab) that the Play Store takes; it is an artifact of
           # the run, not a file of the release.
-          if [ -n "$ANDROID_KEYSTORE_FILE" ]; then task="assembleRelease :app:bundleRelease"; apk=release/app-release.apk
-          else task=assembleDebug; apk=debug/app-debug.apk; fi
+          if [ -n "$ANDROID_KEYSTORE_FILE" ]; then task=assembleRelease; more=":app:bundleRelease"; apk=release/app-release.apk
+          else task=assembleDebug; more=""; apk=debug/app-debug.apk; fi
           # The repositories answer 429 now and then: try again a few times before failing.
           for attempt in 1 2 3; do
-            ./gradlew --no-daemon ":app:$task" -PversionName="$version" -PversionCode="${GITHUB_RUN_NUMBER}" && break
+            ./gradlew --no-daemon ":app:$task" $more -PversionName="$version" -PversionCode="${GITHUB_RUN_NUMBER}" && break
             [ "$attempt" = 3 ] && exit 1
             echo "Gradle failed (attempt $attempt), trying again in $((attempt * 60)) s"
             sleep $((attempt * 60))
