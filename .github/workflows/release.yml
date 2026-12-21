@@ -113,7 +113,7 @@ jobs:
   play:
     name: Internal testing on Google Play
     needs: apps
-    if: ${{ !cancelled() && needs.apps.result == 'success' && vars.PLAY_RELEASE == 'true' }}
+    if: ${{ !cancelled() && needs.apps.result != 'skipped' && vars.PLAY_RELEASE == 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

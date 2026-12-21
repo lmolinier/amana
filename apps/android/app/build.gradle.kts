@@ -5,11 +5,11 @@ plugins {
 
 android {
     namespace = "fr.sentiens.amana"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "eu.molinier.amana"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         // CI passes the release version: -PversionName=0.5.2 -PversionCode=502. Without it, a local build
         // takes the version of the workspace, so that the "about" of the app is not a stale number.
         val workspaceVersion = rootProject.file("../../apps/amana/Cargo.toml").readLines()
