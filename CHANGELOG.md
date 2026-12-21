@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.1 — 2026-12-21
+
+#### Fixed
+
+- Release workflow: the signed Android build failed (the bundle task was given to Gradle as one name with a space), so the 0.12.0 release has no APK. This release has it, with the bundle (`.aab`) for the Play Store as an artifact of the run.
+
 ## 0.12.0 — 2026-12-21
 
 #### Changed
