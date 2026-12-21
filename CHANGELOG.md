@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.3 — 2026-12-21
+
+#### Added
+
+- Release workflow: the signed bundle (`.aab`) is sent to the Google Play internal testing track, without any stored key (the job proves to Google that it runs for this repository). It runs once the repository variable `PLAY_RELEASE` is `true`.
+
 ## 0.12.2 — 2026-12-21
 
 #### Added
