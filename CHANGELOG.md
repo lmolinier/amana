@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.4 — 2026-12-21
+
+#### Changed
+
+- Android: the app targets Android 16 (API 36), which the Play Store now requires.
+
+#### Fixed
+
+- Release workflow: the Google Play job no longer waits for the macOS app (whose runner is sometimes unavailable), so the bundle goes to internal testing as soon as the Android build is done.
+
 ## 0.12.3 — 2026-12-21
 
 #### Added
