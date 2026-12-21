@@ -132,7 +132,11 @@ class LoginScreen(a: MainActivity) : Screen(a) {
     fun keyboard(up: Boolean) {
         val gone = if (up) View.GONE else View.VISIBLE
         title.visibility = gone
-        if (up) { advanced(false); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+        if (up) {
+            // Not while typing in it, and no `fullScroll`: it moves the focus to the last field.
+            if (advancedBody.findFocus() == null) advanced(false)
+            scroll.post { scroll.smoothScrollTo(0, column.height) }
+        }
     }
 
     /** The status bar's height, when the page is drawn behind it. */
