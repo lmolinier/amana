@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: 21 December 2026. Applies to the Amana Android app (`fr.sentiens.amana`), the macOS app, the command line and the web interface.*
+*Last updated: 21 December 2026. Applies to the Amana Android app (`eu.molinier.amana`), the macOS app, the command line and the web interface.*
 
 Amana is encrypted file storage shared within a community. There is **no Amana company server that
 holds your data**: the app talks to a node run by you or by someone you trust (a relative, a friend,
