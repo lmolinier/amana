@@ -119,6 +119,16 @@ jobs:
       contents: read
       id-token: write
     steps:
+      - uses: actions/checkout@v7
+      # What's new: plain text, one file per language (`whatsnew-<language>`), 500 characters at
+      # most (Play's limit). They are rewritten for each release, with the CHANGELOG.
+      - name: Check the release notes
+        run: |
+          for f in apps/android/store/whatsnew/whatsnew-*; do
+            n=$(wc -m < "$f")
+            echo "$f: $n characters"
+            if [ "$n" -gt 500 ]; then echo "::error file=$f::more than 500 characters"; exit 1; fi
+          done
       - name: Download the bundle
         uses: actions/download-artifact@v8
         with:
@@ -136,6 +146,7 @@ jobs:
           serviceAccountJson: ${{ steps.auth.outputs.credentials_file_path }}
           packageName: eu.molinier.amana
           releaseFiles: bundle/amana-*-android.aab
+          whatsNewDirectory: apps/android/store/whatsnew
           track: internal
           status: completed
 

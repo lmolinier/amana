@@ -3,6 +3,7 @@
 - `listing-en.md`, `listing-fr.md`: name, short and full descriptions (English is the default language).
 - `icon-512.png`: the 512×512 icon (from `assets/brand/android/play-store-512.png`).
 - `feature-graphic-1024x500-en.png`, `feature-graphic-1024x500-fr.png`: the feature graphics, one per language.
+- `whatsnew/whatsnew-en-US`, `whatsnew/whatsnew-fr-FR`: the release notes sent with each bundle (plain text, 500 characters at most, rewritten for every release; the languages must be those of the listing).
 - `screenshots/en/`, `screenshots/fr/`: phone screenshots, 1080×1920, framed in a phone with a headline
   (gallery, map of the places, files). Made from captures of the app on a demo node.
 
