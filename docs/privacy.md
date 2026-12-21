@@ -86,6 +86,6 @@ in the [changelog](https://github.com/lmolinier/amana/blob/main/CHANGELOG.md).
 
 ## Contact
 
-Questions about this policy: open an issue at
+Questions about this policy: write to [lionel@molinier.eu](mailto:lionel@molinier.eu), or open an issue at
 [github.com/lmolinier/amana/issues](https://github.com/lmolinier/amana/issues). For a vulnerability,
 use GitHub's private reporting, as described in [SECURITY.md](../SECURITY.md).
