@@ -6,7 +6,7 @@ name: Apps
 #
 # The macOS app is NOT signed here: macOS loads a File Provider extension only for an app signed
 # with a developer team, so this build checks that it compiles and gives an app to sign. The
-# Android release is signed when the ANDROID_KEYSTORE_* secrets exist; otherwise the APK is the
+# Android release is signed when the ANDROID_KEYSTORE_* secrets exist (and then also gives the .aab for the Play Store); otherwise the APK is the
 # debug one (signed with the debug key: installable by hand, not publishable).
 on:
   workflow_call:
@@ -146,7 +146,9 @@ jobs:
         run: |
           version="${TAG#v}"; version="${version:-0.0.0}"
           cd apps/android
-          if [ -n "$ANDROID_KEYSTORE_FILE" ]; then task=assembleRelease; apk=release/app-release.apk
+          # A signed build also makes the bundle (.aab) that the Play Store takes; it is an artifact of
+          # the run, not a file of the release.
+          if [ -n "$ANDROID_KEYSTORE_FILE" ]; then task="assembleRelease :app:bundleRelease"; apk=release/app-release.apk
           else task=assembleDebug; apk=debug/app-debug.apk; fi
           # The repositories answer 429 now and then: try again a few times before failing.
           for attempt in 1 2 3; do
@@ -157,6 +159,7 @@ jobs:
           done
           name="../../amana-${TAG:-dev}-android.apk"
           cp "app/build/outputs/apk/$apk" "$name"
+          if [ -n "$ANDROID_KEYSTORE_FILE" ]; then cp app/build/outputs/bundle/release/app-release.aab "../../amana-${TAG:-dev}-android.aab"; fi
           cd ../.. && shasum -a 256 "amana-${TAG:-dev}-android.apk" > "amana-${TAG:-dev}-android.apk.sha256"
       - uses: actions/upload-artifact@v7
         with:
@@ -164,3 +167,9 @@ jobs:
           path: |
             amana-*-android.apk
             amana-*-android.apk.sha256
+      - name: The bundle for the Play Store
+        if: ${{ steps.keystore.outputs.path != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-bundle
+          path: amana-*-android.aab
