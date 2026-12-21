@@ -103,6 +103,42 @@ jobs:
               --verify-tag
           fi
 
+  # The signed bundle goes to the Play Store's internal testing track (reviewed by nobody, available
+  # to the testers within minutes); promoting it to a wider track is done in the Play Console.
+  # No key is stored: the job proves to Google, with the token GitHub gives it, that it runs for
+  # this repository (workload identity federation, project `amana-play`), and acts as the service
+  # account `amana-play-release`, which must be invited in the Play Console (release manager of
+  # the app). It runs once the repository variable PLAY_RELEASE is `true`: the very first bundle
+  # of an app must be uploaded by hand in the console, the API refuses it.
+  play:
+    name: Internal testing on Google Play
+    needs: apps
+    if: ${{ !cancelled() && needs.apps.result == 'success' && vars.PLAY_RELEASE == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download the bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: android-bundle
+          path: bundle
+      - name: Authenticate to Google
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/920257948223/locations/global/workloadIdentityPools/github/providers/github-amana
+          service_account: amana-play-release@amana-play.iam.gserviceaccount.com
+      - name: Send it to internal testing
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJson: ${{ steps.auth.outputs.credentials_file_path }}
+          packageName: eu.molinier.amana
+          releaseFiles: bundle/amana-*-android.aab
+          track: internal
+          status: completed
+
   homebrew:
     name: Update the Homebrew formula
     needs: publish
