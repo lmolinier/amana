@@ -49,7 +49,7 @@
         <!-- The node in the system file picker and the Files app. -->
         <provider
             android:name=".AmanaDocumentsProvider"
-            android:authorities="fr.sentiens.amana.documents"
+            android:authorities="eu.molinier.amana.documents"
             android:exported="true"
             android:grantUriPermissions="true"
             android:permission="android.permission.MANAGE_DOCUMENTS">

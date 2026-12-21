@@ -31,7 +31,7 @@ import uniffi.amana_ffi.AmanaException
  */
 class AmanaDocumentsProvider : DocumentsProvider() {
     companion object {
-        const val AUTHORITY = "fr.sentiens.amana.documents"
+        const val AUTHORITY = "eu.molinier.amana.documents"
         const val ROOT_ID = "amana"
         private const val ROOT_DOC = "~"
         private const val MOVABLE = Document.FLAG_SUPPORTS_DELETE or Document.FLAG_SUPPORTS_RENAME or

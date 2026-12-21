@@ -7,7 +7,7 @@ android {
     namespace = "fr.sentiens.amana"
     compileSdk = 35
     defaultConfig {
-        applicationId = "fr.sentiens.amana"
+        applicationId = "eu.molinier.amana"
         minSdk = 26
         targetSdk = 35
         // CI passes the release version: -PversionName=0.5.2 -PversionCode=502. Without it, a local build
