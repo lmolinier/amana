@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.2 — 2026-12-21
+
+#### Added
+
+- Play Store listing assets in `apps/android/store/` (texts in English and French, icon, feature graphic, screenshots of a demo node).
+
+#### Changed
+
+- Privacy policy: it names the application id `eu.molinier.amana` and gives a contact address.
+
 ## 0.12.1 — 2026-12-21
 
 #### Fixed
