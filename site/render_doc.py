@@ -11,7 +11,7 @@ def fix(m):
     t = m.group(2)
     if re.match(r"(https?:|#|mailto:)", t):
         return m.group(0)
-    if t.startswith("getting-started.md"):
+    if re.match(r"(getting-started|privacy)\.md", t):
         return m.group(0).replace(".md", ".html")
     path = re.sub(r"^(\.\./)+", "", t) if t.startswith("../") else "docs/" + t
     return f"{m.group(1)}({base}{path})"
@@ -27,7 +27,7 @@ page = f"""<!doctype html>
 <header class="top">
   <a class="brand" href="../"><img class="logo-light" src="../assets/logo-horizontal-light.svg" alt="Amana" height="36">
   <img class="logo-dark" src="../assets/logo-horizontal-dark.svg" alt="" height="36"></a>
-  <nav><a href="../">Home</a><a href="https://github.com/lmolinier/amana">GitHub</a></nav>
+  <nav><a href="../">Home</a><a href="privacy.html">Privacy</a><a href="https://github.com/lmolinier/amana">GitHub</a></nav>
 </header>
 <main class="doc">{body}</main>
 </body></html>
