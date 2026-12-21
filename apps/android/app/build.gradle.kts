@@ -16,7 +16,12 @@ android {
             .firstNotNullOfOrNull { Regex("""^version\s*=\s*"([^"]+)"""").find(it)?.groupValues?.get(1) } ?: "0.0.0"
         versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
         versionName = (project.findProperty("versionName") as String?) ?: workspaceVersion
-        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+            // The native symbols (function names of the Rust engine) go into the bundle: the Play Console reads
+            // them there to make the crash reports of the native code readable.
+            debugSymbolLevel = "SYMBOL_TABLE"
+        }
     }
     // A release is signed with the keystore of ANDROID_KEYSTORE_FILE (and _PASSWORD, ANDROID_KEY_ALIAS,
     // ANDROID_KEY_PASSWORD); without it, only the debug build (signed with the debug key) exists.
