@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.12.0 — 2026-12-21
+
+#### Changed
+
+- Android: **the application id is now `eu.molinier.amana`**, for the Play Store. It is another application for the phone: an install of an earlier version is not updated by this one, and the new one has no account (pair it again). The code keeps its namespace.
+- Release workflow: a signed Android build also makes the bundle (`.aab`) that the Play Store takes, as the `android-bundle` artifact of the run.
+
+#### Fixed
+
+- Android: on the login page, the keyboard no longer moves the focus to the account field (what was typed in the server field, a pairing code for instance, went there), and the advanced part no longer closes while it is being typed in.
+
+#### Added
+
+- Site: a privacy policy page.
+
 ## 0.11.5 — 2026-12-18
 
 #### Changed
