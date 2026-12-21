@@ -50,4 +50,4 @@ BON À SAVOIR
 
 - Site : https://lmolinier.github.io/amana/
 - Politique de confidentialité : https://lmolinier.github.io/amana/docs/privacy.html
-- E-mail : à indiquer par le titulaire du compte (obligatoire dans la console)
+- E-mail : lionel@molinier.eu

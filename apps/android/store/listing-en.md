@@ -50,4 +50,4 @@ GOOD TO KNOW
 
 - Website: https://lmolinier.github.io/amana/
 - Privacy policy: https://lmolinier.github.io/amana/docs/privacy.html
-- Email: to be given by the account owner (required by the console)
+- Email: lionel@molinier.eu
