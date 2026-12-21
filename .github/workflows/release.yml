@@ -33,7 +33,9 @@ jobs:
     name: Build (${{ matrix.target }})
     needs: check
     strategy:
-      fail-fast: true
+      # One target failing (or its runner missing) must not cancel the others: `publish` below
+      # releases what was built.
+      fail-fast: false
       matrix:
         include:
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-latest }
@@ -76,7 +78,7 @@ jobs:
   publish:
     name: Publish the release
     needs: [build, apps]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -89,6 +91,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
+          # Whatever failed or was not run (a macOS runner that never came) leaves no file; but a
+          # release without the Linux binaries is not one.
+          for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+            test -f dist/amana-${GITHUB_REF_NAME}-$t.tar.gz || { echo "::error::the $t build is missing"; exit 1; }
+          done
           cat dist/*.sha256 > dist/SHA256SUMS
           # An app that was not built has no file: only what exists is attached.
           files=(dist/*.tar.gz dist/*.zip dist/*.apk dist/SHA256SUMS)
@@ -159,12 +166,20 @@ jobs:
         with:
           ref: main
       - name: Regenerate the formula from the published checksums
+        id: formula
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release download "$GITHUB_REF_NAME" --pattern SHA256SUMS --dir "$RUNNER_TEMP"
+          # The formula lists the three binaries: without the macOS one it is left as it is.
+          if ! grep -q aarch64-apple-darwin "$RUNNER_TEMP/SHA256SUMS"; then
+            echo "::warning::no macOS binary in this release: the Homebrew formula is not updated"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           packaging/formula.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/SHA256SUMS" > Formula/amana.rb
       - name: Commit it
+        if: ${{ steps.formula.outputs.skip != 'true' }}
         run: |
           if git diff --quiet -- Formula/amana.rb; then
             echo "The formula is already up to date."
