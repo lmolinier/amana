@@ -27,7 +27,7 @@ final class FileProviderExtension: NSObject, NSFileProviderReplicatedExtension {
     private func connected() throws -> AmanaClient {
         lock.lock(); defer { lock.unlock() }
         if let client { return client }
-        let c = try AmanaConfig.connect()
+        let c = try AmanaConfig.connect(domain: domain.identifier.rawValue)
         client = c
         return c
     }

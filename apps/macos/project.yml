@@ -25,7 +25,9 @@ targets:
     entitlements:
       path: App/Amana.entitlements
       properties:
-        com.apple.security.app-sandbox: true
+        # Not sandboxed: the app drives the node of this Mac (programs in Contents/Helpers, a launchd
+        # agent, a data folder of the user's choice). The Finder extension stays sandboxed.
+        com.apple.security.app-sandbox: false
         com.apple.security.network.client: true
         com.apple.security.network.server: true
         com.apple.security.application-groups: [$(APP_GROUP)]
@@ -48,6 +50,14 @@ targets:
     preBuildScripts:
       - name: Build the Rust library
         script: '"$SRCROOT/Scripts/build-rust.sh"'
+        basedOnDependencyAnalysis: false
+    postBuildScripts:
+      - name: Embed the node programs
+        script: |
+          set -eu
+          dest="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
+          mkdir -p "$dest"
+          cp "$SRCROOT/Generated/helpers/"* "$dest/"
         basedOnDependencyAnalysis: false
   AmanaFileProvider:
     type: app-extension

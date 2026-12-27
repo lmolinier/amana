@@ -16,3 +16,9 @@ cp target/release/libamana_ffi.a "$OUT/lib/"
 cargo run -q --release -p amana-ffi --bin uniffi-bindgen -- generate \
   --library target/release/libamana_ffi.a --language swift --out-dir "$OUT"
 cp "$OUT/amana_ffiFFI.modulemap" "$OUT/module.modulemap"
+
+# The node's own programs, which the app drives to host the community's backups (they go to
+# Contents/Helpers, see project.yml).
+cargo build --release -p amana --bins
+mkdir -p "$OUT/helpers"
+cp target/release/amana target/release/amanad packaging/service/amanad-service "$OUT/helpers/"
