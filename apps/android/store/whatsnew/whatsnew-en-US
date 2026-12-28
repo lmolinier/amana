@@ -1,2 +1,1 @@
-Amana now targets Android 16, as the Play Store requires.
-Login screen: the keyboard no longer moves you to the wrong field.
+Maintenance release: crash reports are now readable, so problems get fixed faster.

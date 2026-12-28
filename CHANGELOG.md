@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.0 — 2026-12-28
+
+#### Added
+
+- macOS: several accounts, each with its own folder in the Finder; sign-in with server, account and passphrase (or with a node address and a code); an About window.
+- macOS: the Gallery (library by month, albums, places on a map, people, search, viewer with videos), ported from the Android app.
+- macOS: "This Mac as a node" — the Mac can create a community or join one, host encrypted backups of the others' spaces within a quota, and keep readable local copies of a space. The app is no longer sandboxed (its File Provider extension stays so) and embeds the `amana` and `amanad` programs.
+
+#### Changed
+
+- Release workflow: the release is published with what was built, even if a target (macOS) is missing.
+- Android: the bundle carries the symbols of the native code (readable crash reports in the Play Console); the Play notes come from files in the repository.
+
 ## 0.12.4 — 2026-12-21
 
 #### Changed
