@@ -51,7 +51,7 @@ jobs:
   macos:
     name: macOS app
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 150
     env:
       # All five secrets, or an unsigned build.
       SIGNED: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' && secrets.NOTARY_KEY_P8_BASE64 != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER_ID != '' }}

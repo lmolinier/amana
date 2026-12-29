@@ -44,9 +44,16 @@ notary_args() {
 notarize() {
   local file="$1" result id status
   # shellcheck disable=SC2046
-  result="$(xcrun notarytool submit "$file" $(notary_args) --wait --output-format json)"
+  # Submit first so the id is in the log, then wait: a new team's first
+  # submissions can sit in Apple's queue for a long time.
+  result="$(xcrun notarytool submit "$file" $(notary_args) --output-format json)"
   id="$(echo "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("id",""))')"
-  status="$(echo "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))')"
+  echo "submitted: $file (id $id)"
+  # shellcheck disable=SC2046
+  result="$(xcrun notarytool wait "$id" $(notary_args) --timeout "${NOTARY_TIMEOUT:-100m}" --output-format json || true)"
+  status="$(echo "$result" | python3 -c 'import json,sys
+try: print(json.load(sys.stdin).get("status",""))
+except Exception: print("no answer")')"
   if [ "$status" != Accepted ]; then
     echo "error: the notarization of $file ended with: $status" >&2
     # shellcheck disable=SC2046
