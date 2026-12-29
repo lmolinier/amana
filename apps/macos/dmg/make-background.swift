@@ -1,0 +1,47 @@
+// Renders the background of the disk image (660 x 400 points, drawn at 2x):
+//   swift apps/macos/dmg/make-background.swift assets/brand/logo/png/logo-horizontal-light@1024w.png apps/macos/dmg/background.png
+import AppKit
+
+let args = CommandLine.arguments
+guard args.count == 3, let logo = NSImage(contentsOfFile: args[1]) else { fatalError("usage: logo.png out.png") }
+let w = 660.0, h = 400.0, scale = 2.0
+let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(w * scale), pixelsHigh: Int(h * scale),
+                           bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                           colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+rep.size = NSSize(width: w, height: h)  // 144 dpi: Finder shows it at 660 x 400
+NSGraphicsContext.saveGraphicsState()
+NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+
+func rgb(_ hex: Int, _ a: CGFloat = 1) -> NSColor {
+    NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255, blue: CGFloat(hex & 255) / 255, alpha: a)
+}
+let ivory = rgb(0xF6F1E7), ink = rgb(0x2B1D17), muted = rgb(0x7A6A5E), accent = rgb(0xA8492F)
+
+ivory.setFill(); NSRect(x: 0, y: 0, width: w, height: h).fill()
+// A soft panel behind the two icons.
+let panel = NSBezierPath(roundedRect: NSRect(x: 40, y: 104, width: w - 80, height: 184), xRadius: 22, yRadius: 22)
+rgb(0xFFFCF6).setFill(); panel.fill()
+rgb(0xA8492F, 0.12).setStroke(); panel.lineWidth = 1; panel.stroke()
+
+// Logo, at the top.
+let lh = 46.0, lw = lh * logo.size.width / logo.size.height
+logo.draw(in: NSRect(x: (w - lw) / 2, y: h - 30 - lh, width: lw, height: lh))
+
+func centered(_ s: String, y: CGFloat, size: CGFloat, weight: NSFont.Weight, color: NSColor) {
+    let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color]
+    let t = NSAttributedString(string: s, attributes: a)
+    t.draw(at: NSPoint(x: (w - t.size().width) / 2, y: y))
+}
+// Finder puts the icons at (180, 200) and (480, 200) from the top: y = 200 from the top.
+// The arrow between them.
+let ay = h - 205.0
+let arrow = NSBezierPath()
+arrow.move(to: NSPoint(x: 262, y: ay)); arrow.line(to: NSPoint(x: 392, y: ay))
+arrow.move(to: NSPoint(x: 378, y: ay + 11)); arrow.line(to: NSPoint(x: 394, y: ay)); arrow.line(to: NSPoint(x: 378, y: ay - 11))
+accent.setStroke(); arrow.lineWidth = 3; arrow.lineCapStyle = .round; arrow.lineJoinStyle = .round; arrow.stroke()
+
+centered("Drag Amana to Applications", y: 70, size: 15, weight: .medium, color: ink)
+centered("First launch: right-click Amana, then Open.", y: 46, size: 11.5, weight: .regular, color: muted)
+
+NSGraphicsContext.restoreGraphicsState()
+try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[2]))

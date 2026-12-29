@@ -86,12 +86,9 @@ jobs:
           name="amana-${TAG:-dev}-macos-app.zip"
           ditto -c -k --keepParent apps/macos/build/Build/Products/Release/Amana.app "$name"
           shasum -a 256 "$name" > "$name.sha256"
-          # The disk image: the app and a shortcut to /Applications, to drag one onto the other.
+          # The disk image: the app, a shortcut to /Applications and a background (apps/macos/dmg).
           dmg="amana-${TAG:-dev}-macos-app.dmg"
-          stage="$(mktemp -d)"
-          ditto apps/macos/build/Build/Products/Release/Amana.app "$stage/Amana.app"
-          ln -s /Applications "$stage/Applications"
-          hdiutil create -volname Amana -srcfolder "$stage" -format UDZO -ov "$dmg"
+          apps/macos/Scripts/make-dmg.sh apps/macos/build/Build/Products/Release/Amana.app "$dmg"
           shasum -a 256 "$dmg" > "$dmg.sha256"
       - uses: actions/upload-artifact@v7
         with:
