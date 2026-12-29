@@ -30,7 +30,7 @@ tell application "Finder"
     set the bounds of container window to {200, 120, 860, 548}
     set opts to the icon view options of container window
     set arrangement of opts to not arranged
-    set icon size of opts to 112
+    set icon size of opts to 96
     set text size of opts to 13
     set background picture of opts to file ".background:background.png"
     set position of item "Amana.app" of container window to {180, 215}

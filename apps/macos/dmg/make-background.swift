@@ -19,7 +19,7 @@ let ivory = rgb(0xF6F1E7), ink = rgb(0x2B1D17), muted = rgb(0x7A6A5E), accent = 
 
 ivory.setFill(); NSRect(x: 0, y: 0, width: w, height: h).fill()
 // A soft panel behind the two icons.
-let panel = NSBezierPath(roundedRect: NSRect(x: 40, y: 92, width: w - 80, height: 152), xRadius: 22, yRadius: 22)
+let panel = NSBezierPath(roundedRect: NSRect(x: 40, y: 92, width: w - 80, height: 164), xRadius: 22, yRadius: 22)
 rgb(0xFFFCF6).setFill(); panel.fill()
 rgb(0xA8492F, 0.12).setStroke(); panel.lineWidth = 1; panel.stroke()
 
@@ -37,14 +37,14 @@ func centered(_ s: String, y: CGFloat, size: CGFloat, weight: NSFont.Weight, col
 let ay = h - 215.0
 // Three chevrons, fading in towards the right.
 for (i, alpha) in [0.28, 0.55, 1.0].enumerated() {
-    let x = 296.0 + Double(i) * 34
+    let x = 330.0 - 41 + Double(i) * 34  // the group (82 wide) is centered between the icons (x = 180 and 480)
     let c = NSBezierPath()
     c.move(to: NSPoint(x: x, y: ay + 13)); c.line(to: NSPoint(x: x + 14, y: ay)); c.line(to: NSPoint(x: x, y: ay - 13))
     rgb(0xA8492F, alpha).setStroke(); c.lineWidth = 4.5; c.lineCapStyle = .round; c.lineJoinStyle = .round; c.stroke()
 }
 
-centered("Your memories, kept among family", y: 280, size: 22, weight: .semibold, color: ink)
-centered("Encrypted storage and photo backup, hosted by the people you trust.", y: 258, size: 12.5, weight: .regular, color: muted)
+centered("Your memories, kept among family", y: 286, size: 22, weight: .semibold, color: ink)
+centered("Encrypted storage and photo backup, hosted by the people you trust.", y: 264, size: 12.5, weight: .regular, color: muted)
 centered("Drag Amana to Applications", y: 62, size: 15, weight: .medium, color: ink)
 centered("First launch: right-click Amana, then Open.", y: 42, size: 11.5, weight: .regular, color: muted)
 

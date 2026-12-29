@@ -101,12 +101,16 @@ jobs:
           files=(dist/*.tar.gz dist/*.zip dist/*.dmg dist/*.apk dist/SHA256SUMS)
           # A re-run (after a failed job) finds the release already there: it is completed, not
           # created again, and the files it already holds are replaced.
+          # The notes are those of this version only: its section of the CHANGELOG, up to the next one.
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '/^## /{ if (on) exit; on = index($0, "## " v " ") == 1; next } on' CHANGELOG.md > notes.md
+          test -s notes.md || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
           else
             gh release create "$GITHUB_REF_NAME" "${files[@]}" \
               --title "$GITHUB_REF_NAME" \
-              --notes-file CHANGELOG.md \
+              --notes-file notes.md \
               --verify-tag
           fi
 
