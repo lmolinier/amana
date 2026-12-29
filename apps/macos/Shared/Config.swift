@@ -17,7 +17,7 @@ enum AmanaConfig {
         case unreachable(String, String)
         var errorDescription: String? {
             switch self {
-            case .noContainer: return "The app group container is unavailable: the app must be signed with a team (see README)."
+            case .noContainer: return "No folder to keep the accounts in (neither the app group nor Application Support)."
             case .noAccount: return "No account on this Mac: open the Amana app and log in."
             case .badKey: return "The device key file is not valid."
             case .serverMissing: return "Give the server’s web address (or its amana-peer: address)."
@@ -30,11 +30,44 @@ enum AmanaConfig {
         }
     }
 
+    /// Where the accounts and keys live: the app group container, which the Finder extension shares.
+    /// An app that is not signed with its team does not have that group: macOS then refuses it the
+    /// container's folder (reading or writing). The app keeps its data in its own folder of
+    /// Application Support instead, which is enough until the app is signed (the Finder extension
+    /// cannot be loaded without a signature anyway).
     static func directory() throws -> URL {
-        guard let url = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) else {
+        if let cached = chosenDirectory { return cached }
+        let fm = FileManager.default
+        if let group = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroup), writable(group) {
+            chosenDirectory = group
+            return group
+        }
+        guard let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             throw ConfigError.noContainer
         }
-        return url
+        let own = support.appendingPathComponent("fr.sentiens.amana", isDirectory: true)
+        do {
+            try fm.createDirectory(at: own, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            throw ConfigError.noContainer
+        }
+        chosenDirectory = own
+        return own
+    }
+
+    private static var chosenDirectory: URL?
+
+    /// Whether a file can really be written in `dir` (an unentitled app is refused there, though
+    /// the folder exists and belongs to the user).
+    private static func writable(_ dir: URL) -> Bool {
+        let probe = dir.appendingPathComponent(".probe-\(UUID().uuidString)")
+        do {
+            try Data().write(to: probe)
+            try? FileManager.default.removeItem(at: probe)
+            return true
+        } catch {
+            return false
+        }
     }
 
     // MARK: keys
