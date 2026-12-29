@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.13.1 — 2026-12-29
+
+#### Added
+
+- macOS: the app comes as a disk image (`.dmg`) with a background and the claim of the app, next to the zip.
+
+#### Fixed
+
+- macOS: an app that is not signed cannot write in the app group folder, so the login failed when saving the key. The accounts and keys are then kept in `~/Library/Application Support/fr.sentiens.amana/`.
+
 ## 0.13.0 — 2026-12-28
 
 #### Added
