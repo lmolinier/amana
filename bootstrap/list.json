@@ -1,13 +1,13 @@
 {
   "payload": {
     "version": 1,
-    "serial": 1797854324,
-    "issued_at": 1797854324,
-    "expires_at": 1803038324,
+    "serial": 1798464124,
+    "issued_at": 1798464124,
+    "expires_at": 1803648124,
     "directory_nodes": [
       "1e72cd2f14c3df3b1185b2e676975767ef42a1c1634e33e51b99871f5ef9442d@amana.molinier.eu:7653"
     ],
     "relays": []
   },
-  "signature": "bf9421ae4c4ef756e722c69577e02917abb66eb1e71c2c32770d22fc1d75a51ec8507c4529a9717a2a2cb1a2b52ac953151007bf01f0ee2a0c20f32bca2d5405"
+  "signature": "e7c4d8ecb5cedd560757250a8f3525bfbf5c4e0b35ca69ec967a522a0e57e747c9583cdcb467684482ffa8392b2155f3356babd5883aad9abfc597ec511c2b0a"
 }
