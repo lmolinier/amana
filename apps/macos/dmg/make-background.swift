@@ -35,10 +35,13 @@ func centered(_ s: String, y: CGFloat, size: CGFloat, weight: NSFont.Weight, col
 // Finder puts the icons at (180, 200) and (480, 200) from the top: y = 200 from the top.
 // The arrow between them.
 let ay = h - 215.0
-let arrow = NSBezierPath()
-arrow.move(to: NSPoint(x: 262, y: ay)); arrow.line(to: NSPoint(x: 392, y: ay))
-arrow.move(to: NSPoint(x: 378, y: ay + 11)); arrow.line(to: NSPoint(x: 394, y: ay)); arrow.line(to: NSPoint(x: 378, y: ay - 11))
-accent.setStroke(); arrow.lineWidth = 3; arrow.lineCapStyle = .round; arrow.lineJoinStyle = .round; arrow.stroke()
+// Three chevrons, fading in towards the right.
+for (i, alpha) in [0.28, 0.55, 1.0].enumerated() {
+    let x = 296.0 + Double(i) * 34
+    let c = NSBezierPath()
+    c.move(to: NSPoint(x: x, y: ay + 13)); c.line(to: NSPoint(x: x + 14, y: ay)); c.line(to: NSPoint(x: x, y: ay - 13))
+    rgb(0xA8492F, alpha).setStroke(); c.lineWidth = 4.5; c.lineCapStyle = .round; c.lineJoinStyle = .round; c.stroke()
+}
 
 centered("Your memories, kept among family", y: 280, size: 22, weight: .semibold, color: ink)
 centered("Encrypted storage and photo backup, hosted by the people you trust.", y: 258, size: 12.5, weight: .regular, color: muted)
