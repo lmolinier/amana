@@ -19,7 +19,7 @@ hdiutil detach "/Volumes/$vol" -force >/dev/null 2>&1 || true
 hdiutil create -quiet -volname "$vol" -srcfolder "$work/src" -fs HFS+ -format UDRW -ov "$rw"
 hdiutil attach -quiet -readwrite -noverify -noautoopen "$rw"
 
-# Window 660 x 400 (content; 28 more for the title bar), icons at (180, 205) and (480, 205).
+# Window 660 x 400 (content; 28 more for the title bar), icons at (180, 215) and (480, 215).
 osascript <<A || echo "warning: the Finder could not lay out the window; the image has no layout" >&2
 tell application "Finder"
   tell disk "$vol"
@@ -33,8 +33,8 @@ tell application "Finder"
     set icon size of opts to 112
     set text size of opts to 13
     set background picture of opts to file ".background:background.png"
-    set position of item "Amana.app" of container window to {180, 205}
-    set position of item "Applications" of container window to {480, 205}
+    set position of item "Amana.app" of container window to {180, 215}
+    set position of item "Applications" of container window to {480, 215}
     update without registering applications
     delay 2
     close

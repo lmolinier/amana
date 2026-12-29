@@ -19,13 +19,13 @@ let ivory = rgb(0xF6F1E7), ink = rgb(0x2B1D17), muted = rgb(0x7A6A5E), accent = 
 
 ivory.setFill(); NSRect(x: 0, y: 0, width: w, height: h).fill()
 // A soft panel behind the two icons.
-let panel = NSBezierPath(roundedRect: NSRect(x: 40, y: 104, width: w - 80, height: 184), xRadius: 22, yRadius: 22)
+let panel = NSBezierPath(roundedRect: NSRect(x: 40, y: 92, width: w - 80, height: 152), xRadius: 22, yRadius: 22)
 rgb(0xFFFCF6).setFill(); panel.fill()
 rgb(0xA8492F, 0.12).setStroke(); panel.lineWidth = 1; panel.stroke()
 
 // Logo, at the top.
-let lh = 46.0, lw = lh * logo.size.width / logo.size.height
-logo.draw(in: NSRect(x: (w - lw) / 2, y: h - 30 - lh, width: lw, height: lh))
+let lh = 38.0, lw = lh * logo.size.width / logo.size.height
+logo.draw(in: NSRect(x: (w - lw) / 2, y: h - 24 - lh, width: lw, height: lh))
 
 func centered(_ s: String, y: CGFloat, size: CGFloat, weight: NSFont.Weight, color: NSColor) {
     let a: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color]
@@ -34,14 +34,16 @@ func centered(_ s: String, y: CGFloat, size: CGFloat, weight: NSFont.Weight, col
 }
 // Finder puts the icons at (180, 200) and (480, 200) from the top: y = 200 from the top.
 // The arrow between them.
-let ay = h - 205.0
+let ay = h - 215.0
 let arrow = NSBezierPath()
 arrow.move(to: NSPoint(x: 262, y: ay)); arrow.line(to: NSPoint(x: 392, y: ay))
 arrow.move(to: NSPoint(x: 378, y: ay + 11)); arrow.line(to: NSPoint(x: 394, y: ay)); arrow.line(to: NSPoint(x: 378, y: ay - 11))
 accent.setStroke(); arrow.lineWidth = 3; arrow.lineCapStyle = .round; arrow.lineJoinStyle = .round; arrow.stroke()
 
-centered("Drag Amana to Applications", y: 70, size: 15, weight: .medium, color: ink)
-centered("First launch: right-click Amana, then Open.", y: 46, size: 11.5, weight: .regular, color: muted)
+centered("Your memories, kept among family", y: 280, size: 22, weight: .semibold, color: ink)
+centered("Encrypted storage and photo backup, hosted by the people you trust.", y: 258, size: 12.5, weight: .regular, color: muted)
+centered("Drag Amana to Applications", y: 62, size: 15, weight: .medium, color: ink)
+centered("First launch: right-click Amana, then Open.", y: 42, size: 11.5, weight: .regular, color: muted)
 
 NSGraphicsContext.restoreGraphicsState()
 try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[2]))
