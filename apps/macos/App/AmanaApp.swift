@@ -2,9 +2,18 @@ import SwiftUI
 
 @main
 struct AmanaApp: App {
+    @NSApplicationDelegateAdaptor(AmanaAppDelegate.self) private var delegate
+    @StateObject private var tray = TrayModel()
+
     var body: some Scene {
-        WindowGroup("Amana") { ContentView() }
+        Window("Amana", id: "main") { ContentView() }
             .windowResizability(.contentSize)
+        // The icon of the menu bar.
+        MenuBarExtra {
+            TrayMenu(tray: tray)
+        } label: {
+            Image("TrayIcon")
+        }
         // The gallery of an account, opened from its card.
         WindowGroup("Gallery", id: "gallery", for: String.self) { $id in
             if let id, let account = Accounts.find(id) { GalleryView(account: account) }
