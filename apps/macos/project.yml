@@ -1,6 +1,6 @@
 name: Amana
 options:
-  bundleIdPrefix: fr.sentiens.amana
+  bundleIdPrefix: eu.molinier.amana
   deploymentTarget:
     macOS: "13.0"
 settings:
@@ -10,13 +10,23 @@ settings:
     # CI overrides them: xcodebuild MARKETING_VERSION=0.5.2 CURRENT_PROJECT_VERSION=502
     MARKETING_VERSION: "0.5.1"
     CURRENT_PROJECT_VERSION: "1"
-    # Team and group: replace with yours (see README.md). Without a team, the extension builds
-    # but macOS will not load it.
-    DEVELOPMENT_TEAM: ""
-    APP_GROUP: group.fr.sentiens.amana
+    # The team, and the app group the app and its Finder extension share. The group begins with the
+    # team: macOS then accepts it for an app signed with a Developer ID, without a provisioning profile.
+    DEVELOPMENT_TEAM: JV4S7D5867
+    APP_GROUP: JV4S7D5867.eu.molinier.amana
+    # Signed by hand with the Developer ID (see Scripts/release-macos.sh); CI and a machine without the
+    # certificate build with CODE_SIGNING_ALLOWED=NO. Hardened runtime, as the notarization requires.
+    CODE_SIGN_STYLE: Manual
+    ENABLE_HARDENED_RUNTIME: YES
     SWIFT_INCLUDE_PATHS: $(SRCROOT)/Generated
     LIBRARY_SEARCH_PATHS: $(SRCROOT)/Generated/lib
     OTHER_LDFLAGS: "-lamana_ffi -framework SystemConfiguration -framework Security -framework CoreFoundation"
+  configs:
+    Debug:
+      CODE_SIGN_IDENTITY: "-"
+    Release:
+      CODE_SIGN_IDENTITY: "Developer ID Application"
+      OTHER_CODE_SIGN_FLAGS: "--timestamp"
 targets:
   Amana:
     type: application
@@ -40,7 +50,7 @@ targets:
         LSMinimumSystemVersion: "13.0"
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: fr.sentiens.amana.app
+        PRODUCT_BUNDLE_IDENTIFIER: eu.molinier.amana.app
         PRODUCT_NAME: Amana
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
@@ -58,6 +68,14 @@ targets:
           dest="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers"
           mkdir -p "$dest"
           cp "$SRCROOT/Generated/helpers/"* "$dest/"
+          # Signed with the app's identity, with the hardened runtime and a secure timestamp: the
+          # notarization refuses a program that is not. Xcode signs the bundles, not these files.
+          if [ "${CODE_SIGNING_ALLOWED:-NO}" = YES ] && [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ]; then
+            stamp="--timestamp"; [ "$EXPANDED_CODE_SIGN_IDENTITY" = "-" ] && stamp="--timestamp=none"
+            for f in "$dest/"*; do
+              codesign --force --options runtime $stamp --identifier "eu.molinier.amana.app.$(basename "$f")" --sign "$EXPANDED_CODE_SIGN_IDENTITY" "$f"
+            done
+          fi
         basedOnDependencyAnalysis: false
   AmanaFileProvider:
     type: app-extension
@@ -83,5 +101,5 @@ targets:
           NSExtensionFileProviderSupportsEnumeration: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: fr.sentiens.amana.app.fileprovider
+        PRODUCT_BUNDLE_IDENTIFIER: eu.molinier.amana.app.fileprovider
         GENERATE_INFOPLIST_FILE: NO

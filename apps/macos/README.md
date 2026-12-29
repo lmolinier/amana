@@ -18,9 +18,35 @@ open Amana.xcodeproj
 ```
 
 **Signing.** macOS loads a File Provider extension only if the app is signed with a developer
-team and the app group is declared. Set `DEVELOPMENT_TEAM` (and, if you change the bundle
-prefix, `APP_GROUP` and `AmanaConfig.appGroup`) in `project.yml`, then regenerate. Without a
-team the project builds (`CODE_SIGNING_ALLOWED=NO`) but the extension will not load.
+team and the app group is declared. The team is `JV4S7D5867`, the bundle identifiers are
+`eu.molinier.amana.app` and `eu.molinier.amana.app.fileprovider`, and the app group is
+`JV4S7D5867.eu.molinier.amana` (`APP_GROUP` in `project.yml`, `AmanaConfig.appGroup` in
+`Shared/Config.swift`): it begins with the team, which macOS accepts for a Developer ID without a
+provisioning profile. Without the certificate, build with `CODE_SIGNING_ALLOWED=NO`: the app runs
+(it then keeps its accounts in `~/Library/Application Support/eu.molinier.amana/`) but the
+extension will not load.
+
+**Signed, notarized build** (the same script runs on CI and by hand):
+
+```sh
+TAG=v0.13.2 apps/macos/Scripts/release-macos.sh    # files in apps/macos/dist
+```
+
+It needs the *Developer ID Application* certificate of the team in a keychain, and to notarize,
+either an App Store Connect API key (`NOTARY_KEY_PATH`, `NOTARY_KEY_ID`, `NOTARY_ISSUER`) or a
+profile made by `xcrun notarytool store-credentials` (`NOTARY_PROFILE`). It signs the app, the
+extension and the programs of `Contents/Helpers` (hardened runtime, secure timestamp), notarizes
+and staples the app, then makes the disk image, which is signed, notarized and stapled too.
+
+**GitHub secrets** (all five, or the build stays unsigned): `MACOS_CERTIFICATE_P12_BASE64`
+(the certificate and its private key, exported as `.p12`, in base64), `MACOS_CERTIFICATE_PASSWORD`
+(the password of that `.p12`), `NOTARY_KEY_P8_BASE64` (the API key `AuthKey_XXXX.p8`, in base64),
+`NOTARY_KEY_ID` (its key id) and `NOTARY_ISSUER_ID` (the issuer id of App Store Connect).
+
+**Earlier identifiers.** The app was first published as `fr.sentiens.amana.app` (group
+`group.fr.sentiens.amana`). At its first launch, the new one copies the accounts, the keys and the
+settings found there (or in `~/Library/Application Support/fr.sentiens.amana/`) and leaves the
+originals alone.
 
 ## Use
 

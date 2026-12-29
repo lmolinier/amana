@@ -4,7 +4,7 @@ name: Release
 # Cargo.toml). The binaries are built, packaged with the license and their checksum, then
 # attached to a GitHub release, and the Homebrew formula (`Formula/amana.rb`, on main) is
 # regenerated for that release. The container images are built by `images.yml` on the same tag, and
-# the macOS and Android apps by `apps.yml` (the macOS one is not signed: see that file).
+# the macOS and Android apps by `apps.yml` (the macOS one is signed and notarized when the secrets exist: see that file).
 on:
   push:
     tags: ["v*"]
@@ -72,8 +72,8 @@ jobs:
       version: ${{ github.ref_name }}
     secrets: inherit
 
-  # The release goes out with the binaries and whatever the apps produced: the macOS app is not
-  # signed anyway, and its runners are sometimes not available for a long time; that must not keep
+  # The release goes out with the binaries and whatever the apps produced: the runners of the macOS
+  # app are sometimes not available for a long time; that must not keep
   # the Android APK and the binaries from being published.
   publish:
     name: Publish the release

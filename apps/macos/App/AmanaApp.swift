@@ -5,6 +5,11 @@ struct AmanaApp: App {
     @NSApplicationDelegateAdaptor(AmanaAppDelegate.self) private var delegate
     @StateObject private var tray = TrayModel()
 
+    init() {
+        // Before anything reads the accounts: those of the earlier identifiers are copied over.
+        AmanaConfig.migrateEarlierData()
+    }
+
     var body: some Scene {
         Window("Amana", id: "main") { ContentView() }
             .windowResizability(.contentSize)

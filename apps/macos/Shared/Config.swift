@@ -10,7 +10,8 @@ struct Added {
 /// What the app and the Finder extension share, through the app group container: the accounts,
 /// and this Mac's key for each. Connecting a Mac to a node's accounts is here too.
 enum AmanaConfig {
-    static let appGroup = "group.fr.sentiens.amana"
+    /// Begins with the team: macOS accepts such a group for an app signed with a Developer ID, without a profile.
+    static let appGroup = "JV4S7D5867.eu.molinier.amana"
 
     enum ConfigError: LocalizedError {
         case noContainer, noAccount, badKey, serverMissing, httpPublic, notANode(Int), unexpectedAnswer
@@ -45,7 +46,7 @@ enum AmanaConfig {
         guard let support = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
             throw ConfigError.noContainer
         }
-        let own = support.appendingPathComponent("fr.sentiens.amana", isDirectory: true)
+        let own = support.appendingPathComponent("eu.molinier.amana", isDirectory: true)
         do {
             try fm.createDirectory(at: own, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         } catch {
@@ -56,6 +57,44 @@ enum AmanaConfig {
     }
 
     private static var chosenDirectory: URL?
+
+    // MARK: data of the earlier identifiers
+
+    /// The app was first published under `fr.sentiens.amana` (group `group.fr.sentiens.amana`, and,
+    /// when it was not signed, a folder of Application Support). The accounts, the keys and the
+    /// settings kept there are copied to where this version keeps them, once: nothing is moved, so
+    /// the earlier copy stays as it was. Only the app does this (the Finder extension is sandboxed).
+    static func migrateEarlierData() {
+        let fm = FileManager.default
+        guard let target = try? directory() else { return }
+        let marker = target.appendingPathComponent(".earlier-data-copied")
+        if fm.fileExists(atPath: marker.path) { return }
+        // What the new place already holds wins: nothing is overwritten.
+        let home = fm.homeDirectoryForCurrentUser
+        let earlier = [
+            home.appendingPathComponent("Library/Group Containers/group.fr.sentiens.amana", isDirectory: true),
+            home.appendingPathComponent("Library/Application Support/fr.sentiens.amana", isDirectory: true),
+        ]
+        for dir in earlier where dir != target {
+            guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { continue }
+            for name in names where name == "accounts.json" || name.hasSuffix(".key") || name.hasSuffix(".relay") {
+                let to = target.appendingPathComponent(name)
+                if fm.fileExists(atPath: to.path) { continue }
+                guard (try? fm.copyItem(at: dir.appendingPathComponent(name), to: to)) != nil else { continue }
+                try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: to.path)
+            }
+        }
+        // The settings of the app (the node's data folder, the space shown in each gallery).
+        if let old = UserDefaults(suiteName: "fr.sentiens.amana.app") {
+            for (key, value) in old.dictionaryRepresentation() where key == "node.dataDir" || key.hasPrefix("space.") {
+                if UserDefaults.standard.object(forKey: key) == nil { UserDefaults.standard.set(value, forKey: key) }
+            }
+        }
+        // Only a folder that could be read counts as done: a refused read is tried again at the next launch.
+        if earlier.contains(where: { (try? fm.contentsOfDirectory(atPath: $0.path)) != nil }) || !earlier.contains(where: { fm.fileExists(atPath: $0.path) }) {
+            try? Data().write(to: marker)
+        }
+    }
 
     /// Whether a file can really be written in `dir` (an unentitled app is refused there, though
     /// the folder exists and belongs to the user).
