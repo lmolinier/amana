@@ -80,6 +80,9 @@ done
 for b in "$APP" "$APP/Contents/PlugIns/AmanaFileProvider.appex"; do
   codesign -d --entitlements - "$b" 2>/dev/null | grep -q "$TEAM.eu.molinier.amana" \
     || { echo "error: $b does not carry the app group $TEAM.eu.molinier.amana" >&2; exit 1; }
+  # A debugging entitlement: the notarization refuses it.
+  ! codesign -d --entitlements - "$b" 2>/dev/null | grep -q "get-task-allow" \
+    || { echo "error: $b carries com.apple.security.get-task-allow" >&2; exit 1; }
   [ "$identity" = "-" ] || codesign -dv "$b" 2>&1 | grep -q "TeamIdentifier=$TEAM" \
     || { echo "error: $b is not signed by team $TEAM" >&2; exit 1; }
 done
