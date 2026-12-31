@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.13.2 — 2026-12-31
+
+#### Added
+
+- macOS: the app and the disk image are signed with a Developer ID, notarized by Apple and stapled: no more "unidentified developer" warning, and no `xattr` command to run.
+- macOS: a menu bar icon, with the accounts (Gallery, open in the Finder), the state of the node, "Synchronize now" and "Quit".
+
+#### Changed
+
+- macOS: new identifiers (`eu.molinier.amana.app`, app group `JV4S7D5867.eu.molinier.amana`). The accounts, keys and settings saved under `fr.sentiens.amana` are copied at the first launch; the old folder is left untouched.
+- macOS: the Finder extension and the node programs in `Contents/Helpers` are signed with the hardened runtime and a secure timestamp.
+- GitHub releases: the notes hold only the section of the version, not the whole changelog.
+
+#### Fixed
+
+- macOS disk image: the chevrons are centered, and the selection of an icon stays inside the panel.
+
 ## 0.13.1 — 2026-12-29
 
 #### Added
